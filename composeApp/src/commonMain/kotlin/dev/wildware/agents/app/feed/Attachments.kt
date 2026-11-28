@@ -58,8 +58,58 @@ val LocalDocumentPicker = staticCompositionLocalOf<FilePicker?> { null }
 /** Takes dropped files: on desktop, from the file manager. Elsewhere it does nothing. */
 expect fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onFiles: (List<PendingFile>) -> Unit): Modifier
 
-/** Files or a picture on the clipboard, for paste; null when it only holds text. */
+/**
+ * Files or a picture on the clipboard, for a keyboard paste (Cmd+V or Ctrl+V); null when it only
+ * holds text. Read only when the owner pastes, never before.
+ */
 expect fun clipboardFiles(): List<PendingFile>?
+
+/**
+ * Lets the phone's own Paste put pictures and files from the clipboard into the message box, as
+ * the paperclip would; text still pastes as text. [content] is the text box, given the modifier
+ * to wear. On Android that takes them from the long-press Paste and from the keyboard (its
+ * clipboard and image suggestions); on iPhone, the long-press Paste shows whenever the clipboard
+ * holds a picture. Elsewhere it changes nothing: desktop and web paste through [clipboardFiles].
+ * Off ([enabled] false), the box pastes only text.
+ */
+@Composable
+expect fun PastesFiles(enabled: Boolean, onFiles: (List<PendingFile>) -> Unit, content: @Composable (Modifier) -> Unit)
+
+/** What a pasted clipboard item goes up as, for the phones. */
+object Pasted {
+    /** A picture's type as the dashboard takes it, and the extension its name ends in. */
+    data class ImageType(val mimeType: String, val extension: String)
+
+    val Png = ImageType("image/png", "png")
+    val Jpeg = ImageType("image/jpeg", "jpg")
+
+    /** iPhone's names for the picture types sent as they are, best first. */
+    private val kept = listOf(
+        "public.png" to Png,
+        "public.jpeg" to Jpeg,
+        "com.compuserve.gif" to ImageType("image/gif", "gif"),
+        "org.webmproject.webp" to ImageType("image/webp", "webp"),
+    )
+
+    /** iPhone's names for pictures the dashboard doesn't show (HEIC, TIFF, BMP), sent as JPEG instead. */
+    private val converted = setOf("public.heic", "public.heif", "public.tiff", "com.microsoft.bmp", "public.image")
+
+    /** Of the types an iPhone clipboard item comes in, the one to send as it is, with its type; null when none is. */
+    fun keptImage(types: Collection<String>): Pair<String, ImageType>? = kept.firstOrNull { it.first in types }
+
+    /** Of the types an iPhone clipboard item comes in, a picture to turn into a JPEG; null when it holds none. */
+    fun convertedImage(types: Collection<String>): String? = types.firstOrNull { it in converted }
+
+    /** The name the picture at [index] of a paste goes up as: pasted-image.png, then pasted-image-2.png and on. */
+    fun imageName(index: Int, type: ImageType): String =
+        if (index == 0) "pasted-image.${type.extension}" else "pasted-image-${index + 1}.${type.extension}"
+
+    /**
+     * Whether an Android clipboard item is a file to attach: one with an address another app lets
+     * this one read ([scheme] "content") and no text. Text, links and anything with words paste as text.
+     */
+    fun takesItem(hasText: Boolean, scheme: String?): Boolean = !hasText && scheme == "content"
+}
 
 /** The type of a file from its name, for what the clipboard and drops don't say. */
 fun mimeTypeOf(name: String): String = Attachable.typeOf(name)

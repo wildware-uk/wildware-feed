@@ -764,11 +764,12 @@ fun Composer(
             if (ui != null && tagProject != null) {
                 IconAction(Icons.Hash, "Add a tag") { ui.tagging = NewPostTags + tagProject }
             }
-            if (recorder?.active == true) RecordingStrip(recorder, Modifier.weight(1f)) else TextInput(
+            // The phone's own Paste attaches a copied picture, as the paperclip does; not to a message being edited.
+            if (recorder?.active == true) RecordingStrip(recorder, Modifier.weight(1f)) else PastesFiles(enabled = editing == null, onFiles = add) { pastes -> TextInput(
                 text,
                 label = label,
                 placeholder = placeholder,
-                modifier = Modifier.weight(1f).focusRequester(fieldFocus).onFocusChanged {
+                modifier = Modifier.weight(1f).then(pastes).focusRequester(fieldFocus).onFocusChanged {
                     if (it.isFocused != open) {
                         open = it.isFocused
                         ui?.composerOpen = it.isFocused
@@ -809,15 +810,15 @@ fun Composer(
                             return@onPreviewKeyEvent true
                         }
                     }
-                    // Paste a picture or files from the clipboard; plain text pastes as usual.
-                    val paste = e.type == KeyEventType.KeyDown && e.key == Key.V && (e.isMetaPressed || e.isCtrlPressed)
+                    // Paste a picture or files from the clipboard; plain text pastes as usual, and only text into an edit.
+                    val paste = editing == null && e.type == KeyEventType.KeyDown && e.key == Key.V && (e.isMetaPressed || e.isCtrlPressed)
                     val pasted = if (paste) clipboardFiles() else null
                     if (pasted != null) add(pasted)
                     pasted != null
                 },
                 multiline = true,
                 onSubmit = send,
-            )
+            ) }
             if (!compact) {
                 IconAction(Icons.At, "Mention an agent") {
                     // The "@" goes at the end with the cursor after it, and the cursor goes back

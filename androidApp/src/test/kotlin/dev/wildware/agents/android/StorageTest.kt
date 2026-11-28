@@ -1,5 +1,6 @@
 package dev.wildware.agents.android
 
+import dev.wildware.agents.app.feed.readCapped
 import dev.wildware.agents.app.session.SavedSession
 import java.io.ByteArrayInputStream
 import java.io.File

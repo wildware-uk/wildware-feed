@@ -1,5 +1,6 @@
 package dev.wildware.agents.app.feed
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
@@ -122,6 +123,10 @@ private fun DragEvent.carriesFiles(): Boolean {
 
 /** A browser hands pasted files to the paste event instead ([fileDropTarget] takes them there). */
 actual fun clipboardFiles(): List<PendingFile>? = null
+
+/** A browser's paste of files reaches the box through [fileDropTarget], so the text box needs nothing more. */
+@Composable
+actual fun PastesFiles(enabled: Boolean, onFiles: (List<PendingFile>) -> Unit, content: @Composable (Modifier) -> Unit) = content(Modifier)
 
 /** The browser's own file dialog, through a hidden `<input type="file">`. */
 class BrowserFilePicker : FilePicker {

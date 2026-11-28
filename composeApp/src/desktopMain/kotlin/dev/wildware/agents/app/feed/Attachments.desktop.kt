@@ -1,6 +1,7 @@
 package dev.wildware.agents.app.feed
 
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -111,6 +112,10 @@ internal var clipboardContents: () -> Transferable? = { Toolkit.getDefaultToolki
 actual fun clipboardFiles(): List<PendingFile>? = runCatching {
     clipboardContents()?.let(::readFiles)
 }.getOrNull()?.takeIf { it.isNotEmpty() }
+
+/** On desktop a paste of files or a picture comes through the box's Cmd+V or Ctrl+V ([clipboardFiles]). */
+@Composable
+actual fun PastesFiles(enabled: Boolean, onFiles: (List<PendingFile>) -> Unit, content: @Composable (Modifier) -> Unit) = content(Modifier)
 
 private fun pngBytes(image: Image): ByteArray {
     val buffered = image as? BufferedImage ?: BufferedImage(image.getWidth(null), image.getHeight(null), BufferedImage.TYPE_INT_ARGB).also {
