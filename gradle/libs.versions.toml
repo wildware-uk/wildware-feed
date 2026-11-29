@@ -1,5 +1,6 @@
 [versions]
 jna = "5.19.1"
+whisper-jni = "1.7.1"
 kotlin = "2.4.20"
 ktor = "3.6.1"
 coroutines = "1.11.0"
@@ -50,6 +51,8 @@ javasound-aac = { module = "com.tianscar.javasound:javasound-aac", version.ref =
 concentus = { module = "io.github.jaredmdobson:concentus", version.ref = "concentus" }
 # Windows only: the window's title bar follows the app's light or dark (DwmSetWindowAttribute).
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+# whisper.cpp for the desktop app's voice notes, with its native libraries for Mac, Windows and Linux inside.
+whisper-jni = { module = "io.github.givimad:whisper-jni", version.ref = "whisper-jni" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktor" }
 ktor-serialization-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }

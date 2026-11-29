@@ -95,6 +95,8 @@ object Icons {
     val ArrowDown = icon("arrow-down", "M12 5V19", "M19 12 12 19 5 12")
     val Play = icon("play", "M7 4 19 12 7 20Z")
     val Pause = icon("pause", "M8 5V19", "M16 5V19")
+    /** A click-to-talk mic while it records: click to stop. */
+    val Stop = icon("stop", rect(7f, 7f, 10f, 10f, 2f))
     val Volume = icon("volume", "M11 5 6 9H2V15H6L11 19Z", "M15.5 8.5A5 5 0 0 1 15.5 15.5", "M19 5A10 10 0 0 1 19 19")
     val Muted = icon("muted", "M11 5 6 9H2V15H6L11 19Z", "M22 9 16 15", "M16 9 22 15")
     val Expand = icon("expand", "M15 3H21V9", "M9 21H3V15", "M21 3 14 10", "M3 21 10 14")

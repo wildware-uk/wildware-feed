@@ -222,6 +222,8 @@ fun AgentsApp(
                         LocalVoiceInput provides platform.voiceInput,
                         LocalVoiceReview provides platform.voiceReview,
                         LocalRecentEmoji provides recentEmoji,
+                        dev.wildware.agents.app.feed.LocalMicStyle provides platform.micStyle,
+                        dev.wildware.agents.app.feed.LocalSpeechModels provides platform.speechModels.takeIf { platform.voiceInput != null },
                         LocalAppCommands provides commands,
                         LocalDemo provides screen.demo,
                         LocalOpenSettings provides openSettings,

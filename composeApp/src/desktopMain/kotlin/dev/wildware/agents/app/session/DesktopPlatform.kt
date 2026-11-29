@@ -27,6 +27,21 @@ fun desktopConfigDir(): File {
     return dir
 }
 
+/**
+ * Where the app keeps big files it can fetch again, such as the speech models: the same folder as
+ * [desktopConfigDir] on a Mac, `%LOCALAPPDATA%\Agents` on Windows (so they don't roam with the
+ * profile), and `$XDG_DATA_HOME/agents` (or `~/.local/share/agents`) elsewhere.
+ */
+fun desktopDataDir(): File {
+    val os = System.getProperty("os.name").lowercase()
+    val home = System.getProperty("user.home")
+    return when {
+        "mac" in os -> File(home, "Library/Application Support/Agents")
+        "win" in os -> File(System.getenv("LOCALAPPDATA") ?: System.getenv("APPDATA") ?: home, "Agents")
+        else -> File(System.getenv("XDG_DATA_HOME")?.takeIf { it.isNotBlank() } ?: "$home/.local/share", "agents")
+    }
+}
+
 /** Lets only the current user read and write [file], where the file system supports it. */
 internal fun privateTo(file: File, directory: Boolean = false) {
     runCatching {
@@ -116,6 +131,18 @@ fun desktopPlatform(dir: File = desktopConfigDir(), quiet: () -> Boolean = { fal
     val cardFolds = File(dir, "folded-cards.json")
     val postTarget = File(dir, "post-target.txt")
     val localServer = localServer(dir)
+    // Voice notes, written down on this computer by whisper.cpp, where it has native libraries.
+    val speechModels = dev.wildware.agents.app.voice.SpeechModelStore(
+        File(desktopDataDir(), "speech-models"), FileTextStore(File(dir, "speech-model.txt")),
+    )
+    val voiceInput = if (dev.wildware.agents.app.voice.WhisperEngine.supported()) {
+        dev.wildware.agents.app.voice.WhisperVoiceInput(
+            dev.wildware.agents.app.voice.JavaSoundMicrophone(), speechModels, dev.wildware.agents.app.voice.WhisperEngine,
+            main = kotlinx.coroutines.Dispatchers.Main,
+        )
+    } else {
+        null
+    }
     return AppPlatform(
         sessions = FileSessionStore(File(dir, "session.json")),
         readMarks = FileTextStore(readMarks),
@@ -137,6 +164,10 @@ fun desktopPlatform(dir: File = desktopConfigDir(), quiet: () -> Boolean = { fal
         cardFolds = FileTextStore(cardFolds),
         postTarget = FileTextStore(postTarget),
         filePicker = AwtFilePicker { java.awt.Frame.getFrames().firstOrNull { it.isActive } },
+        voiceInput = voiceInput,
+        voiceReview = voiceInput?.let { dev.wildware.agents.VoiceReviewSetting(FileTextStore(File(dir, "voice-review.txt"))) },
+        micStyle = dev.wildware.agents.app.feed.MicStyle(clickToTalk = true, maxSeconds = dev.wildware.agents.app.voice.AudioSamples.MaxSeconds),
+        speechModels = speechModels.takeIf { voiceInput != null },
         localServer = localServer,
         crashReports = dev.wildware.agents.app.crash.CrashReporting.setting,
         // Java can't add a sound to the system's notifications, so the app plays its own beside them.

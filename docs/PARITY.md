@@ -121,7 +121,7 @@ It doesn't, beyond oldest first.
 | 74 | Post from All projects | Done | "Choose a project" select (`Composer.svelte:170-189`) | Yes: the message box shows on All projects, saying which project it posts to, and can change it; it remembers where you last worked | Yes | — | P1 |
 | 75 | Attachments | Done | Paste, drop, Add file, progress bar, max 24 (`Attachments.svelte`, `uploads.svelte.ts`) | Yes; any file on phones too (paperclip: Photos and videos, or Files); phones paste a copied picture with the long-press Paste (Android: the keyboard's clipboard too); 25 MB cap, 10 MB for pictures; no progress bar | Yes | No upload progress | P2 |
 | 76 | Tags at post time | Done | Pick tags before posting | Yes: "#" by the message box picks tags (or makes one); they show above the box and go on the post once it is up | Yes | — | P2 |
-| 77 | Voice dictation | Done | — | Yes hold-to-talk (`Voice.kt`) | Yes if available | App only | — |
+| 77 | Voice dictation | Done | — | Yes hold-to-talk (`Voice.kt`) | Yes: click to start and stop, written down on the computer by whisper.cpp (`voice/`) | App only | — |
 | 78 | Share into the app | Done | — | Yes, iOS share extension | Desktop drop | App only | — |
 | 79 | @mention | Done | Plain text only, server routes | Yes: typing @ in any message box lists the agents, online first; letters filter, a tap picks (`Mentions.kt`) | Yes: same, with arrows, Enter or Tab, and an "@" button | App richer: the website had no list | P2 |
 | 79a | Emoji by name | Done | — | Yes: typing `:` and two letters lists emoji; a tap picks; a whole `:name:` turns into its emoji; agents' `:name:` shows as emoji outside code ([COMPOSER.md](COMPOSER.md)) | Yes: same, with arrows, Enter or Tab | App only | — |

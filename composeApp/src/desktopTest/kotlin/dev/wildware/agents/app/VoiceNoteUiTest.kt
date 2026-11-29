@@ -43,6 +43,8 @@ import dev.wildware.agents.app.feed.Reply
 import dev.wildware.agents.app.feed.ReplyView
 import dev.wildware.agents.app.feed.ScreenPreview
 import dev.wildware.agents.app.feed.VoiceInput
+import dev.wildware.agents.app.feed.LocalMicStyle
+import dev.wildware.agents.app.feed.MicStyle
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -165,9 +167,15 @@ class VoiceNoteUiTest {
         assertTrue(size.first >= MinTouchTarget && size.second >= MinTouchTarget, size.toString())
     }
 
-    private fun ComposeUiTest.composer(review: Boolean, sentVoice: MutableList<Pair<String, OwnerActions.Voice>>) = setContent {
+    private fun ComposeUiTest.composer(
+        review: Boolean,
+        sentVoice: MutableList<Pair<String, OwnerActions.Voice>>,
+        style: MicStyle = MicStyle.Hold,
+        voice: VoiceInput = HeardVoice,
+    ) = setContent {
         CompositionLocalProvider(
-            LocalVoiceInput provides HeardVoice,
+            LocalVoiceInput provides voice,
+            LocalMicStyle provides style,
             LocalVoiceReview provides VoiceReviewSetting(MemoryTextStore(if (review) "on" else null)),
             LocalFeedUi provides ui,
         ) {
@@ -213,5 +221,57 @@ class VoiceNoteUiTest {
         onNodeWithContentDescription("Send").performClick()
         waitForIdle()
         assertEquals(listOf("ship it on friday" to OwnerActions.Voice()), sent)
+    }
+
+    /** Like [HeardVoice], and counts its cancels. */
+    private class CountingVoice : VoiceInput {
+        var cancels = 0
+        override fun start(onHeard: (words: String) -> Unit, onStarted: (problem: String?) -> Unit) = onStarted(null)
+        override fun finish(onDone: (text: String?, words: List<VoiceWord>, problem: String?) -> Unit) = onDone("ship it on friday", emptyList(), null)
+        override fun cancel() { cancels++ }
+    }
+
+    private val computer = MicStyle(clickToTalk = true, maxSeconds = 120)
+
+    @Test
+    fun aComputerClicksToStartAndClicksAgainToStop() = runComposeUiTest {
+        val sent = mutableListOf<Pair<String, OwnerActions.Voice>>()
+        composer(review = false, sent, computer)
+        onNodeWithContentDescription("Start recording").performClick()
+        waitForIdle()
+        // Recording: the strip shows the limit and a Cancel button rather than a slide.
+        onNodeWithText("Cancel").assertExists()
+        onNodeWithText(" of 2:00").assertExists()
+        onNodeWithText("‹ Slide to cancel").assertDoesNotExist()
+        assertTrue(sent.isEmpty(), sent.toString())
+        onNodeWithContentDescription("Stop and send").performClick()
+        waitForIdle()
+        assertEquals(listOf("ship it on friday" to OwnerActions.Voice(VoiceNote.UndoMillis)), sent)
+    }
+
+    @Test
+    fun cancelOnAComputerThrowsTheNoteAway() = runComposeUiTest {
+        val sent = mutableListOf<Pair<String, OwnerActions.Voice>>()
+        val voice = CountingVoice()
+        composer(review = false, sent, computer, voice)
+        onNodeWithContentDescription("Start recording").performClick()
+        waitForIdle()
+        onNodeWithText("Cancel").performClick()
+        waitForIdle()
+        assertEquals(1, voice.cancels)
+        assertTrue(sent.isEmpty(), sent.toString())
+        onNodeWithContentDescription("Start recording").assertExists()
+    }
+
+    @Test
+    fun withReviewOnAComputerPutsTheWordsInTheBox() = runComposeUiTest {
+        val sent = mutableListOf<Pair<String, OwnerActions.Voice>>()
+        composer(review = true, sent, computer)
+        onNodeWithContentDescription("Start recording").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("Stop and write it down").performClick()
+        waitForIdle()
+        assertTrue(sent.isEmpty(), sent.toString())
+        onNode(hasSetTextAction() and hasText("ship it on friday")).assertExists()
     }
 }

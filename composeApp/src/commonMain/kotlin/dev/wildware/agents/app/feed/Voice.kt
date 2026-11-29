@@ -50,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -174,6 +175,15 @@ class VoiceRecorder(private val input: VoiceInput, private val onWords: (String,
         }
     }
 
+    /** Throws the recording away: a click-to-talk mic's Cancel, which has no slide. */
+    fun discard() {
+        when (phase) {
+            Phase.Starting -> releasedEarly = true
+            Phase.Recording -> cancel()
+            else -> Unit
+        }
+    }
+
     private fun cancel() {
         listening = false
         heard = ""
@@ -191,8 +201,9 @@ fun rememberVoiceRecorder(input: VoiceInput?, onWords: (String, List<VoiceWord>)
 }
 
 /**
- * Hold to talk, slide left to cancel. A screen reader taps once to start and again to stop.
- * [sendsOnRelease]: letting go sends the note, rather than putting the words in the box.
+ * The composer's mic. On a phone, hold to talk and slide left to cancel; a screen reader taps once
+ * to start and again to stop. On a computer ([LocalMicStyle]), click to start and click to stop.
+ * [sendsOnRelease]: stopping sends the note, rather than putting the words in the box.
  */
 @Composable
 fun MicButton(recorder: VoiceRecorder, sendsOnRelease: Boolean = false) {
@@ -200,38 +211,27 @@ fun MicButton(recorder: VoiceRecorder, sendsOnRelease: Boolean = false) {
     val shape = AgentTheme.shapes.medium
     val cancelPx = with(LocalDensity.current) { CancelDistance.toPx() }
     val live = recorder.phase == VoiceRecorder.Phase.Recording || recorder.phase == VoiceRecorder.Phase.Starting
-    Box(
-        Modifier
-            .size(44.dp)
-            .semantics {
-                role = Role.Button
-                contentDescription = "Hold to talk"
-                stateDescription = when {
-                    live -> "Recording"
-                    sendsOnRelease -> "Your words are sent when you let go, with a few seconds to undo"
-                    else -> "Your words go into the message to check before sending"
-                }
-                onClick(if (live) (if (sendsOnRelease) "Stop and send" else "Stop and write it down") else "Start recording") {
-                    if (live) recorder.release() else recorder.press()
-                    true
-                }
-            }
-            .pointerInput(recorder) {
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    recorder.press()
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        recorder.willCancel = change.position.x - down.position.x < -cancelPx
-                        change.consume()
-                        if (!change.pressed) break
-                    }
-                    recorder.release()
-                }
+    val clicks = LocalMicStyle.current.clickToTalk
+    val gesture = if (clicks) {
+        // A computer: click to start, click again to stop. Cancel sits on the recording strip.
+        Modifier.size(44.dp).pressable(
+            when {
+                !live -> "Start recording"
+                sendsOnRelease -> "Stop and send"
+                else -> "Stop and write it down"
             },
-        contentAlignment = Alignment.Center,
-    ) {
+            shape,
+        ) {
+            when (recorder.phase) {
+                VoiceRecorder.Phase.Idle -> recorder.press()
+                VoiceRecorder.Phase.Starting, VoiceRecorder.Phase.Recording -> recorder.release()
+                VoiceRecorder.Phase.Writing -> Unit
+            }
+        }
+    } else {
+        Modifier.size(44.dp).then(holdToTalk(recorder, live, sendsOnRelease, cancelPx))
+    }
+    Box(gesture, contentAlignment = Alignment.Center) {
         Box(
             Modifier
                 .size(34.dp)
@@ -240,15 +240,50 @@ fun MicButton(recorder: VoiceRecorder, sendsOnRelease: Boolean = false) {
                 .background(if (live) (if (recorder.willCancel) colors.textFaint else colors.error) else colors.accent),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Mic, null, tint = colors.onAccent, modifier = Modifier.size(18.dp))
+            Icon(if (live && clicks) Icons.Stop else Icons.Mic, null, tint = colors.onAccent, modifier = Modifier.size(18.dp))
         }
     }
 }
 
-/** Takes the text box's place while recording: a beating dot, the time, and how to cancel. */
+/** A phone's mic: hold to talk, slide left to cancel. A screen reader taps once to start and again to stop. */
+private fun holdToTalk(recorder: VoiceRecorder, live: Boolean, sendsOnRelease: Boolean, cancelPx: Float): Modifier =
+    Modifier
+        .semantics {
+            role = Role.Button
+            contentDescription = "Hold to talk"
+            stateDescription = when {
+                live -> "Recording"
+                sendsOnRelease -> "Your words are sent when you let go, with a few seconds to undo"
+                else -> "Your words go into the message to check before sending"
+            }
+            onClick(if (live) (if (sendsOnRelease) "Stop and send" else "Stop and write it down") else "Start recording") {
+                if (live) recorder.release() else recorder.press()
+                true
+            }
+        }
+        .pointerInput(recorder) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                recorder.press()
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    recorder.willCancel = change.position.x - down.position.x < -cancelPx
+                    change.consume()
+                    if (!change.pressed) break
+                }
+                recorder.release()
+            }
+        }
+
+/**
+ * Takes the text box's place while recording: a beating dot, the time, and how to cancel. A
+ * recording that reaches [MicStyle.maxSeconds] stops by itself and is written down.
+ */
 @Composable
 fun RecordingStrip(recorder: VoiceRecorder, modifier: Modifier = Modifier) {
     val colors = AgentTheme.colors
+    val style = LocalMicStyle.current
     var seconds by remember { mutableIntStateOf(0) }
     LaunchedEffect(recorder.phase) {
         if (recorder.phase != VoiceRecorder.Phase.Recording) return@LaunchedEffect
@@ -256,6 +291,10 @@ fun RecordingStrip(recorder: VoiceRecorder, modifier: Modifier = Modifier) {
         while (true) {
             delay(1000)
             seconds++
+            if (style.maxSeconds?.let { seconds >= it } == true) {
+                recorder.release()
+                break
+            }
         }
     }
     val beat = rememberInfiniteTransition()
@@ -266,18 +305,30 @@ fun RecordingStrip(recorder: VoiceRecorder, modifier: Modifier = Modifier) {
     )
     Row(modifier.padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         if (recorder.phase == VoiceRecorder.Phase.Writing) {
-            MetaText("Writing it down…", color = colors.textMuted)
+            MetaText(writingNote(LocalSpeechModels.current), color = colors.textMuted)
             return@Row
         }
         Box(Modifier.size(8.dp).alpha(dot).clip(CircleShape).background(colors.error))
         Spacer(Modifier.width(8.dp))
         MetaText("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", color = colors.text)
+        style.maxSeconds?.let { MetaText(" of ${it / 60}:${(it % 60).toString().padStart(2, '0')}", color = colors.textMuted) }
         Spacer(Modifier.weight(1f))
-        MetaText(
-            if (recorder.willCancel) "Let go to cancel" else "‹ Slide to cancel",
-            color = if (recorder.willCancel) colors.error else colors.textMuted,
-        )
+        if (style.clickToTalk) {
+            AppButton("Cancel", ButtonTone.Quiet, onClick = recorder::discard)
+        } else {
+            MetaText(
+                if (recorder.willCancel) "Let go to cancel" else "‹ Slide to cancel",
+                color = if (recorder.willCancel) colors.error else colors.textMuted,
+            )
+        }
     }
+}
+
+/** "Writing it down…", or how far along the speech model is the first time it is fetched. */
+@Composable
+private fun writingNote(models: SpeechModels?): String {
+    val state = models?.state?.collectAsState()?.value
+    return if (state?.downloading != null) "Getting the speech model, first time only… ${(state.progress * 100).toInt()}%" else "Writing it down…"
 }
 
 /**

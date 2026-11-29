@@ -95,8 +95,34 @@ What it does on Android:
 - **Coming from "Agents"?** Wildware Feed is the same app, renamed in 1.0.2. Updating from inside
   the app replaces Agents in place: same settings, same sign-in. On Linux the package is still
   called `agents`, so apt and dnf upgrade it rather than adding a second app.
+- **Voice notes.** Click the mic in the message box to start, click it again to stop (or
+  **Cancel**). A note stops by itself after 2 minutes. The words are written down on your computer
+  by [whisper.cpp](https://github.com/ggerganov/whisper.cpp), then sent with a few seconds to undo,
+  as on the phones. Turn on **Review voice notes before sending** (Settings) to get the words in the
+  box to check first. See [Voice notes on the computer](#voice-notes-on-the-computer).
 - To remove it: drag it to the Bin (Mac), use **Apps › Installed apps** (Windows), or
   `sudo apt remove agents` / `sudo dnf remove agents` (Linux).
+
+## Voice notes on the computer
+
+- **The speech model** is downloaded the first time you use the mic, not shipped in the installer.
+  The message box shows how far along it is. Pick it in Settings, under **Speech model**:
+  - **Base**, about 148 MB: quick, good for most notes. The default.
+  - **Small**, about 488 MB: more accurate, slower to write down.
+
+  Both understand many languages, and work out which one you spoke. **Download now** fetches the
+  picked one ahead of time; **Delete** removes one. A download cut off part way carries on from
+  where it stopped. Each file is checked against a fixed SHA-256 before it is used.
+- **Privacy.** Your recording stays on your computer. It is turned into words there and then
+  thrown away; only the words are sent, to your own server, like a typed message. The model comes
+  from whisper.cpp's official host on Hugging Face, which sees only that download.
+- **Where the model is kept:**
+  - Mac: `~/Library/Application Support/Agents/speech-models`
+  - Windows: `%LOCALAPPDATA%\Agents\speech-models`
+  - Linux: `$XDG_DATA_HOME/agents/speech-models` (or `~/.local/share/agents/speech-models`)
+- **Microphone permission.** A Mac asks the first time. If you said no, or hear "Heard nothing",
+  allow Wildware Feed in **System Settings › Privacy & Security › Microphone**. On Windows, check
+  **Settings › Privacy & security › Microphone** lets apps use it.
 
 ## For whoever runs the releases
 

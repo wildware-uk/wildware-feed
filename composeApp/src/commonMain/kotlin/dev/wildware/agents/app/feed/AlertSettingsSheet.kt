@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -131,6 +132,7 @@ fun AlertSettingsSheet(ui: FeedUi, safeArea: SafeArea) {
             )
             LocalSounds.current?.let { SoundsGroup(it) }
             LocalVoiceReview.current?.takeIf { LocalVoiceInput.current != null }?.let { VoiceNotesGroup(it) }
+            LocalSpeechModels.current?.let { SpeechModelGroup(it) }
             LocalLiveActivities.current?.let { LiveActivitiesGroup(it) }
             LocalCrashReports.current?.let { CrashReportsGroup(it) }
             // The hosted team's plan, then the dashboard's own settings, for whoever may change them.
@@ -244,6 +246,41 @@ private fun VoiceNotesGroup(setting: dev.wildware.agents.VoiceReviewSetting) {
         color = AgentTheme.colors.textMuted,
         style = AgentTheme.type.body,
     )
+}
+
+/**
+ * A computer's speech model: which one voice notes use, whether it is downloaded yet, and Delete.
+ * The words are worked out on this computer, so the recording never leaves it.
+ */
+@Composable
+private fun SpeechModelGroup(models: SpeechModels) {
+    val state by models.state.collectAsState()
+    val colors = AgentTheme.colors
+    SettingsHeading("Speech model")
+    models.choices.forEach { choice ->
+        val size = megabytes(choice.bytes)
+        val where = if (choice.id in state.onDisk) "on this computer" else "downloads when first used"
+        CheckRow("${choice.name} · $size", state.chosen == choice.id, enabled = true, detail = "${choice.about}, $where") { models.choose(choice.id) }
+    }
+    val note = when {
+        state.downloading != null -> "Downloading… ${(state.progress * 100).toInt()}%"
+        state.problem != null -> state.problem
+        else -> "Your voice is turned into words on this computer. The recording never leaves it."
+    }
+    Text(
+        note.orEmpty(),
+        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        color = if (state.problem != null && state.downloading == null) colors.error else colors.textMuted,
+        style = AgentTheme.type.body,
+    )
+    Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.chosen !in state.onDisk && state.downloading == null) {
+            AppButton("Download now", ButtonTone.Secondary, icon = Icons.Download, onClick = models::download)
+        }
+        models.choices.filter { it.id in state.onDisk && it.id != state.downloading }.forEach { choice ->
+            AppButton("Delete ${choice.name}", ButtonTone.Secondary, icon = Icons.Trash) { models.delete(choice.id) }
+        }
+    }
 }
 
 @Composable

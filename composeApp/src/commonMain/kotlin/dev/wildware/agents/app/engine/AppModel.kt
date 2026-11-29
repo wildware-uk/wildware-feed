@@ -366,6 +366,8 @@ class AppModel(
             settings = platform.settings,
             filePicker = platform.filePicker,
             voiceInput = platform.voiceInput,
+            micStyle = platform.micStyle,
+            speechModels = platform.speechModels,
             foreground = platform.foreground,
             sounds = platform.sounds,
             systemSounds = platform.systemSounds,

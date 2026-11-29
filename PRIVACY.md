@@ -68,6 +68,9 @@ one is refused), or the internet address it came from.
 - **Speech recognition (iPhone and iPad).** When you record a voice note, the words are written
   down by Apple's speech recognition. It runs on the device where your device supports that;
   otherwise Apple processes the audio under Apple's own privacy policy.
+- **Voice notes (desktop).** The computer writes down your voice notes itself, with a speech model
+  it downloads once from whisper.cpp's host on Hugging Face (which sees only that download). The
+  recording never leaves your computer; only the words are sent, to your server.
 - **Update checks (desktop).** The desktop app asks GitHub for the latest release, so GitHub sees
   that request. It sends nothing about you.
 
@@ -101,7 +104,8 @@ your Apple ID.
 
 ## Permissions
 
-- **Microphone:** only while you hold the record button.
+- **Microphone:** only while you record a voice note (holding the button on a phone; between the two
+  clicks on a computer).
 - **Speech recognition:** to write down your voice notes.
 - **Face ID:** to confirm it is you before approving what an agent asks. The check happens on your
   device; the app never sees your face data.

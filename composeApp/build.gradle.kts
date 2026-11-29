@@ -188,6 +188,8 @@ kotlin {
                 implementation(libs.coroutines.swing)
                 implementation(libs.ktor.client.okhttp)
                 implementation(libs.jna)
+                // Voice notes: whisper.cpp writes them down on the computer itself (voice/WhisperEngine.kt).
+                implementation(libs.whisper.jni)
                 // "This computer": the app can run the Wildware Feed server itself.
                 implementation(project(":server"))
                 // Plays videos and sounds in the app (AVFoundation, Media Foundation, GStreamer). It lists
@@ -257,6 +259,9 @@ compose.desktop {
                 dockName = "Wildware Feed"
                 appCategory = "public.app-category.productivity"
                 iconFile.set(project.file("packaging/icons/agents.icns"))
+                // Compose's default entitlements plus the microphone, for voice notes.
+                entitlementsFile.set(project.file("packaging/macos/entitlements.plist"))
+                runtimeEntitlementsFile.set(project.file("packaging/macos/entitlements.plist"))
                 // agents:// links, as the phones take them: an invite's page opens the join screen.
                 infoPlist {
                     extraKeysRawXml = """
@@ -269,6 +274,8 @@ compose.desktop {
                                 <array><string>agents</string></array>
                             </dict>
                         </array>
+                        <key>NSMicrophoneUsageDescription</key>
+                        <string>Wildware Feed records voice notes and turns them into words on this Mac. The recording never leaves it.</string>
                     """.trimIndent()
                 }
             }
