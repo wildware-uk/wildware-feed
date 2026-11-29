@@ -15,7 +15,10 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.text.input.TextFieldState
 import dev.wildware.agents.Composer as Dictation
+import dev.wildware.agents.Emoji
+import dev.wildware.agents.MemoryTextStore
 import dev.wildware.agents.OwnerActions
+import dev.wildware.agents.RecentEmoji
 import dev.wildware.agents.VoiceNote
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -694,6 +697,27 @@ fun Composer(
             }
         }
     }
+    // The :emoji name under the cursor, if any, read the same way. A finished :name: turns into its
+    // emoji as the closing colon is typed ([EmojiOnClose]).
+    val recentEmoji = LocalRecentEmoji.current ?: remember { RecentEmoji(MemoryTextStore()) }
+    val emojiOnClose = remember(recentEmoji) { EmojiOnClose(recentEmoji::use) }
+    val emojiTyping by remember(text) { derivedStateOf { if (text.selection.collapsed) Emoji.typingAt(text.text, text.selection.end) else null } }
+    var emojiClosedAt by remember { mutableStateOf<Int?>(null) }
+    var emojiSelected by remember { mutableIntStateOf(0) }
+    val emojiAt = emojiTyping?.takeIf { open && it.start != emojiClosedAt }
+    val emojiChoices = remember(emojiAt) { emojiAt?.let { Emoji.matches(it.query, recentEmoji.emoji, Emoji.MaxMatches) }.orEmpty() }
+    LaunchedEffect(emojiAt?.start, emojiAt?.query) { emojiSelected = 0 }
+    val pickEmoji: (Emoji.Match) -> Unit = { choice ->
+        val at = emojiTyping
+        if (at != null) {
+            val (next, cursor) = Emoji.insert(text.text.toString(), at, choice.emoji, text.selection.end)
+            text.edit {
+                replace(0, length, next)
+                selection = TextRange(cursor)
+            }
+            recentEmoji.use(choice.emoji)
+        }
+    }
     val send = send@{
         val typed = text.text.toString().trim()
         val edit = editing
@@ -716,6 +740,7 @@ fun Composer(
     Column(modifier.fillMaxWidth()) {
     if (editing != null) EditingStrip(onCancel = stopEditing)
     if (mentionChoices.isNotEmpty()) MentionList(mentionChoices, mentionSelected, pickMention)
+    if (emojiChoices.isNotEmpty()) EmojiList(emojiChoices, emojiSelected, pickEmoji)
     // Files dropped anywhere on the card attach, as the paperclip does; a picture too.
     Box(
         Modifier
@@ -775,15 +800,16 @@ fun Composer(
                         ui?.composerOpen = it.isFocused
                     }
                 }.onPreviewKeyEvent { e ->
-                    // While the @ list is up, the arrows, Enter, Tab and Escape are its.
+                    // While the @ list or the emoji list is up, the arrows, Enter, Tab and Escape are its.
                     if (e.type == KeyEventType.KeyDown && mentionChoices.isNotEmpty()) {
-                        when (e.key) {
-                            Key.DirectionDown -> { mentionSelected = (mentionSelected + 1) % mentionChoices.size; return@onPreviewKeyEvent true }
-                            Key.DirectionUp -> { mentionSelected = (mentionSelected - 1 + mentionChoices.size) % mentionChoices.size; return@onPreviewKeyEvent true }
-                            Key.Enter, Key.Tab -> { pickMention(mentionChoices[mentionSelected.coerceIn(mentionChoices.indices)]); return@onPreviewKeyEvent true }
-                            Key.Escape -> { mentionClosedAt = mention?.start; return@onPreviewKeyEvent true }
-                            else -> {}
-                        }
+                        val used = suggestionKey(e.key, mentionChoices.size, mentionSelected, { mentionSelected = it },
+                            { pickMention(mentionChoices[it]) }, { mentionClosedAt = mention?.start })
+                        if (used) return@onPreviewKeyEvent true
+                    }
+                    if (e.type == KeyEventType.KeyDown && emojiChoices.isNotEmpty()) {
+                        val used = suggestionKey(e.key, emojiChoices.size, emojiSelected, { emojiSelected = it },
+                            { pickEmoji(emojiChoices[it]) }, { emojiClosedAt = emojiAt?.start })
+                        if (used) return@onPreviewKeyEvent true
                     }
                     if (e.type == KeyEventType.KeyDown && editing != null) {
                         // Escape puts the edit away and empties the box; Enter saves (Shift+Enter, a new line).
@@ -818,6 +844,7 @@ fun Composer(
                 },
                 multiline = true,
                 onSubmit = send,
+                inputTransformation = emojiOnClose,
             ) }
             if (!compact) {
                 IconAction(Icons.At, "Mention an agent") {
@@ -845,6 +872,21 @@ fun Composer(
     if (hovering) DropHint(Modifier.matchParentSize())
     }
     }
+}
+
+/**
+ * A key pressed while a list of suggestions is up over the message box: Down and Up move [selected]
+ * (by [move]), Enter or Tab picks it, Escape closes the list. True when the key was the list's.
+ */
+private fun suggestionKey(key: Key, count: Int, selected: Int, move: (Int) -> Unit, pick: (Int) -> Unit, close: () -> Unit): Boolean {
+    when (key) {
+        Key.DirectionDown -> move((selected + 1) % count)
+        Key.DirectionUp -> move((selected - 1 + count) % count)
+        Key.Enter, Key.NumPadEnter, Key.Tab -> pick(selected.coerceIn(0, count - 1))
+        Key.Escape -> close()
+        else -> return false
+    }
+    return true
 }
 
 /** Over the message box while files are dragged over it: says letting go attaches them. */

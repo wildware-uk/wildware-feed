@@ -96,7 +96,8 @@ object MarkdownCache {
 
     private fun parse(markdown: String): State {
         onParse?.invoke(markdown)
-        val state = parseMarkdown(markdown)
+        // A :name: an agent wrote shows as its emoji, outside code and web addresses.
+        val state = parseMarkdown(dev.wildware.agents.Emoji.render(markdown))
         // Code blocks are highlighted here too, so drawing one only applies colours.
         if (state is State.Success) runCatching { CodeHighlights.warm(state.node, state.content) }
         while (true) {
@@ -181,9 +182,10 @@ fun MarkdownBody(markdown: String, modifier: Modifier = Modifier, color: Color =
 fun PlainBody(text: String, modifier: Modifier = Modifier, color: Color = AgentTheme.colors.text) {
     val channel = LocalDocChannel.current
     val accent = AgentTheme.colors.accent
-    val linked = remember(text, channel, accent) { docLinked(text, channel, accent) }
+    val shown = remember(text) { dev.wildware.agents.Emoji.render(text) }
+    val linked = remember(shown, channel, accent) { docLinked(shown, channel, accent) }
     SelectableText(modifier) {
-        if (linked == null) Text(text, color = color, style = AgentTheme.type.body)
+        if (linked == null) Text(shown, color = color, style = AgentTheme.type.body)
         else Text(linked, color = color, style = AgentTheme.type.body)
     }
 }

@@ -40,6 +40,7 @@ fun webPlatform(): AppPlatform {
         },
         settings = LocalStorageText("feed.settings"),
         upsellMarks = LocalStorageText("feed.upsell"),
+        recentEmoji = LocalStorageText("feed.recent-emoji"),
         filePicker = BrowserFilePicker(),
         foreground = foreground,
         feedCache = LocalStorageText("feed.feedCache"),

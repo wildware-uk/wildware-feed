@@ -72,6 +72,8 @@ class AppPlatform(
     val buyingLinks: kotlinx.coroutines.flow.StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(true),
     /** When each team last saw the "Get more with Team" popup, on this device ([UpsellMarks]). Kept across sign-outs. */
     val upsellMarks: TextStore = MemoryTextStore(),
+    /** The emoji picked lately in the message box, offered first ([dev.wildware.agents.RecentEmoji]). Kept across sign-outs. */
+    val recentEmoji: TextStore = MemoryTextStore(),
     /**
      * Buying Team inside the app with Apple's in-app purchase: the iPhone and iPad app only. There,
      * "Upgrade" opens the paywall on every storefront, and [buyingLinks] decides only whether it may

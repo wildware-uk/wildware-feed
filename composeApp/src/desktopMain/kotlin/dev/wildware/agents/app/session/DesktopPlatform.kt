@@ -132,6 +132,7 @@ fun desktopPlatform(dir: File = desktopConfigDir(), quiet: () -> Boolean = { fal
         },
         settings = FileTextStore(File(dir, "settings.txt")),
         upsellMarks = FileTextStore(File(dir, "upsell.json")),
+        recentEmoji = FileTextStore(File(dir, "recent-emoji.txt")),
         feedCache = FileTextStore(feedCache),
         cardFolds = FileTextStore(cardFolds),
         postTarget = FileTextStore(postTarget),

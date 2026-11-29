@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -109,6 +110,40 @@ object MentionText {
 @Composable
 fun MentionList(choices: List<Mentionable>, selected: Int, onPick: (Mentionable) -> Unit, modifier: Modifier = Modifier) {
     val colors = AgentTheme.colors
+    SuggestionList(
+        choices, selected, "${choices.size} to mention",
+        spoken = { choice -> "Mention ${choice.name}" + listOfNotNull(choice.presence?.label?.lowercase(), choice.hint).joinToString("") { ", $it" } },
+        onPick = onPick, modifier = modifier,
+    ) { choice ->
+        val picture = choice.avatarMediaId
+        if (picture != null && choice.id != null) {
+            // An agent with a picture shows it, with its dot on it.
+            val agent = Agent(choice.id, choice.name, "Agent", choice.presence ?: Presence.Offline, choice.hue, avatarMediaId = picture)
+            Avatar(Author.AgentAuthor(agent), 20.dp, showPresence = choice.presence != null)
+        } else {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(dotColour(choice)))
+        }
+        Text("@${choice.name}", Modifier.padding(start = 10.dp), color = colors.text, style = AgentTheme.type.label.copy(fontWeight = FontWeight.SemiBold))
+        choice.hint?.let { MetaText(it, Modifier.padding(start = 8.dp), color = colors.textMuted) }
+    }
+}
+
+/**
+ * A list of suggestions above a message box, as the @ list and the emoji list show them: [selected]
+ * lit, a tap on one picks it. The box keeps the cursor, so its keys work the list (see the composer).
+ * [listLabel] is what a screen reader says for the list; [spoken], for each row.
+ */
+@Composable
+internal fun <T> SuggestionList(
+    choices: List<T>,
+    selected: Int,
+    listLabel: String,
+    spoken: (T) -> String,
+    onPick: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    row: @Composable RowScope.(T) -> Unit,
+) {
+    val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.medium
     val count = choices.size
     Column(
@@ -121,35 +156,24 @@ fun MentionList(choices: List<Mentionable>, selected: Int, onPick: (Mentionable)
             .padding(vertical = 4.dp)
             .semantics {
                 collectionInfo = CollectionInfo(count, 1)
-                contentDescription = "$count to mention"
+                contentDescription = listLabel
                 liveRegion = LiveRegionMode.Polite
             },
     ) {
         choices.forEachIndexed { index, choice ->
             val on = index == selected
-            val spoken = "Mention ${choice.name}" + listOfNotNull(choice.presence?.label?.lowercase(), choice.hint).joinToString("") { ", $it" }
+            val words = spoken(choice)
             Row(
                 Modifier
                     .fillMaxWidth()
                     .background(if (on) colors.accentSoft else colors.surfaceRaised)
                     // The cursor stays in the box: a tap here must not take focus and close the list.
                     .focusProperties { canFocus = false }
-                    .pressable(spoken, shape, onClick = { onPick(choice) })
-                    .semantics { this.selected = on; contentDescription = spoken }
+                    .pressable(words, shape, onClick = { onPick(choice) })
+                    .semantics { this.selected = on; contentDescription = words }
                     .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val picture = choice.avatarMediaId
-                if (picture != null && choice.id != null) {
-                    // An agent with a picture shows it, with its dot on it.
-                    val agent = Agent(choice.id, choice.name, "Agent", choice.presence ?: Presence.Offline, choice.hue, avatarMediaId = picture)
-                    Avatar(Author.AgentAuthor(agent), 20.dp, showPresence = choice.presence != null)
-                } else {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(dotColour(choice)))
-                }
-                Text("@${choice.name}", Modifier.padding(start = 10.dp), color = colors.text, style = AgentTheme.type.label.copy(fontWeight = FontWeight.SemiBold))
-                choice.hint?.let { MetaText(it, Modifier.padding(start = 8.dp), color = colors.textMuted) }
-            }
+            ) { row(choice) }
         }
     }
 }

@@ -1,5 +1,6 @@
 package dev.wildware.agents.app.feed
 
+import dev.wildware.agents.Emoji
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -371,7 +372,7 @@ fun UpdateCard(
                 if (!inThread && !LocalInlineThreads.current) CardStatusLine(item.statuses, Modifier.padding(bottom = 6.dp))
                 if (density == Density.Compact) Chips(item.level, item.status, item.high, Modifier.padding(bottom = 8.dp), onStatus = chooseStatus, critical = item.critical)
                 Text(
-                    item.title,
+                    remember(item.title) { Emoji.render(item.title) },
                     Modifier.semantics { heading() },
                     color = colors.text,
                     style = type.title,
@@ -609,7 +610,7 @@ fun QuestionCard(
         // left already fill a phone's width.
         Row(verticalAlignment = Alignment.Top) {
             Text(
-                item.prompt,
+                remember(item.prompt) { Emoji.render(item.prompt) },
                 Modifier.weight(1f).semantics { heading() },
                 color = colors.text,
                 style = type.title.copy(fontSize = type.title.fontSize * 1.08f),
@@ -806,7 +807,7 @@ private fun AnsweredQuestionCard(
                 InReplyTo(context, item.threadId)
             }
             Spacer(Modifier.height(10.dp))
-            Text(item.prompt, Modifier.semantics { heading() }, color = colors.text, style = type.title)
+            Text(remember(item.prompt) { Emoji.render(item.prompt) }, Modifier.semantics { heading() }, color = colors.text, style = type.title)
             Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Check, null, tint = colors.success, modifier = Modifier.size(15.dp))
                 Text(

@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.then
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -117,6 +118,8 @@ fun TextInput(
     onSubmit: (() -> Unit)? = null,
     /** The most characters it takes; typing or pasting past it stops there. */
     maxLength: Int? = null,
+    /** Changes what is typed as it is typed (the message box turns a finished `:name:` into its emoji). Not for secret inputs. */
+    inputTransformation: InputTransformation? = null,
 ) {
     val colors = AgentTheme.colors
     val textStyle = style.copy(color = if (enabled) colors.text else colors.textFaint)
@@ -207,7 +210,11 @@ fun TextInput(
             enabled = enabled,
             textStyle = textStyle,
             keyboardOptions = keyboard,
-            inputTransformation = maxLength?.let { remember(it) { CutAt(it) } },
+            inputTransformation = run {
+                val cut = maxLength?.let { remember(it) { CutAt(it) } }
+                if (cut == null || inputTransformation == null) cut ?: inputTransformation
+                else remember(inputTransformation, cut) { inputTransformation.then(cut) }
+            },
             onKeyboardAction = { onSubmit?.invoke() },
             lineLimits = if (multiline) TextFieldLineLimits.MultiLine(minHeightInLines = minLines, maxHeightInLines = maxOf(6, minLines)) else TextFieldLineLimits.SingleLine,
             cursorBrush = SolidColor(colors.accent),

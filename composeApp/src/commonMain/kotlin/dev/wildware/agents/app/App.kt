@@ -54,6 +54,7 @@ import dev.wildware.agents.app.feed.LocalFilePicker
 import dev.wildware.agents.app.feed.LocalDocumentPicker
 import dev.wildware.agents.app.feed.LocalVoiceInput
 import dev.wildware.agents.app.feed.LocalVoiceReview
+import dev.wildware.agents.app.feed.LocalRecentEmoji
 import dev.wildware.agents.app.feed.FilePicker
 import dev.wildware.agents.app.feed.MediaAuth
 import dev.wildware.agents.app.feed.SafeArea
@@ -209,6 +210,7 @@ fun AgentsApp(
                     val folds = remember(session) { CardFolds(session.cardFolds) }
                     // Read once per team opened: the tour starts by itself only on a first sign-in.
                     val tour = remember(session) { TourSeen(model.tourDue(screen.demo)) { model.tourDone(screen.demo) } }
+                    val recentEmoji = remember(platform) { dev.wildware.agents.RecentEmoji(platform.recentEmoji) }
                     CompositionLocalProvider(
                         LocalCardFolds provides folds,
                         LocalMediaAuth provides MediaAuth(session.client.serverUrl, session.client.authorizationHeader),
@@ -219,6 +221,7 @@ fun AgentsApp(
                         LocalPushAlerts provides platform.pushAlerts,
                         LocalVoiceInput provides platform.voiceInput,
                         LocalVoiceReview provides platform.voiceReview,
+                        LocalRecentEmoji provides recentEmoji,
                         LocalAppCommands provides commands,
                         LocalDemo provides screen.demo,
                         LocalOpenSettings provides openSettings,
