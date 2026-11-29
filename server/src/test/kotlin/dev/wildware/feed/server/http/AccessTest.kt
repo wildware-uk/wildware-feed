@@ -174,8 +174,10 @@ class AccessTest {
         assertEquals(400, call(team.member, "PATCH", "/api/messages/$mine", """{}""").status.value)
         assertEquals(404, call(team.member, "PATCH", "/api/messages/nope", """{"body":"x"}""").status.value)
         // The refused edits changed nothing.
+        assertEquals("ship on Friday", team.app.db.one("SELECT body FROM messages WHERE team_id = :team AND id = ?", mine) { it.getString(1) })
+        // Unsent, its words are wiped (docs/DELETES.md).
         val gone = message(call(team.member, "DELETE", "/api/messages/$mine").bodyAsText())
-        assertEquals("ship on Friday", gone["body"]!!.jsonPrimitive.content)
+        assertEquals("", gone["body"]!!.jsonPrimitive.content)
         assertEquals(404, call(team.member, "PATCH", "/api/messages/$mine", """{"body":"x"}""").status.value)
     }
 

@@ -66,7 +66,7 @@ together, linked to each other by title. The apps show them in the channel's **D
 | `GET /api/projects/{reference}/docs/by-title?title=` | the doc a `[[link]]` names, or `404` |
 | `GET /api/docs/{id}` | `{ doc, backlinks: [{ id, title }], canEdit }` |
 | `PUT /api/docs/{id}` | `{ baseVersion, title?, body? }` → the page, or `409` as above |
-| `DELETE /api/docs/{id}` | deletes it; its title is free again |
+| `DELETE /api/docs/{id}` | deletes it for good, with every older version; its title is free again (`docs/DELETES.md`) |
 | `GET /api/docs/{id}/versions` | `{ versions: [{ version, title, size, savedAt, savedBy, restoredFrom }], kept }`, newest first |
 | `GET /api/docs/{id}/versions/{version}` | `{ version }` with its `body` |
 | `POST /api/docs/{id}/restore` | `{ version, baseVersion }` → the page, or `409` |

@@ -565,5 +565,12 @@
   "file": "081-messages-carry-quick-replies.sql",
   "rebuildsTables": false,
   "checksum": "7ca4bdc0ece2a5b3cc231e4009bb812afcf090c27ac5c359e5af8769a5b554cb"
+ },
+ {
+  "version": 82,
+  "name": "deletes-wipe-content",
+  "file": "082-deletes-wipe-content.sql",
+  "rebuildsTables": false,
+  "checksum": "eaae10a4be1ebc019119687ceae3a613f1b81ed239bc52f594856634122215c6"
  }
 ]

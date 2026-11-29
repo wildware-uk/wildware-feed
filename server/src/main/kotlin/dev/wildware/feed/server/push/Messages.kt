@@ -78,7 +78,7 @@ class PushMessages(private val app: App) {
      */
     fun reply(messageId: String, member: String = People.FOUNDER): Reply? {
         data class Row(val author: String, val projectId: String?, val body: String, val replyTo: String?, val updateId: String?, val taskId: String?, val userId: String?, val source: String?)
-        val row = db.one("SELECT author, project_id, body, reply_to, update_id, task_id, user_id, source FROM messages WHERE team_id = :team AND id = ?", messageId) {
+        val row = db.one("SELECT author, project_id, body, reply_to, update_id, task_id, user_id, source FROM messages WHERE team_id = :team AND id = ? AND deleted_at IS NULL", messageId) {
             Row(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5), it.getString(6), it.getString(7), it.getString(8))
         } ?: return null
         val person = if (row.author == "human") row.userId ?: People.FOUNDER else null

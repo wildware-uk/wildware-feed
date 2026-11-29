@@ -247,7 +247,7 @@ No body read. `deleteUpdate` (`src/domain/updates.ts:231-240`):
 - Already deleted → `200` with the row, no event (idempotent).
 - Else set `deleted_at = now` (`src/db/updates.ts:158-164`), publish `update.deleted {updateId, projectId}`.
 
-Nothing cascades: its thread messages, reactions, media, fields, tags stay.
+Nothing cascades: its thread messages, reactions, media, fields, tags stay. **Kotlin server (migration 082): the update and its comments are wiped, with everything on them; see `docs/DELETES.md`.**
 
 Response `200 {"update": Update}` with `deletedAt` set.
 
@@ -345,7 +345,7 @@ No body. `deleteMessage` with `by: human` (`src/domain/messages.ts:477-507`):
 - Unknown → 404 `no such message: <id>`.
 - Already deleted → `200` with the row, no event.
 - Owner may delete anyone's message.
-- If the message's own `replyTo` is null, every live message with `reply_to = id` is soft-deleted too, same timestamp (`:493-495`).
+- If the message's own `replyTo` is null, every live message with `reply_to = id` is soft-deleted too, same timestamp (`:493-495`). **Kotlin server (migration 082): deletes wipe; see `docs/DELETES.md`.**
 - Publish `message.deleted {messageId, projectId, replies:<count>, updateId, replyTo, requestId, taskId}`.
 
 Reactions, acks, media, mentions, fields and tags on it are left alone.

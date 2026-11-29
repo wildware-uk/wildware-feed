@@ -279,7 +279,8 @@ class Messages(private val feed: Feed) {
     }
 
     /**
-     * Soft delete. An agent may unsend only its own; a person their own, and an owner or admin
+     * Delete, for real (docs/DELETES.md): its words and everything on it are wiped ([Wipe]), and only
+     * a tombstone row stays. An agent may unsend only its own; a person their own, and an owner or admin
      * anything ([person] null: the founder, as the one owner always could). A feed post takes its
      * live replies with it. Already deleted is a quiet success, but only for someone who could have
      * deleted it: nobody else learns what an unsent message said.
@@ -299,8 +300,10 @@ class Messages(private val feed: Feed) {
         } else {
             emptyList()
         }
-        db.update("UPDATE messages SET deleted_at = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", at, message.id)
-        for (reply in replies) db.update("UPDATE messages SET deleted_at = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", at, reply)
+        for (id in listOf(message.id) + replies) {
+            db.update("UPDATE messages SET deleted_at = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", at, id)
+            Wipe.message(db, id)
+        }
         // An unsent quick reply takes the choice back (migration 081): the offer's answers drop it.
         message.replyFor?.let { QuickReplies.refresh(feed, it) }
         feed.publish("message.deleted", buildJsonObject {

@@ -140,7 +140,8 @@ class Updates(private val feed: Feed) {
     }
 
     /**
-     * Soft, and quiet when it already is. Nothing on the card goes with it. An agent ([agentId])
+     * Delete, for real, and quiet when it already is (docs/DELETES.md): its words, everything on it
+     * and its comments are wiped ([Wipe]); only tombstone rows stay. An agent ([agentId])
      * may delete only its own; the owner ([agentId] null) any. Already deleted is a quiet success
      * only for someone who could have deleted it.
      */
@@ -149,7 +150,17 @@ class Updates(private val feed: Feed) {
         feed.access.requirePost(update.projectId) { notFound("no such update: $updateId") }
         if (agentId != null && update.agentId != agentId) throw invalid("that update was posted by another agent")
         if (update.deletedAt != null) return@op update
-        db.update("UPDATE updates SET deleted_at = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", feed.now(), update.id)
+        val at = feed.now()
+        db.update("UPDATE updates SET deleted_at = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", at, update.id)
+        Wipe.update(db, update.id)
+        // Its comments go with it, as a feed post's replies do. A question asked on it is its own card.
+        val comments = db.query(
+            "SELECT id FROM messages WHERE team_id = :team AND update_id = ? AND request_id IS NULL AND deleted_at IS NULL ORDER BY seq ASC", update.id,
+        ) { it.getString(1) }
+        for (id in comments) {
+            db.update("UPDATE messages SET deleted_at = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", at, id)
+            Wipe.message(db, id)
+        }
         feed.publish("update.deleted", buildJsonObject { put("updateId", update.id); put("projectId", update.projectId) })
         find(update.id)!!
     }

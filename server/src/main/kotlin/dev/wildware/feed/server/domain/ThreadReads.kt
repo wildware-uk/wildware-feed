@@ -119,7 +119,8 @@ class ThreadReads(private val feed: Feed) {
 
     private fun card(thread: Subscriptions.Thread, projectId: String?): Card = when (thread.kind) {
         "update" -> {
-            val u = feed.updates.find(thread.id) ?: throw notFound("no such update: ${thread.id}")
+            // A deleted update answers as missing, even when read by one of its comments' ids.
+            val u = feed.updates.find(thread.id)?.takeIf { it.deletedAt == null } ?: throw notFound("no such update: ${thread.id}")
             Card("update", u.id, u.projectId, AGENT + u.agentId, u.title, u.body, u.status, u.createdAt)
         }
         "request" -> db.one(

@@ -256,7 +256,7 @@ class Docs(private val feed: Feed) {
         save(id, baseVersion, old.title, old.body!!, actor, restoredFrom = old.version)
     }
 
-    /** Delete the doc: gone from the channel, its title free again. */
+    /** Delete the doc, for real: gone from the channel with its history, its title free again. */
     fun delete(id: String, actor: String): DocRow = feed.op {
         val doc = get(id)
         feed.access.requirePost(doc.projectId) { notFound("no such doc: ${doc.id}") }
@@ -266,7 +266,8 @@ class Docs(private val feed: Feed) {
             "UPDATE docs SET deleted_at = ?, title_key = ?, updated_by = ?, updated_at = ? WHERE team_id = :team AND id = ?",
             now, "deleted:" + doc.id, actor, now, doc.id,
         )
-        db.update("DELETE FROM doc_links WHERE team_id = :team AND doc_id = ?", doc.id)
+        // Its title, text and every older version go: only a tombstone row stays (docs/DELETES.md).
+        Wipe.doc(db, doc.id)
         announce(doc.copy(updatedBy = actor, updatedAt = now), "deleted")
         doc
     }

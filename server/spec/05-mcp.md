@@ -775,7 +775,7 @@ then `resolveCard`: missing or deleted → `not_found` `no such <kind>: <id>` (`
 - Missing → `not_found` `no such message: <id>`. **Already deleted → success with the row, no author check,
   no event.** Else not author → `invalid_argument` `that message was posted by somebody else`.
 - Soft delete (`deleted_at`), body kept; if the message has no `reply_to`, its live replies
-  (`reply_to = id`) are soft-deleted too, whoever wrote them.
+  (`reply_to = id`) are soft-deleted too, whoever wrote them. **Kotlin server (migration 082): deletes wipe; see `docs/DELETES.md`.**
 - Event `message.deleted {messageId, projectId, replies:<n>, updateId, replyTo, requestId, taskId}`.
 - Summary `Unsent. It is gone from your owner’s screen.` Structured `{"message":<messageView incl. deleted_at>}`.
 

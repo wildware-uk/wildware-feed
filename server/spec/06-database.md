@@ -997,6 +997,8 @@ R: `findCardTag` `:214`, `listCardTags` `:230`.
 - **Soft deletes**: `updates.deleted_at`, `messages.deleted_at` (reads filter `deleted_at IS NULL`;
   `messages.ts:45`, `updates.ts:144`); `agents.revoked_at`; `sessions.ended_at`; `update_shares.revoked_at`;
   projects are archived, never deleted. Nothing cascades from a soft delete (replies, reactions, media stay).
+  **Kotlin server (migration 082):** a deleted message, update or doc keeps only a tombstone row; its
+  words and everything on it are wiped (`docs/DELETES.md`).
 - **Hard deletes**: `media` (FK cascade to derivatives, upload_tokens), `derivatives`, expired unused
   `upload_tokens`, `reactions`, `card_tags`, `tags` (with manual cascade to `card_tags`, `tags.ts:140-145`),
   `card_fields`, `push_subscriptions`, `owner_devices`, `message_mentions`.
