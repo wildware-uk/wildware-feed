@@ -121,6 +121,8 @@ def check(args):
 def notes(args):
     with open(args.notes_file, encoding="utf-8") as f:
         text = f.read().strip()
+    # App Store Connect refuses characters outside the Basic Multilingual Plane (emoji) in whatsNew.
+    text = "".join(c for c in text if ord(c) <= 0xFFFF and c != "\ufe0f").strip()
     if not text:
         print("No notes given; leaving What to Test alone.")
         return

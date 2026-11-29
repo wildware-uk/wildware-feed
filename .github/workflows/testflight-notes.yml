@@ -1,0 +1,43 @@
+# Sets "What to Test" on a TestFlight build that is already uploaded, e.g. when the release run's notes step failed.
+name: TestFlight notes
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'App version, e.g. 1.0.39'
+        required: true
+      build:
+        description: 'Build number, e.g. 44.1 (the release run number and attempt)'
+        required: true
+      notes:
+        description: 'What to Test'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BUNDLE_ID: dev.wildware.agents
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set What to Test
+        timeout-minutes: 22
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          NOTES: ${{ github.event.inputs.notes }}
+          VERSION: ${{ github.event.inputs.version }}
+          BUILD: ${{ github.event.inputs.build }}
+        run: |
+          set -euo pipefail
+          export ASC_KEY_PATH="$RUNNER_TEMP/asc-key.p8"
+          trap 'rm -f "$ASC_KEY_PATH"' EXIT
+          printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode > "$ASC_KEY_PATH"
+          printf '%s' "$NOTES" > "$RUNNER_TEMP/notes.txt"
+          python3 .github/scripts/asc.py notes "$BUNDLE_ID" "$VERSION" "$BUILD" "$RUNNER_TEMP/notes.txt" --wait-minutes 20
