@@ -298,6 +298,7 @@ internal class FeedMapper(
                 blocks = update.blocks.cardBlocks(CardKinds.Update, update.id),
                 secrets = update.secrets.shared(CardKinds.Update, update.id),
                 prs = update.prs,
+                statuses = liveStatuses(statuses, agents),
             )
         }
         is PostCard -> cardTime(createdAt, activityAt, post.message.editedAt).let { time -> FeedItem.Post(
@@ -335,6 +336,7 @@ internal class FeedMapper(
             blocks = post.blocks.cardBlocks(CardKinds.Message, id),
             secrets = post.secrets.shared(CardKinds.Message, id),
             quickReplies = post.message.replies?.quick(id),
+            statuses = liveStatuses(statuses, agents),
         ) }
     }
 
@@ -431,6 +433,7 @@ internal class FeedMapper(
             pinned = request.pinned,
             refs = request.refs.linked(agents, project, request.projectId),
             blocks = request.blocks.cardBlocks(CardKinds.Request, request.id),
+            statuses = liveStatuses(statuses, agents),
         )
     }
 
@@ -576,6 +579,20 @@ internal class FeedMapper(
             mine = answerOf(me)?.button,
         )
     }
+
+    /** Each agent's live status on a thread, newest first, as the screen draws it. */
+    private fun liveStatuses(statuses: List<dev.wildware.agents.ThreadStatusView>, agents: AgentDirectory): List<dev.wildware.agents.app.feed.LiveStatus> =
+        statuses.map { s ->
+            dev.wildware.agents.app.feed.LiveStatus(
+                cardKind = s.card.kind,
+                cardId = s.card.id,
+                agent = agents.agent(s.agentId, s.agentName),
+                state = liveState(s.state),
+                text = s.text,
+                updated = "updated ${relativeLabel(s.updatedAt)}",
+                updatedDetail = "Updated ${exactTime(s.updatedAt)}",
+            )
+        }
 
     /** The blocks on a card, with who you are, so the screen knows your tick and your vote. */
     private fun List<dev.wildware.agents.BlockView>.cardBlocks(kind: String, id: String): List<dev.wildware.agents.app.feed.CardBlock> {
@@ -999,6 +1016,14 @@ internal fun level(wire: String): Level = when (wire) {
     "warn", "warning" -> Level.Warning
     "error" -> Level.Error
     else -> Level.Info
+}
+
+/** An agent's live status state; one newer than this app reads as working. */
+internal fun liveState(wire: String): dev.wildware.agents.app.feed.LiveState = when (wire) {
+    dev.wildware.agents.ThreadStatusView.Blocked -> dev.wildware.agents.app.feed.LiveState.Blocked
+    dev.wildware.agents.ThreadStatusView.Waiting -> dev.wildware.agents.app.feed.LiveState.Waiting
+    dev.wildware.agents.ThreadStatusView.Done -> dev.wildware.agents.app.feed.LiveState.Done
+    else -> dev.wildware.agents.app.feed.LiveState.Working
 }
 
 internal fun workStatus(wire: String?): WorkStatus? = when (wire) {

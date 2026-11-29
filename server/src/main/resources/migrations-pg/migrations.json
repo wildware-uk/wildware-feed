@@ -220,5 +220,11 @@
   "name": "agents-share-their-secrets",
   "file": "083-agents-share-their-secrets.sql",
   "checksum": "cb0fd83d17cb647c8be1899b5b1e29259e42a2f91e92714e1073dd9c2d90db34"
+ },
+ {
+  "version": 84,
+  "name": "thread-statuses",
+  "file": "084-thread-statuses.sql",
+  "checksum": "c4970d4a4cab7df8d96e0bb6d384cff53daadefc2ae99b0fa4ebb1bcdc420ede"
  }
 ]

@@ -90,6 +90,8 @@ fun InlineThread(
             Box(Modifier.fillMaxWidth().height(1.dp).background(colors.border))
             Spacer(Modifier.height(6.dp))
         }
+        // Each agent's live status, at the top of the thread.
+        PinnedStatuses(item, Modifier.padding(top = if (replies.isNotEmpty() || replying) 4.dp else 12.dp))
         HeadQuestions(item)
         // Newest replies are on top, so the way to add one is too: a sent reply lands right under it.
         if (replying) {

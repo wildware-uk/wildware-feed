@@ -579,5 +579,12 @@
   "file": "083-agents-share-their-secrets.sql",
   "rebuildsTables": false,
   "checksum": "d3936a2fefcd079161b9c1db5f825560921b289ffb75f88ed8da311dc07000ee"
+ },
+ {
+  "version": 84,
+  "name": "thread-statuses",
+  "file": "084-thread-statuses.sql",
+  "rebuildsTables": false,
+  "checksum": "9fa9f1837cfc3749288d741c6d1184ffe1eee5a63f650497e86f43a1dbc8df5f"
  }
 ]

@@ -263,6 +263,7 @@ class TeamLeakTest {
         sub("connection", b["session"].orEmpty())
         sub("token", b["token"].orEmpty())
         sub("name", listOf("KEY_ONE", "KEY_TWO"))
+        sub("agent", b["agent"].orEmpty())
         sub("version", listOf("1", "2"))
         return paths
     }

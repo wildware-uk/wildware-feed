@@ -44,6 +44,9 @@ class FakeDashboard(scheduler: TestCoroutineScheduler) {
     var notificationsMissing = false
     var agentNames = mapOf("a1" to "Builder", "a2" to "Scout")
 
+    /** Every live status on a thread, as `GET /api/thread-statuses` answers (docs/THREAD_STATUS.md). */
+    var statuses = listOf<ThreadStatusView>()
+
     /** Each card's blocks, by "kind/id", as `GET /api/cards/{kind}/{id}/blocks` answers. */
     var blocks = mapOf<String, List<BlockView>>()
 
@@ -162,6 +165,7 @@ class FakeDashboard(scheduler: TestCoroutineScheduler) {
                     .sortedBy { it.createdAt },
                 reactions = reactions,
             )))
+            "/api/thread-statuses" -> ok(json.encodeToString(ThreadStatusesSnapshot.serializer(), ThreadStatusesSnapshot(seq, statuses)))
             "/api/snapshot/requests" -> ok(json.encodeToString(RequestsSnapshot.serializer(), RequestsSnapshot(seq, requests = requests)))
             "/api/pairings" -> pairings?.let { ok(json.encodeToString(PairingsSnapshot.serializer(), PairingsSnapshot(seq, pairings = it))) }
                 ?: ok("""{"error":"not_found","message":"no such API route: /api/pairings"}""", HttpStatusCode.NotFound)

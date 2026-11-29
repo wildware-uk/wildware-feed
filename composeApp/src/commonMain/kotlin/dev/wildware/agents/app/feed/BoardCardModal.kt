@@ -200,6 +200,7 @@ private fun BoardCardBody(ui: FeedUi, item: Threaded, phone: Boolean, modifier: 
     Box(modifier.fillMaxWidth()) {
     Column(Modifier.fillMaxWidth().semantics { testTag = "board-card-body" }.verticalScroll(scroll).closesComposer(ui).padding(horizontal = if (phone) 12.dp else 16.dp)) {
         Spacer(Modifier.height(4.dp))
+        PinnedStatuses(item, Modifier.padding(bottom = 8.dp))
         key(item.id) {
             FeedItemView(item, selected = false, density = if (phone) Density.Compact else Density.Comfortable, inThread = true)
         }

@@ -203,6 +203,7 @@ class ChannelAccessLeakTest {
         sub("variant", listOf("original", "thumb"))
         sub("agentId", listOf("x"))
         sub("block", listOf("ship"))
+        sub("agent", listOf("x"))
         sub("version", listOf("1", "2"))
         for (slot in listOf("connection", "token", "name")) sub(slot, listOf("x"))
         return paths

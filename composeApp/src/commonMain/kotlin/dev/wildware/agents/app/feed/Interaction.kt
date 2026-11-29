@@ -51,6 +51,8 @@ sealed interface FeedEvent {
     data class React(val targetId: String, val emoji: String) : FeedEvent
     /** Tick or untick one line of a checklist block. */
     data class CheckBlockItem(val cardKind: String, val cardId: String, val blockId: String, val itemId: String, val done: Boolean) : FeedEvent
+    /** Clear an agent's live status on a thread (docs/THREAD_STATUS.md). */
+    data class ClearStatus(val cardKind: String, val cardId: String, val agentId: String) : FeedEvent
     /** Vote on a poll block: [options] replaces your vote; none takes it back. */
     data class VoteBlock(val cardKind: String, val cardId: String, val blockId: String, val options: List<String>) : FeedEvent
     /** Start replying to a line in a thread: the reply box says who it answers. */

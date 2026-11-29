@@ -38,6 +38,7 @@ object Access {
         "GET /api/board" to M,
         "GET /api/settings/board" to M,
         "GET /api/cards/{kind}/{id}/blocks" to M,
+        "GET /api/thread-statuses" to M, // live statuses on threads (migration 084)
         "GET /api/cards/{kind}/{id}/assignees" to M,
         "GET /api/projects/{reference}/agents" to M,
         "GET /api/github" to M, // whether GitHub is connected, and to which accounts (docs/GITHUB.md)
@@ -64,6 +65,7 @@ object Access {
         "POST /api/apps/{view}/state" to M,
         "POST /api/cards/{kind}/{id}/blocks/{block}/check" to M,
         "POST /api/cards/{kind}/{id}/blocks/{block}/vote" to M,
+        "DELETE /api/cards/{kind}/{id}/statuses/{agent}" to M, // clear an agent's live status: Post on its channel
         "GET /api/feedback" to M,
         "POST /api/feedback" to M,
 

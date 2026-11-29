@@ -367,6 +367,8 @@ fun UpdateCard(
                 timeDetail = item.timeDetail,
             )
             Column(Modifier.padding(start = indent, top = 8.dp)) {
+                // The newest live status, one line; its thread (inline or opened) shows them all.
+                if (!inThread && !LocalInlineThreads.current) CardStatusLine(item.statuses, Modifier.padding(bottom = 6.dp))
                 if (density == Density.Compact) Chips(item.level, item.status, item.high, Modifier.padding(bottom = 8.dp), onStatus = chooseStatus, critical = item.critical)
                 Text(
                     item.title,
@@ -621,6 +623,7 @@ fun QuestionCard(
             }
         }
         Spacer(Modifier.height(6.dp))
+        if (!inThread && showDiscussion && !LocalInlineThreads.current) CardStatusLine(item.statuses, Modifier.padding(bottom = 6.dp))
         if (folded) {
             // Its header and question stay, so the owner still sees who waits and on what.
             FoldedSummary(item.body, item.replies.size, nothingSaid = null)
@@ -1150,6 +1153,7 @@ fun PostCard(item: FeedItem.Post, modifier: Modifier = Modifier, density: Densit
                 voice = item.voice,
             )
             Column(Modifier.padding(start = indent, top = 8.dp)) {
+                if (!inThread && !LocalInlineThreads.current) CardStatusLine(item.statuses, Modifier.padding(bottom = 6.dp))
                 if (density == Density.Compact && item.status != null) Chips(null, item.status, modifier = Modifier.padding(bottom = 8.dp), onStatus = chooseStatus)
                 if (fold?.folded == true) {
                     FoldedSummary(item.body, item.replies.size)

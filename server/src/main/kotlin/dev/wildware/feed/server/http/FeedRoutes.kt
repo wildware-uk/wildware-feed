@@ -362,6 +362,27 @@ fun Route.feedRoutes(app: App) {
         },
     )
 
+    // Live statuses on threads (migration 084, docs/THREAD_STATUS.md): every one this person may
+    // see, newest first, and a person clearing one.
+    endpoint(
+        "/api/thread-statuses",
+        HttpMethod.Get to {
+            val seq = app.bus.lastSeq
+            call.respondOwner(200, buildJsonObject {
+                put("seq", seq)
+                put("statuses", JsonArray(app.feed.statuses.visible().map { it.json }))
+            })
+        },
+    )
+
+    endpoint(
+        "/api/cards/{kind}/{id}/statuses/{agent}",
+        HttpMethod.Delete to {
+            val cleared = app.feed.statuses.clear(card(), param("agent"), Viewer.MEMBER + call.person.id)
+            call.respondOwner(200, buildJsonObject { put("cleared", cleared) })
+        },
+    )
+
     endpoint(
         "/api/cards/{kind}/{id}/blocks/{block}/check",
         HttpMethod.Post to {

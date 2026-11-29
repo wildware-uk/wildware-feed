@@ -41,5 +41,7 @@ internal object Wipe {
     private fun card(db: Database, kind: String, id: String) {
         db.update("DELETE FROM card_secrets WHERE team_id = :team AND card_kind = ? AND card_id = ?", kind, id)
         db.update("DELETE FROM card_assignees WHERE team_id = :team AND card_kind = ? AND card_id = ?", kind, id)
+        // Its live statuses (migration 084): a thread that is gone has nobody working in it.
+        db.update("DELETE FROM thread_statuses WHERE team_id = :team AND thread_kind = ? AND thread_id = ?", kind, id)
     }
 }

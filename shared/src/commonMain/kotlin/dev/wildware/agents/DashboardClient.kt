@@ -581,6 +581,14 @@ class DashboardClient(
             })
         }.decoded<ReactionsBody>().reactions
 
+    /** Every agent's live status on the threads this person can see, newest first (docs/THREAD_STATUS.md). */
+    suspend fun threadStatuses(): ThreadStatusesSnapshot = http.get("api/thread-statuses") { authorise() }.decoded()
+
+    /** Clears [agentId]'s live status on the thread [card] starts. */
+    suspend fun clearThreadStatus(card: CardRef, agentId: String) {
+        http.delete("api/cards/${card.kind.encodeURLPathPart()}/${card.id.encodeURLPathPart()}/statuses/${agentId.encodeURLPathPart()}") { authorise() }.requireSuccess()
+    }
+
     /** A card's blocks as they are now (docs/BLOCKS.md). */
     @Throws(Exception::class)
     suspend fun blocks(card: CardRef): List<BlockView> =

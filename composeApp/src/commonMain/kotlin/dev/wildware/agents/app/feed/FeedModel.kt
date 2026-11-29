@@ -478,6 +478,32 @@ data class FieldsForm(
     val understood: Boolean = true,
 )
 
+/** Where an agent's live status says it is (docs/THREAD_STATUS.md). [label] is what the chip says. */
+enum class LiveState(val label: String) {
+    Working("Working"),
+    Blocked("Blocked"),
+    Waiting("Waiting on you"),
+    Done("Done"),
+}
+
+/**
+ * One agent's live status on a thread: a short line it keeps current instead of posting comments.
+ * [cardKind] and [cardId] name the thread's card, to clear it by.
+ */
+@Immutable
+data class LiveStatus(
+    val cardKind: String,
+    val cardId: String,
+    val agent: Agent,
+    val state: LiveState,
+    /** Short markdown. */
+    val text: String,
+    /** "updated 3m ago". */
+    val updated: String,
+    /** The whole instant, to hover or hear. */
+    val updatedDetail: String = "",
+)
+
 /** A card that can have a thread under it. */
 sealed interface Threaded : FeedItem {
     val title: String
@@ -486,6 +512,8 @@ sealed interface Threaded : FeedItem {
     val unreadReplies: Int
     /** Pinned above the rest of the feed, as the dashboard last said. */
     val pinned: Boolean
+    /** Each agent's live status on the thread, newest first. */
+    val statuses: List<LiveStatus>
 }
 
 sealed interface FeedItem {
@@ -537,6 +565,7 @@ sealed interface FeedItem {
         val secrets: List<SharedSecret> = emptyList(),
         /** Pull requests an agent linked, drawn as chips with their CI and reviews (server migration 080). */
         val prs: List<dev.wildware.agents.PrView> = emptyList(),
+        override val statuses: List<LiveStatus> = emptyList(),
     ) : Threaded {
         override val starter: Author get() = Author.AgentAuthor(agent)
     }
@@ -607,6 +636,7 @@ sealed interface FeedItem {
         val answered: Answered? = null,
         /** Blocks drawn on the question: a checklist to tick, a diff to decide on, a poll. */
         val blocks: List<CardBlock> = emptyList(),
+        override val statuses: List<LiveStatus> = emptyList(),
     ) : Threaded {
         /** Still waiting on someone: it has controls, and sits under "Waiting on you". */
         val waiting: Boolean get() = answered == null
@@ -681,6 +711,7 @@ sealed interface FeedItem {
         val secrets: List<SharedSecret> = emptyList(),
         /** Buttons or a small form the agent put on it; a tap is your reply under it. Null for none. */
         val quickReplies: QuickReplies? = null,
+        override val statuses: List<LiveStatus> = emptyList(),
     ) : Threaded {
         override val title: String get() = body.lineSequence().first().take(120)
         override val starter: Author get() = author

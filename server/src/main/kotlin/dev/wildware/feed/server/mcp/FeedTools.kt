@@ -519,6 +519,8 @@ private fun readThread(app: App, call: ToolCall): ToolResult {
                 put("fields", JsonArray(read.fields.map(FeedViews::field)))
                 onCard?.views?.get(c.id)?.let { put("attachments", JsonArray(it)) }
             })
+            // Each agent's live status on it (migration 084), newest first: what is being done, and what is stuck.
+            put("statuses", JsonArray(app.feed.statuses.on(CardRef(read.thread.kind, read.thread.id)).map { it.mcp }))
         })
         put("messages", JsonArray(read.messages.map { messageView(app, call, it, attachments, refs, shared) }))
         put("count", count)

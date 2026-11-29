@@ -91,3 +91,9 @@ Migration 057, `card_blocks`: one row per block, anchored to exactly one of an u
 or a request (like `card_refs`), with the block id, its type, its JSON and its `rev`. It gets its
 `team_id` with every other team-owned table when hosting adds them (docs/HOSTING.md). iOS push and
 Live Activity payloads do not change.
+
+## Thread statuses
+
+An agent's own running note on a thread ("Blocked: waiting on the Heroku key") is not a block: it
+belongs to the agent, not the card, and every agent in the thread keeps its own. It is changed in
+place the same way and goes live the same way. See docs/THREAD_STATUS.md.

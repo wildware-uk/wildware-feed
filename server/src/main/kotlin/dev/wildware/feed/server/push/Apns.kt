@@ -214,6 +214,16 @@ class Apns(
                     mention = dev.wildware.feed.server.domain.Subscriptions.OWNER_MENTION.containsMatchIn(built.body),
                 )
             }
+            // An agent's live status moved into blocked or waiting (migration 084): one alert with its words.
+            dev.wildware.feed.server.domain.ThreadStatuses.EVENT -> {
+                if ((event.payload["alert"] as? JsonPrimitive)?.content != "true") return null
+                val built = messages.threadStatus(event.payload) ?: return null
+                Alert(
+                    built.message, "MESSAGE", thread(built.projectId), built.projectId, built.text,
+                    about = dev.wildware.feed.server.domain.AlertPrefs.About("message", agentId = built.agentId, projectSlug = slug(built.projectId)),
+                    followed = follows.hears(who, "message", built.projectId, dev.wildware.feed.server.domain.Subscriptions.Thread(built.card.kind, built.card.id), toThem = true),
+                )
+            }
             "pairing.created" -> {
                 val pairingId = id("pairingId") ?: return null
                 val pairing = app.pairings.find(pairingId)?.takeIf { it.state == "pending" } ?: return null
@@ -337,7 +347,7 @@ class Apns(
 
     companion object {
         /** The events that can raise an alert. */
-        private val ALERTING = setOf("request.created", "update.created", "message.created", "pairing.created")
+        private val ALERTING = setOf("request.created", "update.created", "message.created", "pairing.created", dev.wildware.feed.server.domain.ThreadStatuses.EVENT)
 
         const val EXPIRATION_S = 15 * 60
 

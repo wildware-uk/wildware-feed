@@ -50,6 +50,35 @@ class PushMessages(private val app: App) {
         )
     }
 
+    class ThreadStatus(val message: PushMessage, val card: dev.wildware.feed.server.domain.CardRef, val projectId: String?, val agentId: String, val text: String)
+
+    /**
+     * An agent's live status that moved into blocked or waiting (migration 084), from its
+     * `thread_status.updated` event: "Rover is blocked" or "Rover is waiting on you", with its text.
+     * Null once it moved on or was cleared. Its tag is the agent's on that thread, so a newer one
+     * replaces it on the lock screen.
+     */
+    fun threadStatus(payload: kotlinx.serialization.json.JsonObject): ThreadStatus? {
+        fun text(key: String) = (payload[key] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        val card = payload["card"] as? kotlinx.serialization.json.JsonObject ?: return null
+        val kind = (card["kind"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return null
+        val id = (card["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return null
+        val agentId = text("agentId") ?: return null
+        val ref = dev.wildware.feed.server.domain.CardRef(kind, id)
+        val status = dev.wildware.feed.server.domain.ThreadStatuses(dev.wildware.feed.server.domain.Feed(db, app.bus, app.clock)).on(ref)
+            .firstOrNull { it.agentId == agentId && it.state == text("state") } ?: return null
+        val who = status.agentName ?: "Removed agent"
+        return ThreadStatus(
+            PushMessage(
+                title = if (status.state == "waiting") "$who is waiting on you" else "$who is blocked",
+                body = PlainText.notification(status.text),
+                url = projectUrl(status.projectId, id),
+                tag = "status-$kind-$id-$agentId",
+            ),
+            ref, status.projectId, agentId, status.text,
+        )
+    }
+
     class Update(val message: PushMessage, val projectId: String?, val body: String, val level: String?, val priority: String?, val agentId: String? = null)
 
     fun update(updateId: String): Update? {

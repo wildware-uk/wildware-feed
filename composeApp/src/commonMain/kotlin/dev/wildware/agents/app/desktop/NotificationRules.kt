@@ -12,6 +12,7 @@ import dev.wildware.agents.PlainText
 import dev.wildware.agents.PostCard
 import dev.wildware.agents.RequestCard
 import dev.wildware.agents.ThreadLine
+import dev.wildware.agents.ThreadStatusView
 import dev.wildware.agents.UpdateCard
 import dev.wildware.agents.app.feed.TeamState
 import dev.wildware.agents.app.sound.Sound
@@ -43,7 +44,9 @@ data class DesktopNotice(
  *   `@their-handle` counting as a mention; what this person wrote themselves never notifies them.
  *   "The owner" above is this device's person: a line a teammate wrote is theirs, not this person's.
  * - an update an agent marked critical (other updates stay in the feed and under the bell);
- * - an agent asking to join, whatever the device's choice of alerts: it waits on the owner.
+ * - an agent asking to join, whatever the device's choice of alerts: it waits on the owner;
+ * - an agent's live status on a thread moving into blocked or waiting (docs/THREAD_STATUS.md), once
+ *   per move: its words changing while it stays blocked, or working and done, are quiet.
  *
  * What the owner follows comes first ([Follows]): a thread they unfollowed is quiet, one they chose to
  * follow announces every agent's reply, and a muted project announces only what is critical.
@@ -60,6 +63,10 @@ class NotificationRules(private val maxBody: Int = 140) {
     private var baselined = false
     private val seen = HashSet<String>()
     private var watermark = Long.MIN_VALUE
+
+    /** Each status's state as last seen, by thread and agent; and the newest change seen. */
+    private val statusStates = HashMap<String, String>()
+    private var statusWatermark = Long.MIN_VALUE
 
     /** What changed since the last call that deserves a notice. [prefs] is the device's choice of alerts; null is all. */
     fun next(
@@ -86,6 +93,9 @@ class NotificationRules(private val maxBody: Int = 140) {
             feed.allCards.filterIsInstance<UpdateCard>().forEach { seen += updateKey(it.id) }
             threads.forEach { thread -> thread.lines.forEach { seen += messageKey(it.message.id) } }
             watermark = threads.flatMap { it.lines }.maxOfOrNull { it.message.createdAt } ?: Long.MIN_VALUE
+            val statuses = statusesOf(feed, waiting)
+            statuses.forEach { (_, s) -> statusStates[statusKey(s)] = s.state }
+            statusWatermark = statuses.maxOfOrNull { it.second.updatedAt } ?: Long.MIN_VALUE
             return emptyList()
         }
 
@@ -134,7 +144,33 @@ class NotificationRules(private val maxBody: Int = 140) {
             }
         }
         watermark = maxOf(watermark, threads.flatMap { it.lines }.maxOfOrNull { it.message.createdAt } ?: Long.MIN_VALUE)
+        val statuses = statusesOf(feed, waiting)
+        for ((projectName, status) in statuses) {
+            val key = statusKey(status)
+            val before = statusStates.put(key, status.state)
+            if (status.state != ThreadStatusView.Blocked && status.state != ThreadStatusView.Waiting) continue
+            // A move into blocked or waiting; a status first seen only now (its card just loaded) counts when it is newer than what was seen.
+            if (before == status.state || (before == null && status.updatedAt <= statusWatermark)) continue
+            val chosen = follows.chosen(status.card.kind, status.card.id)
+            if (chosen == false) continue
+            if (chosen == null && follows.level(status.projectId) == NotifyLevel.Muted) continue
+            if (!AlertPrefs.allows(prefs, AlertPrefs.Message)) continue
+            val name = status.agentName ?: "Removed agent"
+            val what = if (status.state == ThreadStatusView.Waiting) "$name is waiting on you" else "$name is blocked"
+            notices += DesktopNotice("$key-${status.updatedAt}", title(what, projectName), plain(status.text), status.card.id, sound = Sound.Message)
+        }
+        statusWatermark = maxOf(statusWatermark, statuses.maxOfOrNull { it.second.updatedAt } ?: Long.MIN_VALUE)
         return notices
+    }
+
+    /** Every live status on the cards and questions in hand, each with its card's project name. */
+    private fun statusesOf(feed: FeedState, waiting: List<RequestCard>): List<Pair<String?, ThreadStatusView>> =
+        feed.allCards.flatMap { card -> card.statuses.map { cardProject(card) to it } } +
+            (waiting + feed.waiting).distinctBy { it.id }.flatMap { q -> q.statuses.map { q.projectName to it } }
+
+    private fun cardProject(card: FeedCard): String? = when (card) {
+        is PostCard -> card.projectName
+        is UpdateCard -> card.projectName
     }
 
     /** One card's conversation: the card's own post line (if a post) and its replies. */
@@ -211,6 +247,7 @@ class NotificationRules(private val maxBody: Int = 140) {
         private fun pairingKey(id: String) = "pairing-$id"
         private fun messageKey(id: String) = "message-$id"
         private fun updateKey(id: String) = "update-$id"
+        private fun statusKey(s: ThreadStatusView) = "status-${s.card.kind}-${s.card.id}-${s.agentId}"
     }
 }
 
