@@ -689,8 +689,9 @@ class McpEdgeTest : ParityTest() {
         val long = ownerMessage(u, "owner long " + "x".repeat(300) + "   ")
         val reply = b.ok("post_message", obj("body" to "b answers", "message_id" to long))["message"].o
         val bId = reply["author"].s
-        val longView = obj("id" to long, "project_id" to p.id, "update_id" to u, "task_id" to null, "reply_to" to null, "author" to "human",
-            "body" to "owner long " + "x".repeat(300), "created_at" to TS)
+        // The Kotlin server says whose a person's message is to answer (docs/THREAD_RESPONDER.md): a wrote the card.
+        val longView = JsonObject(obj("id" to long, "project_id" to p.id, "update_id" to u, "task_id" to null, "reply_to" to null, "author" to "human",
+            "body" to "owner long " + "x".repeat(300), "created_at" to TS) + if (Parity.kotlin) obj("role" to "addressed", "responder" to a.name) else obj())
         val replyView = obj("id" to reply["id"], "project_id" to p.id, "update_id" to u, "task_id" to null, "reply_to" to null, "answers" to long,
             "author" to bId, "body" to "b answers", "created_at" to TS, "author_name" to b.name,
             "in_reply_to" to obj("id" to long, "author" to "human", "body" to "owner long " + "x".repeat(229) + "…", "truncated" to true))
@@ -712,7 +713,8 @@ class McpEdgeTest : ParityTest() {
         val one = ownerMessage(u, "just one")
         val single = a.tool("get_messages")
         whole(single, "1 new message, oldest first.", obj(
-            "messages" to arr(obj("id" to one, "project_id" to p.id, "update_id" to u, "task_id" to null, "reply_to" to null, "author" to "human", "body" to "just one", "created_at" to TS)),
+            "messages" to arr(JsonObject(obj("id" to one, "project_id" to p.id, "update_id" to u, "task_id" to null, "reply_to" to null, "author" to "human", "body" to "just one", "created_at" to TS) +
+                if (Parity.kotlin) obj("role" to "addressed", "responder" to a.name) else obj())),
             "count" to 1, "cursor" to single.structured["cursor"], "unread" to 0, "marked_read" to true,
         ))
 

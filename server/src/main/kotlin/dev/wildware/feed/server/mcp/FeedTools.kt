@@ -17,6 +17,7 @@ import dev.wildware.feed.server.domain.JsText
 import dev.wildware.feed.server.domain.MessageRow
 import dev.wildware.feed.server.domain.Messages
 import dev.wildware.feed.server.domain.QuickReplies
+import dev.wildware.feed.server.domain.Responders
 import dev.wildware.feed.server.domain.ProjectRow
 import dev.wildware.feed.server.domain.Projects
 import dev.wildware.feed.server.domain.GroupRow
@@ -327,11 +328,14 @@ fun ToolRegistry.registerFeedTools(app: App) {
         // A mention in a thread the agent was not in: say how to read the rest of it.
         val joined = page.messages.filter { ThreadReads.hint(app.db, call.agent.id, it) != null }
         val joinedIds = joined.map { it.id }.toSet()
-        val notes = attachments.notes + joined.map { "message ${it.id} @mentions you in a thread you were not in: call get_messages with message_id ${it.id} to read all of it, files included." }
+        val responders = Responders(app.db)
+        val deliveries = page.messages.associate { it.id to responders.delivery(call.agent.id, Responders.Line.of(it)) }
+        val notes = attachments.notes + joined.map { "message ${it.id} @mentions you in a thread you were not in: call get_messages with message_id ${it.id} to read all of it, files included." } +
+            deliveryNotes(page.messages.map { it.id }, deliveries, call.agent.id)
         val summary = if (count == 0 || notes.isEmpty()) read else read + "\n" + notes.joinToString("\n")
         ToolResult.ok(summary, buildJsonObject {
             put("messages", JsonArray(page.messages.map { message ->
-                messageView(app, call, message, attachments, refs, shared, hint = message.id in joinedIds)
+                messageView(app, call, message, attachments, refs, shared, hint = message.id in joinedIds, delivery = deliveries[message.id])
             }))
             put("count", count)
             put("cursor", page.cursor)
@@ -421,6 +425,7 @@ fun ToolRegistry.registerFeedTools(app: App) {
 private fun messageView(
     app: App, call: ToolCall, message: MessageRow, attachments: Attachments.Result,
     refs: Map<String, List<JsonObject>>, shared: Map<String, List<CardSecrets.Shared>>, hint: Boolean = false,
+    delivery: Responders.Delivery? = null,
 ): JsonObject {
     val messages = app.feed.messages
     val parent = messages.quoted(message, call.author)
@@ -447,6 +452,12 @@ private fun messageView(
         shared[message.id]?.let { list -> put("secrets", JsonArray(list.map { JsonPrimitive(it.name) })) }
         // A mention in a thread it was not in: the thread to read for the rest.
         if (hint) Subscriptions.threadOf(message)?.let { t -> put("thread", buildJsonObject { put("kind", t.kind); put("id", t.id) }) }
+        // A person's message: this agent's to answer, or fyi while another agent handles the thread.
+        delivery?.let { d ->
+            put("role", d.role)
+            d.responder?.let { put("responder", it.name) }
+            d.claimedBy?.let { put("claimed_by", it.name) }
+        }
     }
 }
 
@@ -478,12 +489,18 @@ private fun readThread(app: App, call: ToolCall): ToolResult {
     val lines = mutableListOf("The whole thread: $what, oldest first. Your read cursor did not move.")
     if (read.earlier > 0) lines += "${read.earlier} older repl${if (read.earlier == 1) "y is" else "ies are"} left out: the thread is longer than ${ThreadReads.LIMIT}."
     if (read.withheld > 0) lines += "${read.withheld} line${plural(read.withheld)} addressed only to other agents ${if (read.withheld == 1) "is" else "are"} not shown."
+    val responders = Responders(app.db)
+    val deliveries = read.messages.associate { it.id to responders.delivery(call.agent.id, Responders.Line.of(it)) }
+    val responder = responders.responder(read.thread, Long.MAX_VALUE)
+    if (responder != null) lines += if (responder.id == call.agent.id) "You are this thread's responder: its person's messages are yours to answer." else "${responder.name} is this thread's responder."
     val notes = (onCard?.notes.orEmpty()) + attachments.notes
     val author = app.feed.messages.authorName(c.author)
     return ToolResult.ok((lines + notes).joinToString("\n"), buildJsonObject {
         put("thread", buildJsonObject {
             put("kind", read.thread.kind)
             put("id", read.thread.id)
+            // Who answers a person here now (docs/THREAD_RESPONDER.md); absent until someone does.
+            responder?.let { r -> put("responder", buildJsonObject { put("agent_id", r.id); put("agent_name", r.name) }) }
             put("project_id", c.projectId)
             put("channel", slug)
             put("card", buildJsonObject {
@@ -522,7 +539,7 @@ private fun readThread(app: App, call: ToolCall): ToolResult {
             // Each agent's live status on it (migration 084), newest first: what is being done, and what is stuck.
             put("statuses", JsonArray(app.feed.statuses.on(CardRef(read.thread.kind, read.thread.id)).map { it.mcp }))
         })
-        put("messages", JsonArray(read.messages.map { messageView(app, call, it, attachments, refs, shared) }))
+        put("messages", JsonArray(read.messages.map { messageView(app, call, it, attachments, refs, shared, delivery = deliveries[it.id]) }))
         put("count", count)
         put("withheld", read.withheld)
         put("earlier", read.earlier)
@@ -530,6 +547,27 @@ private fun readThread(app: App, call: ToolCall): ToolResult {
 }
 
 private fun plural(n: Int) = if (n == 1) "" else "s"
+
+/**
+ * get_messages' summary lines on roles (docs/THREAD_RESPONDER.md): which of a person's messages are
+ * fyi, and which another agent already claimed, so neither is answered twice.
+ */
+private fun deliveryNotes(ids: List<String>, deliveries: Map<String, Responders.Delivery?>, agentId: String): List<String> {
+    val notes = mutableListOf<String>()
+    val fyi = ids.filter { deliveries[it]?.addressed == false }
+    if (fyi.isNotEmpty()) {
+        val by = fyi.mapNotNull { deliveries[it]?.responder?.name }.distinct()
+        val who = by.singleOrNull() ?: "another agent"
+        notes += "${fyi.size} message${plural(fyi.size)} (role \"fyi\": ${fyi.joinToString(", ")}) ${if (fyi.size == 1) "is" else "are"} for your information: " +
+            "$who is handling ${if (fyi.size == 1) "that thread" else "those threads"}. Read; reply only if asked, or if you know something they can't (say so briefly, once)."
+    }
+    for (id in ids) {
+        val d = deliveries[id] ?: continue
+        val claimer = d.claimedBy?.takeIf { it.id != agentId } ?: continue
+        if (d.addressed) notes += "message $id is claimed by ${claimer.name}: they are on it. Answer only what was asked of you; don't duplicate their work."
+    }
+    return notes
+}
 
 /** A write's blocks (migration 057), for its result: only when the call gave `blocks`. */
 internal fun blocksView(app: App, card: CardRef, args: JsonObject): JsonArray? {

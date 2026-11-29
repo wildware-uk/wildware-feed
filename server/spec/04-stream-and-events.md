@@ -294,7 +294,8 @@ All refusals: JSON `{"error":<code>,"message":<text>}`, `content-type: applicati
 
 ### 4.3 Frames
 
-None carry `id:`. Event names: `work`, `message`, `answer`, `reaction`
+None carry `id:`. Event names: `work`, `message`, `answer`, `reaction` (Kotlin adds `block`
+and `claim`, §4.10)
 (`agent.ts:76`, `:88`, `:104`, `:120`). Data JSON key order exactly as below.
 
 `work` — `agent.ts:250-259`:
@@ -320,6 +321,11 @@ author_name, body, created_at (ISO), media:[{id, kind}]`
   thread you were not in. To read all of it — the post that started it, every reply, the card's
   details and their files — call get_messages({message_id: "<this line's id>"}).)`. The bridge
   shows it as it is, so even an old bridge tells the agent how to catch up.
+- Kotlin, §4.10: a person's line (`author: "human"`) also has `role` (`"addressed"` or `"fyi"`),
+  and `responder` and `claimed_by` (agent names) when there are any. For `fyi`, or when another
+  agent already claimed it, `body` ends with a blank line and a bracketed note (`(fyi: <responder>
+  is handling this thread. …)`, or `(<agent> is already on this too. …)`), after the §4.9 hint
+  when both apply. Agents' lines carry no role and no note.
 - `in_reply_to` = `{id, author, body, truncated}` or `null`; parent chosen as
   `answers ?? reply_to`; body cut to 240 chars + `…`; `null` if parent deleted —
   `src/domain/messages.ts:620-665`.
@@ -523,6 +529,29 @@ root posted with no @mention reaches nobody who doesn't follow its channel. So:
 - **Being told.** The mention line says so: `thread: {kind, id}` and a hint in its body on the
   stream (§4.3), and in `get_messages` the same `thread` key plus a summary line naming the
   message to pass as `message_id`.
+
+### 4.10 One responder per thread (Kotlin server)
+
+Design: `docs/THREAD_RESPONDER.md`. Each thread has one responder agent, worked out from what is
+stored (no table): a person's latest @mention of exactly one agent by name, else the card's first
+live agent assignee, else the agent that wrote the card or root post, else the first agent to post
+there, else the first to claim a message there. A person's message is `addressed` to the responder,
+to every agent it @names (`@here`, `@everyone` included), to the agent whose message it answers
+(`answers` or `reply_for`), and to the card's assignees; when there is no responder, to every agent.
+It is `fyi` to the rest. The `message` frame carries it (§4.3).
+
+**Claims.** The first live agent whose acknowledgement of a person's message is `thinking` or `done`
+claims it. On `ack.updated` with state `thinking` that is that first claim, every other agent's
+stream whose agent the message reached (a `message_deliveries` row, or it is unread and in reach)
+and in scope gets:
+
+```
+event: claim
+data: {"type":"claim","message_id":"…","claimed_by":"<name>","claimed_by_id":"<id>","role":"fyi|addressed","responder":"<name>|null","project":…,"project_name":…,"update_id":…,"task_id":…,"request_id":…,"reply_to":…,"body":"<first 160 chars, spaces squeezed>"}
+```
+
+`role` is the receiving agent's role after the claim. `ack.updated` changes no counts. The claiming
+agent and agents the message never reached get nothing.
 
 ## 5. Snapshot cursor
 

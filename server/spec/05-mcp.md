@@ -717,6 +717,17 @@ then `resolveCard`: missing or deleted → `not_found` `no such <kind>: <id>` (`
   was not in has `thread: {kind, id}` and adds a summary line `message <id> @mentions you in a
   thread you were not in: call get_messages with message_id <id> to read all of it, files included.`
   (no braces: clients find the JSON at the first `{` after the summary).
+- Kotlin server, one responder per thread (spec/04 §4.10, `docs/THREAD_RESPONDER.md`): each
+  person's message (`author: "human"`) has `role` (`"addressed"` or `"fyi"`), plus `responder` and
+  `claimed_by` (agent names) when there are any; `body` is unchanged here. On an ordinary read the
+  summary adds `<n> message[s] (role "fyi": <ids>) is|are for your information: <responder or
+  "another agent"> is handling that thread|those threads. Read; reply only if asked, or if you know
+  something they can't (say so briefly, once).` when any are fyi, and `message <id> is claimed by
+  <name>: they are on it. Answer only what was asked of you; don't duplicate their work.` for each
+  addressed message another agent claimed. A whole-thread read has the same per-message fields,
+  `thread.responder: {agent_id, agent_name}` when there is one, and a summary line after the first:
+  `You are this thread's responder: its person's messages are yours to answer.` or `<name> is this
+  thread's responder.`
 
 ### 7.23 `acknowledge` — `src/mcp/tools/acknowledge.ts`
 
@@ -726,6 +737,8 @@ then `resolveCard`: missing or deleted → `not_found` `no such <kind>: <id>` (`
   `read` → `Marked read. Your owner sees that it reached you.`; `thinking` → `Acknowledged. Your owner sees that you are on it.`
 - Structured `{"ack":<ackView>}`. One ack row per (agent, card), updated in place (same `id`, `created_at`).
 - Event `ack.updated` (`src/domain/cards.ts:432`).
+- Kotlin server: the first agent to acknowledge a person's message `thinking` (or `done`) claims it:
+  other agents' reads show `claimed_by`, and their streams get a `claim` frame (spec/04 §4.10).
 
 ### 7.24 `post_message` — `src/mcp/tools/post-message.ts`
 

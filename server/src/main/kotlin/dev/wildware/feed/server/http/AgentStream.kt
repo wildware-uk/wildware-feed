@@ -6,6 +6,7 @@ import dev.wildware.feed.server.domain.AgentWork
 import dev.wildware.feed.server.domain.Agents
 import dev.wildware.feed.server.domain.Messages
 import dev.wildware.feed.server.domain.QuickReplies
+import dev.wildware.feed.server.domain.Responders
 import dev.wildware.feed.server.domain.Subscriptions
 import dev.wildware.feed.server.domain.ThreadReads
 import dev.wildware.feed.server.events.AppEvent
@@ -94,6 +95,7 @@ internal suspend fun ApplicationCall.agentStream(app: App, agent: Agents.Agent, 
                     "request.answered" -> send(sink, answerFrame(app, agent.id, within, event.payload))
                     "reaction.updated" -> send(sink, reactionFrame(app, agent.id, within, event.payload))
                     "block.updated" -> send(sink, blockFrame(app, agent.id, within, event.payload))
+                    "ack.updated" -> send(sink, claimFrame(app, agent.id, within, event.payload))
                 }
             }.onFailure { System.err.println("agent stream: ${event.type} frame failed: $it") }
         }
@@ -175,7 +177,7 @@ internal suspend fun <T> inBatches(events: ReceiveChannel<T>, settleMs: Long, ga
 private fun changesCounts(agentId: String, event: AppEvent): Boolean {
     fun field(name: String) = (event.payload[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
     return when (event.type) {
-        "message.created", "reaction.updated", "block.updated" -> false
+        "message.created", "reaction.updated", "block.updated", "ack.updated" -> false
         "messages.read", "request.created", "request.answered" -> field("agentId").let { it == null || it == agentId }
         "subscriptions.updated" -> field("subscriber").let { it == null || !it.startsWith("agent:") || it == "agent:$agentId" }
         else -> true
@@ -215,7 +217,7 @@ internal const val HANDOVER_MS = 2 * 60_000L
 private const val CLIENT_ID_MAX = 200
 private val WATCHED = setOf(
     "message.created", "message.deleted", "messages.read", "update.updated", "message.updated",
-    "reaction.updated", "request.created", "request.answered", "subscriptions.updated", "block.updated",
+    "reaction.updated", "request.created", "request.answered", "subscriptions.updated", "block.updated", "ack.updated",
 )
 
 /**
@@ -281,7 +283,16 @@ internal fun messageItem(app: App, m: AgentWork.Line, agentId: String): JsonObje
         // an @mention in a thread the agent was not in: the line on how to read the rest of it, since the
         // post that started it never reached the agent (spec/04 §4.9).
         val hint = ThreadReads.hint(app.db, agentId, m.id, m.seq, m.updateId, m.requestId, m.replyTo, m.taskId)
-        put("body", JsonPrimitive(Messages.forAgents(m.body, m.source) + (hint?.let { "\n\n$it" } ?: "")))
+        // A person's message: whether it is this agent's to answer, or fyi while another agent handles the
+        // thread. The line saying so goes in the words too, so a bridge from before roles shows it.
+        val delivery = Responders(app.db).delivery(agentId, Responders.Line.of(m))
+        val note = Responders.note(delivery, agentId)
+        put("body", JsonPrimitive(Messages.forAgents(m.body, m.source) + listOfNotNull(hint, note).joinToString("") { "\n\n$it" }))
+        delivery?.let { d ->
+            put("role", JsonPrimitive(d.role))
+            d.responder?.let { put("responder", JsonPrimitive(it.name)) }
+            d.claimedBy?.let { put("claimed_by", JsonPrimitive(it.name)) }
+        }
         m.source?.let { put("source", JsonPrimitive(it)) }
         // A person's quick reply (migration 081): which message it answers and what they chose.
         m.replyFor?.let { put("reply", QuickReplies.replyForAgents(it, m.replyValue)) }
@@ -411,5 +422,45 @@ private fun blockFrame(app: App, agentId: String, within: List<String>?, payload
         dev.wildware.feed.server.domain.People.teamName(app.db, by)?.let { who ->
             put("by", buildJsonObject { put("user_id", JsonPrimitive(by)); put("name", JsonPrimitive(who)) })
         }
+    })
+}
+
+/**
+ * Another agent claimed a person's message this agent heard (docs/THREAD_RESPONDER.md): it said
+ * "thinking" on it first. Sent once per message, to every other agent it reached (handed over, or
+ * still waiting unread), so they learn it live instead of on their next read. Carries this agent's
+ * role now: a claim turns an open post `fyi` for everyone it didn't name.
+ * Internal for tests.
+ */
+internal fun claimFrame(app: App, agentId: String, within: List<String>?, payload: JsonObject): String? {
+    fun field(name: String) = (payload[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    if (field("state") != "thinking") return null
+    val claimer = field("agentId") ?: return null
+    if (claimer == agentId) return null
+    val messageId = field("messageId") ?: return null
+    val m = app.work.find(messageId) ?: return null
+    if (m.author != "human" || m.deletedAt != null) return null
+    val responders = Responders(app.db)
+    // Only the first claim: a second agent saying "thinking" too changes nobody's mind.
+    val claimant = responders.claimant(m.id)?.takeIf { it.id == claimer } ?: return null
+    if (!inScope(app, agentId, m.projectId, within)) return null
+    val handed = app.db.one("SELECT 1 FROM message_deliveries WHERE team_id = :team AND message_id = ? AND agent_id = ?", m.id, agentId) { true } == true
+    if (!handed && !app.work.reaches(agentId, m.id, within)) return null
+    val d = responders.delivery(agentId, Responders.Line.of(m)) ?: return null
+    val (slug, name) = projectNames(app, m.projectId)
+    return Frames.named("claim", buildJsonObject {
+        put("type", JsonPrimitive("claim"))
+        put("message_id", JsonPrimitive(m.id))
+        put("claimed_by", JsonPrimitive(claimant.name))
+        put("claimed_by_id", JsonPrimitive(claimant.id))
+        put("role", JsonPrimitive(d.role))
+        put("responder", d.responder?.name?.let(::JsonPrimitive) ?: JsonNull)
+        put("project", slug)
+        put("project_name", name)
+        put("update_id", str(m.updateId))
+        put("task_id", str(m.taskId))
+        put("request_id", str(m.requestId))
+        put("reply_to", str(m.replyTo))
+        put("body", JsonPrimitive(m.body.replace(Regex("\\s+"), " ").trim().take(160)))
     })
 }

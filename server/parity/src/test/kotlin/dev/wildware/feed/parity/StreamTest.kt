@@ -242,8 +242,11 @@ class StreamTest : ParityTest() {
                 owner.post("/api/messages", obj("update" to update, "body" to "for the agent"))
                 assertEquals(1, stream.awaitEvent("work").obj["unread_messages"].int)
                 val message = stream.awaitEvent("message").obj["messages"][0].o
+                // The Kotlin server adds whose it is to answer after the body (docs/THREAD_RESPONDER.md).
+                val answering = if (Parity.kotlin) listOf("role", "responder") else emptyList()
                 assertEquals(
-                    listOf("message_id", "project_id", "project", "project_name", "update_id", "task_id", "reply_to", "answers", "in_reply_to", "request_id", "author", "author_name", "body", "created_at", "media"),
+                    listOf("message_id", "project_id", "project", "project_name", "update_id", "task_id", "reply_to", "answers", "in_reply_to", "request_id", "author", "author_name", "body") +
+                        answering + listOf("created_at", "media"),
                     message.keys.toList(),
                 )
                 assertEquals("for the agent", message["body"].s)

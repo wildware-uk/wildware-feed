@@ -100,8 +100,13 @@ class SubscriptionStreamTest {
             assertEquals(joined, stream.next())
             assertEquals(joined, old.next(), "a mention reaches the agent anywhere")
             say("human", "Thanks, beta, go ahead", inP.id)
-            assertEquals("Thanks, beta, go ahead", stream.next(), "a reply with no mention reaches the follower")
-            assertEquals("Thanks, beta, go ahead", old.next(), "a followed thread reaches it even when its bridge named only q")
+            // It reaches beta as fyi: alpha wrote the card, so alpha answers it (docs/THREAD_RESPONDER.md).
+            val fyi = "Thanks, beta, go ahead\n\n(fyi: alpha is handling this thread. Read it, but don't reply unless you are asked, " +
+                "or you know something alpha can't; then say so briefly, once.)"
+            assertEquals(fyi, stream.next(), "a reply with no mention reaches the follower")
+            assertEquals(fyi, old.next(), "a followed thread reaches it even when its bridge named only q")
+            // From here on only reach matters: the person's words, without the fyi line.
+            fun words(body: String?) = body?.substringBefore("\n\n(fyi: ")
 
             say("human", "before beta follows", other.id)
             assertNull(stream.next(500))
@@ -109,12 +114,12 @@ class SubscriptionStreamTest {
             assertEquals("update", subscribed["subscribed"]!!.jsonObject["kind"]!!.jsonPrimitive.content)
             assertEquals("p", subscribed["subscribed"]!!.jsonObject["project"]!!.jsonPrimitive.content)
             say("human", "after beta follows", other.id)
-            assertEquals("after beta follows", stream.next(), "the subscription took effect without reconnecting")
+            assertEquals("after beta follows", words(stream.next()), "the subscription took effect without reconnecting")
 
             tool(app, beta, "unsubscribe", buildJsonObject { put("update_id", JsonPrimitive(inP.id)) })
             say("human", "beta has left", inP.id)
             say("human", "still following this one", other.id)
-            assertEquals("still following this one", stream.next())
+            assertEquals("still following this one", words(stream.next()))
 
             val list = structured(tool(app, beta, "list_subscriptions", JsonObject(emptyMap())))
             assertEquals(false, list["all_projects"]!!.jsonPrimitive.content.toBoolean())

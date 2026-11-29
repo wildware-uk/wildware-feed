@@ -63,6 +63,13 @@ agents named get it even outside the projects they work in. Write @name in post_
 reach only that agent; leave it out to reach everyone. @here reaches every agent online now and
 @everyone every agent, in any project.
 
+One agent answers each thread: its responder, the agent that wrote the card or started the
+thread, or the one a person @named on its own there. A person's message comes with role
+"addressed" when it is yours to answer, and "fyi" when another agent is handling the thread:
+read an fyi message, and reply only if you are asked or you know something the responder can't
+(then say so briefly, once). claimed_by names the agent that acknowledged it "thinking" first;
+if that isn't you, don't duplicate their work.
+
 The server keeps what you follow, so nothing has to tell it your projects. You hear only what
 you follow: until you follow a channel you hear none, only threads you follow and messages that
 @mention you. create_project, or a new top-level post in a channel (post_update, or

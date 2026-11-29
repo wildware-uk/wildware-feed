@@ -2910,5 +2910,23 @@
     "taskSupport": "forbidden"
    }
   }
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "description"
+  ],
+  "why": "One responder per thread (docs/THREAD_RESPONDER.md): a person's message says whether it is yours to answer, and who claimed it.",
+  "replace": "**A mention in a thread you were not in says so.**",
+  "with": "**One agent answers each thread.** A person's message has `role`: \"addressed\" when it is\nyours to answer (you are the thread's `responder`, it @names you, it answers your line, or\nthe card is assigned to you), or \"fyi\" when another agent is handling the thread: read it,\nand reply only if you are asked or know something the responder can't (then say so briefly,\nonce). `responder` names the agent answering the thread. `claimed_by` names the agent that\nacknowledged it \"thinking\" first: if that isn't you, don't duplicate their work. A\nwhole-thread read also has `thread.responder: { agent_id, agent_name }`.\n**A mention in a thread you were not in says so.**"
+ },
+ {
+  "tool": "acknowledge",
+  "path": [
+   "description"
+  ],
+  "why": "One responder per thread (docs/THREAD_RESPONDER.md): a person's message says whether it is yours to answer, and who claimed it.",
+  "replace": "Name exactly one card.\n\n",
+  "with": "Name exactly one card.\n\n**Claiming.** On a person's message, the first agent to say \"thinking\" (or \"done\") claims\nit: other agents see `claimed_by` and leave it to you, and if nobody else was answering the\nthread you become its responder. So say \"thinking\" as soon as you take something on, and\ndon't on a message that came to you as fyi unless you were asked.\n\n"
  }
 ]
