@@ -8,6 +8,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import kotlin.test.Test
@@ -44,9 +50,10 @@ class ReadParityTest : ParityTest() {
      * `/api/devices` (its last-seen time moves with every read) is left out of the comparison.
      */
     private suspend fun record() {
-        val paths = seed()
+        val (paths, deleted) = seed()
         val reader = Device.signIn(READER)
-        val recorded = listOf(Recorded(READER_ENTRY, 0, null, null, reader.token)) + paths.map { path ->
+        val deletedEntry = Recorded(DELETED_ENTRY, 0, null, null, Parity.json.encodeToString(ListSerializer(String.serializer()), deleted))
+        val recorded = listOf(Recorded(READER_ENTRY, 0, null, null, reader.token), deletedEntry) + paths.map { path ->
             val r = reader.get(path)
             Recorded(path, r.status.value, r.headers[HttpHeaders.ContentType], r.headers[HttpHeaders.CacheControl], r.bodyAsText())
         }
@@ -58,16 +65,22 @@ class ReadParityTest : ParityTest() {
     private suspend fun compare() {
         val all = Parity.json.decodeFromString(ListSerializer(Recorded.serializer()), file.readText())
         val reader = Device("", all.first { it.path == READER_ENTRY }.body)
-        val recorded = all.filter { it.path != READER_ENTRY }
+        val deleted = all.firstOrNull { it.path == DELETED_ENTRY }
+            ?.let { Parity.json.decodeFromString(ListSerializer(String.serializer()), it.body).toSet() }.orEmpty()
+        val recorded = all.filter { it.path != READER_ENTRY && it.path != DELETED_ENTRY }
+        // Only the Kotlin server wipes what a deleted card left behind; another TS server would not.
+        val wipedAlerts = if (!Parity.kotlin) emptyList()
+        else recorded.firstOrNull { it.path == "/api/notifications" }?.let { alertsOf(it.body, deleted) }.orEmpty()
         val failures = mutableListOf<String>()
-        for (want in recorded) {
+        for (recordedWant in recorded) {
+            val want = recordedWant.copy(body = withoutWiped(recordedWant.body, wipedAlerts))
             val r = reader.get(want.path)
             val got = Recorded(want.path, r.status.value, r.headers[HttpHeaders.ContentType], r.headers[HttpHeaders.CacheControl], r.bodyAsText())
             val problems = buildList {
                 if (got.status != want.status) add("status ${got.status}, want ${want.status}")
                 if (got.contentType != want.contentType) add("content-type ${got.contentType}, want ${want.contentType}")
                 if (got.cacheControl != want.cacheControl) add("cache-control ${got.cacheControl}, want ${want.cacheControl}")
-                val a = normalise(got.body)
+                val a = normalise(reformatted(got.body, wipedAlerts))
                 val b = normalise(want.body)
                 if (a != b) add("body differs at ${a.zip(b).indexOfFirst { (x, y) -> x != y }.let { if (it < 0) minOf(a.length, b.length) else it }}:\n  got  ${excerpt(a, b)}\n  want ${excerpt(b, a)}")
             }
@@ -113,17 +126,60 @@ class ReadParityTest : ParityTest() {
         "a messages page's refs, its last key" to Regex(""","refs":\{\}(?=\}$)"""),
     )
 
+    /**
+     * The bell's alerts for a card deleted in [seed] (`notifications.update_id` or `message_id`).
+     * The TS server kept them; the Kotlin server's migration 082 wipes them with the card
+     * (docs/DELETES.md), so a deleted card cannot show up in the bell. Those are the only
+     * alerts taken out of what the TS server answered, and the unseen count drops by the
+     * unseen ones among them. [all] is the TS server's whole `/api/notifications`.
+     */
+    private fun alertsOf(all: String, deleted: Set<String>): List<JsonElement> =
+        Parity.json.parseToJsonElement(all).o["notifications"].arr.filter { isWiped(it, deleted) }
+
+    private fun isWiped(alert: JsonElement, deleted: Set<String>): Boolean {
+        fun key(name: String) = (alert.o[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        return key("messageId") in deleted || (key("updateId") in deleted && key("messageId") == null && key("requestId") == null)
+    }
+
+    /**
+     * A bell read the TS server recorded, with [wipedAlerts] taken out and its unseen count (on every
+     * page) lowered by the unseen ones among them. Any other body as it was.
+     */
+    private fun withoutWiped(body: String, wipedAlerts: List<JsonElement>): String {
+        if (wipedAlerts.isEmpty()) return body
+        val parsed = bell(body) ?: return body
+        val wipedIds = wipedAlerts.map { it.o["id"] }.toSet()
+        val fields = LinkedHashMap<String, JsonElement>(parsed)
+        fields["notifications"] = JsonArray(parsed["notifications"].arr.filter { it.o["id"] !in wipedIds })
+        val unseen = (parsed["unseen"] as? JsonPrimitive)?.content?.toIntOrNull()
+        if (unseen != null) fields["unseen"] = JsonPrimitive(unseen - wipedAlerts.count { it.o["seenAt"].let { seen -> seen == null || seen is JsonNull } })
+        return JsonObject(fields).toString()
+    }
+
+    /** A bell read the server under test answered, formatted as [withoutWiped] formats; nothing taken out, so a leak still differs. */
+    private fun reformatted(body: String, wipedAlerts: List<JsonElement>): String =
+        if (wipedAlerts.isEmpty()) body else bell(body)?.toString() ?: body
+
+    /** [body] parsed, when it is a bell read: `{seq, at, notifications, unseen}`. */
+    private fun bell(body: String): JsonObject? {
+        if (!body.contains("\"notifications\":[") || !body.contains("\"unseen\":")) return null
+        val parsed = runCatching { Parity.json.parseToJsonElement(body) }.getOrNull() as? JsonObject ?: return null
+        return parsed.takeIf { it["notifications"] is JsonArray && it["unseen"] is JsonPrimitive }
+    }
+
     /** `/api/devices` without the reader's own entry. */
     private fun withoutReader(body: String): String {
         if (!body.startsWith("{\"devices\":")) return body
         val parsed = Parity.json.parseToJsonElement(body).o
         val kept = parsed["devices"].arr.filter { it["name"].str != READER }
-        return kotlinx.serialization.json.JsonObject(parsed + ("devices" to kotlinx.serialization.json.JsonArray(kept))).toString()
+        return JsonObject(parsed + ("devices" to JsonArray(kept))).toString()
     }
 
     private companion object {
         const val READER = "parity-reader"
         const val READER_ENTRY = "#reader"
+        /** The ids of the cards [seed] deleted, as a JSON list. */
+        const val DELETED_ENTRY = "#deleted"
     }
 
     private fun excerpt(s: String, other: String): String {
@@ -131,8 +187,11 @@ class ReadParityTest : ParityTest() {
         return s.substring(maxOf(0, i - 80), minOf(s.length, i + 120))
     }
 
-    /** Build a database with something of everything, through the TS server's own API. Returns the reads to record. */
-    private suspend fun seed(): List<String> {
+    /**
+     * Build a database with something of everything, through the TS server's own API. Returns the
+     * reads to record, and the ids of the cards it deleted.
+     */
+    private suspend fun seed(): Pair<List<String>, List<String>> {
         val a = alpha
         val b = beta
         val main = Fixtures.project(a, "Main ${Parity.suffix()}")
@@ -255,6 +314,6 @@ class ReadParityTest : ParityTest() {
             "/api/notifications",
             "/api/notifications?unseen=true",
             "/api/notifications?limit=2",
-        )
+        ) to listOf(gone, doomed)
     }
 }

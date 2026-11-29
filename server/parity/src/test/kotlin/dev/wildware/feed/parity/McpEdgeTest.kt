@@ -847,6 +847,8 @@ class McpEdgeTest : ParityTest() {
             return obj("message" to JsonObject(fields))
         }
         val edited = "Edited. Your owner sees the new text."
+        // The Kotlin server wipes what a deleted message said (docs/DELETES.md); the TS server kept it.
+        fun gone(body: String) = if (Parity.kotlin) "" else body
         val unsent = "Unsent. It is gone from your owner’s screen."
 
         a.refused("edit_message", obj("message_id" to nobody, "body" to "x"), "not_found", "no such message: $nobody")
@@ -860,17 +862,17 @@ class McpEdgeTest : ParityTest() {
 
         a.refused("delete_message", obj("message_id" to nobody), "not_found", "no such message: $nobody")
         beta.refused("delete_message", obj("message_id" to id), "invalid_argument", "that message was posted by somebody else")
-        a.whole("delete_message", obj("message_id" to id), unsent, view("edited", edited = true, deleted = true))
+        a.whole("delete_message", obj("message_id" to id), unsent, view(gone("edited"), edited = true, deleted = true))
         // Once deleted: its author may delete it again, nobody may edit it.
-        a.whole("delete_message", obj("message_id" to id), unsent, view("edited", edited = true, deleted = true))
+        a.whole("delete_message", obj("message_id" to id), unsent, view(gone("edited"), edited = true, deleted = true))
         a.refused("edit_message", obj("message_id" to id, "body" to "x"), "not_found", "no such message: $id")
 
         // Deleting a top-level post takes everyone's replies with it.
         val top = Fixtures.message(a, obj("body" to "top post", "project" to p.slug))
         val reply = Fixtures.message(beta, obj("body" to "reply one", "message_id" to top["id"].s))
-        a.whole("delete_message", obj("message_id" to top["id"].s), unsent, view("top post", deleted = true, of = top))
+        a.whole("delete_message", obj("message_id" to top["id"].s), unsent, view(gone("top post"), deleted = true, of = top))
         beta.refused("edit_message", obj("message_id" to reply["id"].s, "body" to "still?"), "not_found", "no such message: ${reply["id"].s}")
-        beta.whole("delete_message", obj("message_id" to reply["id"].s), unsent, view("reply one", deleted = true, of = reply))
+        beta.whole("delete_message", obj("message_id" to reply["id"].s), unsent, view(gone("reply one"), deleted = true, of = reply))
         // Somebody else gets no quiet success, and so no text, for a message already unsent.
         pendingFix(13, "only who could unsend a message is told it is unsent") {
             beta.refused("delete_message", obj("message_id" to id), "invalid_argument", "that message was posted by somebody else")
