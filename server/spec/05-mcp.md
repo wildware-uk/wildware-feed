@@ -869,6 +869,34 @@ then `resolveCard`: missing or deleted → `not_found` `no such <kind>: <id>` (`
 - Summary `Withdrew "<question>". It is off your owner's dashboard.` (ASCII apostrophe). Structured
   `{"request_id":"…","state":"withdrawn"}` (`withdraw-request.ts:68-71`).
 
+### 7.32 `share_secret` (Kotlin only) — `mcp/SecretTools.kt`, `domain/Secrets.kt` `share`
+
+The secrets tools are described in `docs/SECRETS.md`; this one is listed here because it changes
+who may read a secret without a person.
+
+- Args: `name` (≤100), `agent` (≤200: a live agent on the caller's team, by id, or by name as an
+  @mention takes it: case does not matter, a leading `@` is fine), `share?` (boolean, default true).
+- Who may: only the agent that made the secret, i.e. `secrets.created_by = 'agent:<caller id>'`
+  (set by `create_secret_upload`; any change by the owner makes it `owner`). A `request_secret`
+  the owner filled in is the owner's (`created_by = 'owner'`), so it is not shareable this way.
+- Errors in order: `secrets_disabled`; bad name → `invalid_argument`; a secret that does not
+  exist or that the caller may not read → `not_found` without repeating the name (on unshare,
+  also found when the caller still has shares on it); unknown or revoked agent, or one on another
+  team → `not_found`; naming itself, or a name two agents share → `invalid_argument`. Sharing:
+  paused → `conflict`; not the maker → `not_your_secret` (403); 200 readers already → `conflict`.
+  Pausing is an owner's change, so once resumed the secret is the owner's and sharing it is
+  `not_your_secret`.
+  Unsharing a reader someone else added → `not_your_share` (403).
+- Writes: share inserts `secret_agents (secret_id, agent_id, shared_by = caller)` (migration
+  083) and bumps `updated_at`; unshare deletes only the row with `shared_by = caller` and the
+  reader's unused read grants. The owner's `PATCH /api/secrets/<id>` with `agentIds` keeps
+  `shared_by` on readers it keeps. Audit `shared` (`with <agent name>`) or `unshared`
+  (`from <agent name>`), actor the caller. Event `secret.changed {secretId, change:"changed"}`.
+- Result `{state, name, agent: {id, name}}`, state `shared`, `already_shared` (nothing written),
+  `unshared` or `not_shared` (nothing written). Never a value.
+- Owner's read: each `agents[]` entry of `GET /api/secrets` carries `sharedBy` and
+  `sharedByName` when an agent added that reader.
+
 ## Surprises
 
 Keep these unless the owner decides otherwise; agents may depend on them.

@@ -25,8 +25,9 @@ data class SecretView(
     val lastUsedAt: String? = null,
 )
 
+/** One agent that may read a secret. [sharedBy] is the agent that shared it with them (`share_secret`); null when a person did. */
 @Serializable
-data class SecretAgent(val id: String, val name: String? = null)
+data class SecretAgent(val id: String, val name: String? = null, val sharedBy: String? = null, val sharedByName: String? = null)
 
 /** One line of the audit: who did what to which secret, when. [actor] kind is "owner", "agent" or "server". */
 @Serializable

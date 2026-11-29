@@ -46,6 +46,8 @@ class Secrets(
         val updatedAt: Long,
         val pausedAt: Long?,
         val lastUsedAt: Long?,
+        /** Readers another agent added with `share_secret` (migration 083): reader id to the sharing agent's id. */
+        val sharedBy: Map<String, String> = emptyMap(),
     )
 
     /** Who did something, for the audit: the owner on a device, an agent, or the server itself. */
@@ -87,7 +89,7 @@ class Secrets(
     fun find(id: String): Secret? = db.one("SELECT * FROM secrets WHERE team_id = :team AND id = ?", id) { row(it, scopes(id)) }
 
     private fun byName(name: String): Secret? = db.one("SELECT * FROM secrets WHERE team_id = :team AND name = ?", name) { row(it, null) }
-        ?.let { it.copy(agentIds = scopes(it.id)[it.id].orEmpty()) }
+        ?.let { secret -> scoped(secret, scopes(secret.id)) }
 
     fun create(name: String, value: ByteArray, note: String?, allAgents: Boolean, agentIds: List<String>, actor: Actor): Secret {
         val sealer = sealer()
@@ -146,7 +148,10 @@ class Secrets(
                 val named = agents ?: secret.agentIds
                 if (agents != null) {
                     db.update("DELETE FROM secret_agents WHERE team_id = :team AND secret_id = ?", id)
-                    for (agent in agents) db.update("INSERT INTO secret_agents (team_id, secret_id, agent_id) VALUES (:team, ?, ?)", id, agent)
+                    // A reader an agent added and the owner kept is still that agent's share.
+                    for (agent in agents) {
+                        db.update("INSERT INTO secret_agents (team_id, secret_id, agent_id, shared_by) VALUES (:team, ?, ?, ?)", id, agent, secret.sharedBy[agent])
+                    }
                 }
                 audit(id, secret.name, "scope_changed", actor, scopeText(all, named))
             }
@@ -511,6 +516,91 @@ class Secrets(
         return grant
     }
 
+    /**
+     * What `share_secret` did: [state] is `shared`, `already_shared` (it could read it already, so
+     * nothing changed), `unshared`, or `not_shared` (it could not read it, so nothing changed).
+     */
+    data class ShareOutcome(val name: String, val agentId: String, val agentName: String, val state: String)
+
+    /**
+     * `share_secret`: [agent] lets [target] (another agent on this team, by name or id) read [name],
+     * or with [share] false takes back a share it made. Only the agent that made a secret
+     * (`create_secret_upload`, so `created_by` is still `agent:<its id>`) may share it, while it may
+     * read it and it is not paused. Undoing removes only a reader this agent added; a reader a person
+     * added is theirs to remove. Audited as `shared` / `unshared`, by the agent, naming the reader.
+     */
+    fun share(agent: Agents.Agent, name: String, target: String, share: Boolean): ShareOutcome {
+        sealer()
+        val clean = checkName(name)
+        val secret = byName(clean)
+        val sharedByMe = secret?.sharedBy?.containsValue(agent.id) == true
+        // Not repeated back: a name this agent cannot see might be someone else's, or a value passed by mistake.
+        if (secret == null || !(mayRead(secret, agent.id) || (!share && sharedByMe))) {
+            throw notFound("no secret by that name that you may share: list_secrets shows yours (share_secret takes a name, never a value)")
+        }
+        val reader = agentNamed(target)
+        if (reader.id == agent.id) throw invalid("that is you: share it with another agent")
+        val actor = Actor.agent(agent)
+        if (!share) {
+            if (reader.id !in secret.agentIds) return ShareOutcome(clean, reader.id, reader.name, "not_shared")
+            if (secret.sharedBy[reader.id] != agent.id) {
+                throw DomainError("not_your_share", "you did not share $clean with ${reader.name}, so you cannot take it back: your owner can, in Settings", 403)
+            }
+            db.transaction {
+                db.update("DELETE FROM secret_agents WHERE team_id = :team AND secret_id = ? AND agent_id = ? AND shared_by = ?", secret.id, reader.id, agent.id)
+                db.update("DELETE FROM secret_grants WHERE team_id = :team AND secret_id = ? AND agent_id = ? AND used_at IS NULL", secret.id, reader.id)
+                db.update("UPDATE secrets SET updated_at = ? WHERE team_id = :team AND id = ?", clock(), secret.id)
+                audit(secret.id, clean, "unshared", actor, "from ${reader.name}")
+            }
+            changed(secret.id, "changed")
+            return ShareOutcome(clean, reader.id, reader.name, "unshared")
+        }
+        // Paused first: pausing is a change by the owner, so it also makes the secret theirs.
+        if (secret.pausedAt != null) throw conflict("your owner has paused $clean: it cannot be shared until they resume it")
+        if (secret.createdBy != "agent:${agent.id}") {
+            throw DomainError(
+                "not_your_secret",
+                "you did not make $clean, so you cannot share it. Only the agent that saved it with create_secret_upload can, " +
+                    "until your owner changes it; ${reader.name} can ask for it with request_secret_access",
+                403,
+            )
+        }
+        if (mayRead(secret, reader.id)) return ShareOutcome(clean, reader.id, reader.name, "already_shared")
+        if (secret.agentIds.size >= 200) throw conflict("$clean is shared with 200 agents, the most it can be")
+        db.transaction {
+            // Shared at the same moment by another call: that one did it, and says so.
+            val added = db.update(
+                "INSERT INTO secret_agents (team_id, secret_id, agent_id, shared_by) VALUES (:team, ?, ?, ?) ON CONFLICT DO NOTHING", secret.id, reader.id, agent.id,
+            )
+            if (added == 0) return@transaction false
+            db.update("UPDATE secrets SET updated_at = ? WHERE team_id = :team AND id = ?", clock(), secret.id)
+            audit(secret.id, clean, "shared", actor, "with ${reader.name}")
+            true
+        }.let { added -> if (!added) return ShareOutcome(clean, reader.id, reader.name, "already_shared") }
+        changed(secret.id, "changed")
+        return ShareOutcome(clean, reader.id, reader.name, "shared")
+    }
+
+    /**
+     * A live agent on this team named [text] as an @mention would name it (case does not matter, a
+     * leading @ is fine), or by its id. Another team's agents are not here to find.
+     */
+    private fun agentNamed(text: String): Agents.Agent {
+        val raw = text.jsTrim()
+        if (raw.isEmpty()) throw invalid("agent is the name of the agent to share with")
+        val live = db.query("SELECT id, name, created_at, revoked_at, last_seen_at FROM agents WHERE team_id = :team AND revoked_at IS NULL ORDER BY seq") {
+            Agents.Agent(it.getString(1), it.getString(2), it.getLong(3), it.longOrNull("revoked_at"), it.longOrNull("last_seen_at"))
+        }
+        live.firstOrNull { it.id == raw }?.let { return it }
+        val bare = raw.removePrefix("@").lowercase()
+        val named = live.filter { it.name.lowercase() == bare }
+        return when (named.size) {
+            1 -> named.single()
+            0 -> throw notFound("no agent called ${JsText.quote(raw)} on this team: list_members shows who is")
+            else -> throw invalid("${JsText.quote(raw)} is more than one agent: name one by id (${named.joinToString(", ") { it.id }})")
+        }
+    }
+
     /** The value behind a read URL, once. Any refusal is [Rejected]; the audit says which. */
     fun redeemRead(token: String, from: String? = null): ByteArray {
         val opener = box ?: throw Rejected()
@@ -612,7 +702,14 @@ class Secrets(
         put("name", secret.name)
         put("note", secret.note)
         put("allAgents", secret.allAgents)
-        put("agents", JsonArray(secret.agentIds.map { id -> buildJsonObject { put("id", id); put("name", agentName(id)) } }))
+        put("agents", JsonArray(secret.agentIds.map { id ->
+            buildJsonObject {
+                put("id", id)
+                put("name", agentName(id))
+                // An agent added this reader with share_secret; absent when a person did.
+                secret.sharedBy[id]?.let { by -> put("sharedBy", by); put("sharedByName", agentName(by)) }
+            }
+        }))
         put("bytes", secret.bytes)
         put("createdBy", secret.createdBy)
         put("createdAt", Wire.isoOf(secret.createdAt))
@@ -709,18 +806,27 @@ class Secrets(
             SecretBox.Sealed(it.getString(1), it.getString(2), it.getString(3))
         } ?: throw notFound("no such secret: $id")
 
-    private fun scopes(only: String? = null): Map<String, List<String>> = db.query(
-        "SELECT secret_id, agent_id FROM secret_agents WHERE team_id = :team AND (? IS NULL OR secret_id = ?) ORDER BY agent_id", only, only,
-    ) { it.getString(1) to it.getString(2) }.groupBy({ it.first }, { it.second })
+    /** Each secret's readers: the agent, and the agent that shared it with them (null: a person did). */
+    private fun scopes(only: String? = null): Map<String, List<Pair<String, String?>>> = db.query(
+        "SELECT secret_id, agent_id, shared_by FROM secret_agents WHERE team_id = :team AND (? IS NULL OR secret_id = ?) ORDER BY agent_id", only, only,
+    ) { it.getString(1) to (it.getString(2) to it.getString(3)) }.groupBy({ it.first }, { it.second })
 
-    private fun row(rs: ResultSet, scopes: Map<String, List<String>>?): Secret {
+    private fun scoped(secret: Secret, scopes: Map<String, List<Pair<String, String?>>>): Secret {
+        val readers = scopes[secret.id].orEmpty()
+        return secret.copy(
+            agentIds = readers.map { it.first },
+            sharedBy = readers.mapNotNull { (agent, by) -> by?.let { agent to it } }.toMap(),
+        )
+    }
+
+    private fun row(rs: ResultSet, scopes: Map<String, List<Pair<String, String?>>>?): Secret {
         val id = rs.getString("id")
-        return Secret(
+        val secret = Secret(
             id = id,
             name = rs.getString("name"),
             note = rs.getString("note"),
             allAgents = rs.bool("all_agents"),
-            agentIds = scopes?.get(id).orEmpty(),
+            agentIds = emptyList(),
             bytes = rs.getInt("bytes"),
             createdBy = rs.getString("created_by"),
             createdAt = rs.getLong("created_at"),
@@ -728,6 +834,7 @@ class Secrets(
             pausedAt = rs.longOrNull("paused_at"),
             lastUsedAt = rs.longOrNull("last_used_at"),
         )
+        return if (scopes == null) secret else scoped(secret, scopes)
     }
 
     private fun checkName(name: String): String {

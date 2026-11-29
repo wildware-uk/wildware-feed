@@ -174,7 +174,7 @@ private fun AddSecret(ui: FeedUi, onDone: () -> Unit) {
     Field(value, "Value, hidden as you type", "Paste or type it", enabled = !saving, secret = true)
     SettingsHeading("Note")
     Field(note, "Note: what it is for, optional", "What it is for (optional)", enabled = !saving)
-    ScopeChoice(ui, allAgents, chosen, enabled = !saving, onAll = { allAgents = it }, onToggle = { id -> chosen = if (id in chosen) chosen - id else chosen + id })
+    ScopeChoice(ui, allAgents, chosen, enabled = !saving, sharedBy = emptyMap(), onAll = { allAgents = it }, onToggle = { id -> chosen = if (id in chosen) chosen - id else chosen + id })
     val typedName = name.text.toString().trim()
     val formProblem = when {
         typedName.isNotEmpty() && !SecretName.matches(typedName) -> "A name is letters, digits, _ . or -, starting with a letter or _."
@@ -297,7 +297,7 @@ private fun SecretDetail(ui: FeedUi, row: SecretRow, onBack: () -> Unit) {
         Note(if (list.auditFor == row.id) "Nothing yet." else "Reading…", error = false)
     }
 
-    ScopeChoice(ui, allAgents, chosen, enabled = !busy, onAll = { allAgents = it }, onToggle = { id -> chosen = if (id in chosen) chosen - id else chosen + id })
+    ScopeChoice(ui, allAgents, chosen, enabled = !busy, sharedBy = row.sharedBy, onAll = { allAgents = it }, onToggle = { id -> chosen = if (id in chosen) chosen - id else chosen + id })
     val scopeChanged = allAgents != row.allAgents || (!allAgents && chosen != row.agentIds.toSet())
     if (scopeChanged) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
@@ -325,9 +325,17 @@ private fun SecretDetail(ui: FeedUi, row: SecretRow, onBack: () -> Unit) {
     }
 }
 
-/** Who may use a secret: every agent, or only the ticked ones. */
+/** Who may use a secret: every agent, or only the ticked ones. [sharedBy] names the agent that shared it with a ticked one. */
 @Composable
-private fun ScopeChoice(ui: FeedUi, allAgents: Boolean, chosen: Set<String>, enabled: Boolean, onAll: (Boolean) -> Unit, onToggle: (String) -> Unit) {
+private fun ScopeChoice(
+    ui: FeedUi,
+    allAgents: Boolean,
+    chosen: Set<String>,
+    enabled: Boolean,
+    sharedBy: Map<String, String>,
+    onAll: (Boolean) -> Unit,
+    onToggle: (String) -> Unit,
+) {
     SettingsHeading("Who can use it")
     Column(Modifier.selectableGroup()) {
         RadioRow("Every agent", allAgents, enabled) { onAll(true) }
@@ -337,7 +345,10 @@ private fun ScopeChoice(ui: FeedUi, allAgents: Boolean, chosen: Set<String>, ena
         val agents = ui.state.agents
         if (agents.isEmpty()) Note("No agents have connected yet.", error = false)
         Column(Modifier.padding(start = 24.dp)) {
-            agents.forEach { agent -> CheckRow(agent.name, agent.id in chosen, enabled) { onToggle(agent.id) } }
+            agents.forEach { agent ->
+                val by = sharedBy[agent.id]?.takeIf { agent.id in chosen }
+                CheckRow(if (by != null) "${agent.name} · shared by $by" else agent.name, agent.id in chosen, enabled) { onToggle(agent.id) }
+            }
         }
     }
 }

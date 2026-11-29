@@ -15,6 +15,7 @@ The agent hands the ticket to `curl`, and `curl` puts the coat straight into a f
 | Owner, in the app | Agent | `secret_url(name)` returns a single-use URL. The agent runs `curl -fsS <url> -o .env.local` (or `export X="$(curl -fsS <url>)"`). |
 | Agent asks the owner | Agent | `request_secret(name, question)` shows a masked box in the app. The agent learns only that `name` is ready, then uses `secret_url`. With `fields: [{name, label?, hint?, multiline?, optional?}]` (1 to 10) it asks for several on one card with one Save all: each is stored as its own secret, all or none, and the agent learns the names saved. |
 | Agent asks to use one someone else saved | Agent | `request_secret_access(name, reason)` shows a card in the thread: "lead asks to use secret TURNSTILE_SECRET: reason", with the note, who saved it, and Allow and Deny. Allow shares it with the agent, then it uses `secret_url`. See "Asking for access" below. |
+| Agent that made it | Another agent | `share_secret(name, agent)` lets that agent read it; then it uses `secret_url`. See "An agent shares its own secret" below. |
 | Agent | Owner | `create_secret_upload(name)` returns a single-use URL. The agent runs `curl -fsS -T file <url>`, then attaches it to its reply (below). |
 | Agent, in a thread | Owner | `post_message` or `post_update` with `secrets: ["NAME"]`. The owner sees a locked chip and opens it in place (below). |
 
@@ -47,8 +48,9 @@ shared it loses it (or its token), the chip says "No longer available" and revea
 
 ## Asking for access
 
-One agent saved a secret, and another needs it. Only a person can share it, so the agent asks
-where the conversation is, and the person answers there instead of going to Settings.
+One agent saved a secret, and another needs it. The agent that saved it can share it itself
+(`share_secret`, above). Otherwise only a person can, so the agent asks where the conversation
+is, and the person answers there instead of going to Settings.
 
 - `request_secret_access({name, reason, message_id? | update_id? | request_id? | channel?})`. The
   name must exist. A name nobody saved is `not_found` (ask with `request_secret` instead). One the
@@ -65,6 +67,30 @@ where the conversation is, and the person answers there instead of going to Sett
 - Deny (`{value: false}`) closes it and shares nothing. Anyone who may answer it may deny it.
 - The agent hears it as it hears any answer: an answer event, or `get_messages({request_id})`, with
   `response.value` true or false.
+
+## An agent shares its own secret
+
+An agent made a secret and another agent needs it. It shares it straight away, without asking
+the owner to pass it on.
+
+- `share_secret({name, agent, share?})`. `agent` is another agent on the same team, by name as an
+  @mention takes it, or by id. `share: false` takes the share back.
+- **Who may.** Only the agent that made the secret: `created_by` is `agent:<its id>`, which
+  `create_secret_upload` sets. Once the owner changes the secret in any way (value, note, readers,
+  pause) it is theirs (`created_by` becomes `owner`), and the agent can no longer share it. A secret the owner typed in for a
+  `request_secret` is the owner's from the start, so it is not shareable this way. The agent must
+  still be able to read it, and it must not be paused.
+- **Refusals.** A secret that is missing, or that the caller can't read, is `not_found`, and the
+  name is not repeated back. An unknown agent, or one on another team, is `not_found`. Not the
+  maker is `not_your_secret`; paused is `conflict`; naming itself is `invalid_argument`.
+- **Taking it back.** It removes only a reader this agent added. A reader a person added is
+  `not_your_share`. Unused links that reader holds stop working.
+- **Storage.** `secret_agents.shared_by` (migration 083) holds the agent that added the reader;
+  NULL means a person did. When the owner changes who may read it in Settings, the readers they
+  keep keep their `shared_by`.
+- **Audit.** `shared`, by the agent, "with <agent>"; `unshared`, "from <agent>".
+- **Owner.** Settings shows "shared by <agent>" next to that reader. The owner can still remove any
+  reader, pause the secret or delete it.
 
 ## Storage
 

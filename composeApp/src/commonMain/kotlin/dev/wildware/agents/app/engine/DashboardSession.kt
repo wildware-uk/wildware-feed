@@ -780,7 +780,11 @@ class DashboardSession(
     private fun agentName(id: String): String? = knownAgentNames.value[id] ?: state.value.agents.firstOrNull { it.id == id }?.name
 
     private fun secretRow(s: dev.wildware.agents.SecretView): SecretRow {
-        val names = s.agents.map { it.name ?: agentName(it.id) ?: "a removed agent" }
+        val sharedBy = s.agents.mapNotNull { a -> a.sharedBy?.let { by -> a.id to (a.sharedByName ?: agentName(by) ?: "a removed agent") } }.toMap()
+        val names = s.agents.map { a ->
+            val name = a.name ?: agentName(a.id) ?: "a removed agent"
+            sharedBy[a.id]?.let { "$name (shared by $it)" } ?: name
+        }
         return SecretRow(
             id = s.id,
             name = s.name,
@@ -797,6 +801,7 @@ class DashboardSession(
                 if (by == s.createdBy) "Added by you" else "From ${agentName(by) ?: "a removed agent"}"
             },
             paused = s.pausedAt != null,
+            sharedBy = sharedBy,
         )
     }
 
@@ -822,6 +827,8 @@ class DashboardSession(
             "provided" -> "Given $who, as asked"
             "refused" -> "Refused: ${e.detail ?: "the link no longer works"}"
             "deleted" -> "Deleted $who"
+            "shared" -> "Shared ${e.detail?.let { "$it " }.orEmpty()}$who"
+            "unshared" -> "Unshared ${e.detail?.let { "$it " }.orEmpty()}$who"
             else -> e.action.replace('_', ' ').replaceFirstChar { it.uppercase() }
         }
         return SecretAuditRow(e.id, what, isoMillis(e.at)?.let(mapper::relativeLabel).orEmpty(), warning = e.action == "refused")

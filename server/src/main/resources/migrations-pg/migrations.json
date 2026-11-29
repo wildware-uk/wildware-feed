@@ -214,5 +214,11 @@
   "name": "deletes-wipe-content",
   "file": "082-deletes-wipe-content.sql",
   "checksum": "33c5fdf0521436bc7d9c9461bcb8f4e26ece5f305784dcba0ef854b58af2acb6"
+ },
+ {
+  "version": 83,
+  "name": "agents-share-their-secrets",
+  "file": "083-agents-share-their-secrets.sql",
+  "checksum": "cb0fd83d17cb647c8be1899b5b1e29259e42a2f91e92714e1073dd9c2d90db34"
  }
 ]

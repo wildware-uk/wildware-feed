@@ -152,6 +152,23 @@ class SecretsTest {
         assertTrue(onAllNodesWithText(value).fetchSemanticsNodes().isEmpty())
     }
 
+    /** forge made OPENAI_API_KEY and shared it with scout (share_secret). */
+    private val sharedByForge = list.copy(
+        secrets = listOf(list.secrets.first().copy(scope = "forge, scout (shared by forge)", sharedBy = mapOf("a1" to "forge"))) + list.secrets.drop(1),
+    )
+
+    @Test
+    fun theListSaysWhichAgentSharedAReader() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        screen(state = FakeFeed.state.copy(secrets = sharedByForge))
+        onNodeWithText("forge, scout (shared by forge) · Used 2h ago").assertExists()
+    }
+
+    @Test
+    fun theDetailSaysWhichAgentSharedAReader() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        screen(state = FakeFeed.state.copy(secrets = sharedByForge), preview = ScreenPreview(secretsOpen = true, secretOpen = "s1"))
+        onNodeWithText("scout · shared by forge").assertExists()
+    }
+
     @Test
     fun theDetailShowsWhoUsedItAndAsksBeforeDeleting() = runDesktopComposeUiTest(width = 1440, height = 900) {
         screen(preview = ScreenPreview(secretsOpen = true, secretOpen = "s1"))

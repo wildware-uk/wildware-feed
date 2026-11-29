@@ -954,6 +954,8 @@ data class SecretRow(
     /** "Added by you", "From forge". */
     val origin: String,
     val paused: Boolean = false,
+    /** Readers another agent shared it with: reader id to that agent's name ("forge"). */
+    val sharedBy: Map<String, String> = emptyMap(),
 )
 
 /** One line of a secret's audit: "Downloaded by forge", "2h ago". */

@@ -572,5 +572,12 @@
   "file": "082-deletes-wipe-content.sql",
   "rebuildsTables": false,
   "checksum": "eaae10a4be1ebc019119687ceae3a613f1b81ed239bc52f594856634122215c6"
+ },
+ {
+  "version": 83,
+  "name": "agents-share-their-secrets",
+  "file": "083-agents-share-their-secrets.sql",
+  "rebuildsTables": false,
+  "checksum": "d3936a2fefcd079161b9c1db5f825560921b289ffb75f88ed8da311dc07000ee"
  }
 ]

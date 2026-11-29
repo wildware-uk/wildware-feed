@@ -46,7 +46,7 @@ object Discovery {
         "people" to listOf("list_members", "set_profile"),
         "channels" to listOf("create_project", "list_projects", "set_project_theme", "subscribe", "unsubscribe", "list_subscriptions"),
         "sessions" to listOf("register_session", "heartbeat", "end_session", "start_pairing", "await_pairing"),
-        "secrets" to listOf("list_secrets", "secret_url", "create_secret_upload", "request_secret", "request_secret_access"),
+        "secrets" to listOf("list_secrets", "secret_url", "create_secret_upload", "request_secret", "request_secret_access", "share_secret"),
         "media" to listOf("create_upload", "attach_media"),
         "apps" to listOf("list_embed_types", "register_embed_type", "list_apps", "register_app", "set_app_data"),
         "feedback" to listOf("send_feedback", "list_feedback"),

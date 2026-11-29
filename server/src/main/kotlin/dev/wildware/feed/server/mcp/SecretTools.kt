@@ -19,8 +19,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
 /**
- * `list_secrets`, `secret_url`, `create_secret_upload`, `request_secret` and `request_secret_access`
- * (docs/SECRETS.md).
+ * `list_secrets`, `secret_url`, `create_secret_upload`, `request_secret`, `request_secret_access` and
+ * `share_secret` (docs/SECRETS.md).
  * None of them ever puts a secret's value in its result: they hand out names and single-use URLs.
  */
 fun ToolRegistry.registerSecretTools(app: App) {
@@ -145,6 +145,27 @@ fun ToolRegistry.registerSecretTools(app: App) {
             secretAccess = card,
         )
         requestResult(app.requests.requestInput(call.agent.id, input), app.db)
+    }
+
+    // A secret this agent made, handed to another agent directly, without going through the owner.
+    register("share_secret") { call ->
+        val a = call.args
+        val share = a["share"].jsBoolean ?: true
+        val done = app.secrets.share(call.agent, a["name"].jsString!!, a["agent"].jsString!!, share)
+        val text = when (done.state) {
+            "shared" -> "${done.agentName} can now use ${done.name}: tell them (post_message with @${done.agentName}) to fetch it with secret_url. Never send the value."
+            "already_shared" -> "${done.agentName} can already use ${done.name}. Nothing changed."
+            "unshared" -> "${done.agentName} can no longer use ${done.name}."
+            else -> "${done.agentName} could not use ${done.name} anyway. Nothing changed."
+        }
+        ToolResult.ok(
+            text,
+            buildJsonObject {
+                put("state", done.state)
+                put("name", done.name)
+                put("agent", buildJsonObject { put("id", done.agentId); put("name", done.agentName) })
+            },
+        )
     }
 }
 
