@@ -120,4 +120,35 @@ class SqliteToPostgresTest {
             assertEquals("muted", dev.wildware.feed.server.domain.Subscriptions(target).level("member:founder", "P1"))
         }
     }
+
+    @Test
+    fun `copying a file from before deletes wiped wipes what was deleted in it`() {
+        assumeTrue(pg != null, "PG_TEST_URL not set")
+        val dir = Files.createTempDirectory("copy-deleted").toFile()
+        // A server at 054 (as old as the TS server's files): a deleted update with a comment, a deleted message, a live update.
+        val db = Database.open(dir.path, migrate = false)
+        Migrations.run(db, upTo = 54)
+        db.update("INSERT INTO projects (id, slug, name, created_at, updated_at) VALUES ('P1', 'p', 'P', 1, 1)")
+        db.update("INSERT INTO agents (id, name, token_hash, created_at) VALUES ('A1', 'rover', 'h1', 1)")
+        db.update("INSERT INTO updates (id, project_id, agent_id, title, body, created_at, deleted_at) VALUES ('U1', 'P1', 'A1', 'gone', 'secret', 1, 5)")
+        db.update("INSERT INTO updates (id, project_id, agent_id, title, body, created_at) VALUES ('U2', 'P1', 'A1', 'kept', 'live', 2)")
+        db.update("INSERT INTO messages (id, project_id, author, body, created_at, update_id) VALUES ('M1', 'P1', 'human', 'a comment', 2, 'U1')")
+        db.update("INSERT INTO messages (id, project_id, author, body, created_at, deleted_at) VALUES ('M2', 'P1', 'human', 'said', 3, 6)")
+        db.update("INSERT INTO messages (id, project_id, author, body, created_at, update_id) VALUES ('M3', 'P1', 'human', 'stays', 4, 'U2')")
+        db.update("INSERT INTO reactions (id, message_id, actor, emoji, created_at) VALUES ('X1', 'M1', 'human', '👍', 1)")
+        db.update("INSERT INTO notifications (id, kind, title, body, created_at, update_id) VALUES ('N1', 'update', 't', 'b', 1, 'U1')")
+        db.update("INSERT INTO notifications (id, kind, title, body, created_at, message_id) VALUES ('N2', 'reply', 't', 'b', 2, 'M2')")
+        db.update("INSERT INTO notifications (id, kind, title, body, created_at, update_id) VALUES ('N3', 'update', 't', 'b', 3, 'U2')")
+        db.close()
+        val file = java.io.File(dir, Database.FILE_NAME)
+        val tool = SqliteToPostgres()
+        Database.memory().use { target ->
+            tool.openSource(file).use { tool.copy(it, target) }
+            tool.openSource(file).use { tool.verify(it, target) }
+            assertEquals(listOf("N3"), target.query("SELECT id FROM notifications ORDER BY id") { it.getString(1) }, "a deleted card's alert stays gone")
+            assertEquals(0, target.one("SELECT count(*) FROM reactions") { it.getInt(1) })
+            assertEquals(listOf("M1:5:", "M2:6:", "M3:null:stays"), target.query("SELECT id, deleted_at, body FROM messages ORDER BY id") { "${it.getString(1)}:${it.getObject(2)}:${it.getString(3)}" })
+            assertEquals(listOf("U1:null:", "U2:kept:live"), target.query("SELECT id, title, body FROM updates ORDER BY id") { "${it.getString(1)}:${it.getString(2)}:${it.getString(3)}" })
+        }
+    }
 }

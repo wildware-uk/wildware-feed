@@ -34,4 +34,8 @@ and pushes.
 Migration 082 scrubs everything deleted before deletes really deleted, the same way. It also
 deletes the comments of updates that were already deleted.
 
+`feed-server migrate` copies an older SQLite file (such as the TS server's) into a Postgres that
+ran 082 while it was empty, so it runs 082 again on the copy (`CATCH_UP` in `SqliteToPostgres.kt`).
+Its check reads the file the way 082 leaves it.
+
 Code: `server/src/main/kotlin/dev/wildware/feed/server/domain/Wipe.kt`.

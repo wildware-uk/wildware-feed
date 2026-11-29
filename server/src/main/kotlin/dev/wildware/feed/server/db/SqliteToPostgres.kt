@@ -177,8 +177,12 @@ class SqliteToPostgres(private val log: (String) -> Unit = {}) {
             if (pgNext[table] != next) wrong += "$table (next seq: SQLite $next, Postgres ${pgNext[table]})"
         }
         val version = sourceVersion(source)
+        val wiped = if (version < 82) Wiped(source, tables.map { it.first }.toSet()) else null
         val reports = tables.map { (table, columns) ->
-            val a = checksum(source, table, columns, replaceNul = true) { column, v -> caughtUp(version, table, column, v) }
+            val a = checksum(source, table, columns, replaceNul = true) { row ->
+                for (i in columns.indices) (row[i] as? String)?.let { row[i] = caughtUp(version, table, columns[i], it) }
+                if (wiped == null) row else wiped.row(table, columns, row)
+            }
             val b = target.withConnection { checksum(it, table, columns, replaceNul = false) }
             if (a.rows != b.rows || a.checksum != b.checksum) {
                 wrong += "$table (SQLite ${a.rows} rows, Postgres ${b.rows}; checksums ${if (a.checksum == b.checksum) "match" else "differ"})"
@@ -190,24 +194,27 @@ class SqliteToPostgres(private val log: (String) -> Unit = {}) {
         return reports
     }
 
-    private fun checksum(c: Connection, table: String, columns: List<String>, replaceNul: Boolean, map: (String, String) -> String = { _, v -> v }): TableReport {
+    /** [map] sees each row's values (NULs already replaced) and may change them, or drop the row with null. */
+    private fun checksum(c: Connection, table: String, columns: List<String>, replaceNul: Boolean, map: (Array<Any?>) -> Array<Any?>? = { it }): TableReport {
         val digest = MessageDigest.getInstance("SHA-256")
         var rows = 0L
         var nuls = 0
         c.createStatement().use { st ->
             st.executeQuery("SELECT ${columns.joinToString(", ")} FROM \"$table\" ORDER BY ${order(columns)}").use { rs ->
                 while (rs.next()) {
-                    for (i in columns.indices) {
+                    val values = Array<Any?>(columns.size) { i ->
                         when (val v = rs.getObject(i + 1)) {
-                            null -> feed(digest, null)
-                            is Number -> feed(digest, v.toLong())
+                            null -> null
+                            is Number -> v.toLong()
                             is String -> {
                                 nuls += v.count { it == '\u0000' }
-                                feed(digest, map(columns[i], if (replaceNul) v.replace('\u0000', NUL_STAND_IN) else v))
+                                if (replaceNul) v.replace('\u0000', NUL_STAND_IN) else v
                             }
                             else -> error("$table.${columns[i]}: unexpected ${v::class.simpleName}")
                         }
                     }
+                    val row = map(values) ?: continue
+                    row.forEach { feed(digest, it) }
                     rows++
                 }
             }
@@ -230,6 +237,52 @@ class SqliteToPostgres(private val log: (String) -> Unit = {}) {
 
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
+    /**
+     * A source from before migration 082 (deletes wipe, docs/DELETES.md) as the copy holds it once
+     * [catchUp] has run 082 on it, row by row, for [verify]: the words of deleted cards and docs
+     * blanked, and what hung on them gone. A comment goes with its deleted update.
+     */
+    private class Wiped(source: Connection, tables: Set<String>) {
+        private val updates = ids(source, "SELECT id, deleted_at FROM updates WHERE deleted_at IS NOT NULL")
+        private val messages = ids(source, "SELECT id, deleted_at FROM messages WHERE deleted_at IS NOT NULL") +
+            source.createStatement().use { st ->
+                st.executeQuery("SELECT id, update_id FROM messages WHERE deleted_at IS NULL AND update_id IS NOT NULL AND request_id IS NULL").use { rs ->
+                    buildMap { while (rs.next()) updates[rs.getString(2)]?.let { put(rs.getString(1), it) } }
+                }
+            }
+        private val docs = if ("docs" in tables) ids(source, "SELECT id, deleted_at FROM docs WHERE deleted_at IS NOT NULL") else emptyMap()
+
+        fun row(table: String, columns: List<String>, row: Array<Any?>): Array<Any?>? {
+            fun get(column: String) = columns.indexOf(column).let { if (it < 0) null else row[it] }
+            fun set(column: String, value: Any?) = columns.indexOf(column).let { if (it >= 0) row[it] = value }
+            fun onDeletedCard() = get("message_id") in messages || get("update_id") in updates
+            return when (table) {
+                "messages" -> row.also { r ->
+                    messages[get("id")]?.let { deletedAt -> set("deleted_at", deletedAt); set("body", ""); set("replies", null); set("reply_value", null) }
+                }
+                "updates" -> row.also { if (get("id") in updates) { set("title", null); set("body", "") } }
+                "docs" -> row.also { if (get("id") in docs) { set("title", ""); set("body", "") } }
+                "doc_versions", "doc_links" -> row.takeUnless { get("doc_id") in docs }
+                "card_refs", "card_blocks", "card_fields", "card_tags", "embeds", "app_views", "reactions", "acknowledgements" ->
+                    row.takeUnless { onDeletedCard() }
+                "message_mentions", "message_deliveries" -> row.takeUnless { get("message_id") in messages }
+                "notifications" -> row.takeUnless {
+                    get("message_id") in messages || (get("message_id") == null && get("request_id") == null && get("update_id") in updates)
+                }
+                "card_secrets", "card_assignees" -> row.takeUnless {
+                    (get("card_kind") == "message" && get("card_id") in messages) || (get("card_kind") == "update" && get("card_id") in updates)
+                }
+                else -> row
+            }
+        }
+
+        private companion object {
+            fun ids(source: Connection, sql: String): Map<String, Long> = source.createStatement().use { st ->
+                st.executeQuery(sql).use { rs -> buildMap { while (rs.next()) put(rs.getString(1), rs.getLong(2)) } }
+            }
+        }
+    }
+
     companion object {
         const val NUL_STAND_IN = '␀'
 
@@ -251,6 +304,9 @@ class SqliteToPostgres(private val log: (String) -> Unit = {}) {
                 "UPDATE group_subscriptions SET subscriber = 'member:founder' WHERE subscriber = 'human'",
                 "UPDATE thread_subscriptions SET subscriber = 'member:founder' WHERE subscriber = 'human'",
             ),
+            // Deletes wipe (docs/DELETES.md): Postgres ran 082 while it was still empty, so run it again
+            // on the copy, or what was deleted in the file would come back.
+            82 to SqlScript.split(PostgresMigrations.all.single { it.version == 82 }.sql),
         )
     }
 }
