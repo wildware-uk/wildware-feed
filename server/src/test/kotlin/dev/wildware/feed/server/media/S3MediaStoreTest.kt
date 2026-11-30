@@ -22,6 +22,10 @@ class S3MediaStoreTest {
     private val work = Files.createTempDirectory("s3-store")
     private val store = S3MediaStore(client, work.resolve("fetch"))
 
+    init {
+        S3TestBucket.ensure(client, System.getenv("S3_TEST_BUCKET"))
+    }
+
     private fun temp(text: String): Path = Files.createTempFile(work, "f", ".bin").also { Files.writeString(it, text) }
 
     @Test

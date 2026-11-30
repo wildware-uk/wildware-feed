@@ -74,6 +74,7 @@ class LargeMediaDeriveTest {
             System.getenv("S3_TEST_ENDPOINT"), System.getenv("S3_TEST_BUCKET") ?: "feed-test",
             System.getenv("S3_TEST_ACCESS_KEY_ID").orEmpty(), System.getenv("S3_TEST_SECRET_ACCESS_KEY").orEmpty(),
         )
+        S3TestBucket.ensure(client, System.getenv("S3_TEST_BUCKET") ?: "feed-test")
         val real = S3MediaStore(client, dir.resolve("fetch"))
         // Any whole fetch fails the test.
         val store = object : MediaStore by real {

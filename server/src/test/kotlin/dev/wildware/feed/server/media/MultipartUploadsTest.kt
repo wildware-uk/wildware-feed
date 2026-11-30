@@ -58,12 +58,7 @@ class MultipartUploadsTest {
     private val http = java.net.http.HttpClient.newHttpClient()
 
     @BeforeAll
-    fun createBucket(): Unit = runBlocking {
-        s3.send("PUT", "/$bucket").use {
-            val body = String(it.body.readAllBytes())
-            assertTrue(it.status == 200 || "BucketAlreadyOwnedByYou" in body || "BucketAlreadyExists" in body, "create bucket: ${it.status}")
-        }
-    }
+    fun createBucket() = S3TestBucket.ensure(s3, bucket)
 
     private fun config(dataDir: String, bucketed: Boolean = true) = Config(
         dataDir = dataDir, adminPasswordHash = Passwords.hash("owner password"), sessionSecret = "s".repeat(32), tokenSecret = "t".repeat(32),

@@ -48,15 +48,7 @@ class S3ClientIntegrationTest {
     private val run = "test-${UUID.randomUUID()}"
 
     @BeforeAll
-    fun createBucket(): Unit = runBlocking {
-        val bucketClient = S3Client(endpoint, bucket, keyId, secret, region = "auto")
-        bucketClient.send("PUT", "/$bucket").use {
-            val body = String(it.body.readAllBytes())
-            // A rerun finds it there: AWS and MinIO say "owned by you", SeaweedFS says "already exists".
-            val there = "BucketAlreadyOwnedByYou" in body || "BucketAlreadyExists" in body
-            assertTrue(it.status == 200 || there, "create bucket: ${it.status}")
-        }
-    }
+    fun createBucket() = S3TestBucket.ensure(client, bucket)
 
     @AfterAll
     fun cleanUp(): Unit = runBlocking {
