@@ -115,6 +115,7 @@ map: `src/events/types.ts:61-290`.
 | `notifications.cleared` | `tags` | Kotlin addition (spec/08 §6.9). Alerts the owner has dealt with, by the tag each carried: `update-<id>` and `message-<id>` when their bell rows become seen (`/seen`, `/cards-seen`, or the line or update deleted), `request-<id>` when the request settles (any `request.answered`), `pairing-<id>` when a `pairing.updated` leaves `pending`. Published right after `notifications.seen` where both apply; never with an empty list. |
 | `agent.presence` | `agentId, sessionId, online` | `announce` — `src/domain/sessions.ts:432`. `online:true` from `registerSession` (`:130`) / `heartbeat` (`:166`) only when the agent was not already online; `online:false` from `endSession` (`:194-195`) when no other session keeps it online, and from the sweeper with `sessionId: null` (`:316`). Going quiet past the 90 s window (`PRESENCE_WINDOW_MS`, `:71`) publishes **nothing**. |
 | `doc.updated` | `projectId, docId, title, version, by, change` | Kotlin addition (migration 076, spec/17). A doc created, saved, restored or deleted (`change`), by the owner API or MCP `create_doc` / `edit_doc`. `by` is `member:<id>` or `agent:<id>`. |
+| `thread.responder` | `card{kind,id}, projectId, agentId, previousAgentId` | Kotlin addition (§4.10, `domain/ResponderEvents.kt`). The agent answering a thread changed: a person's line naming agents, a person's assignment, an agent's first line in a thread nothing decided yet, or a first claim in one with no responder. `agentId` null when none does now. Owner stream only; agents' streams don't carry it. |
 
 `card.kind` ∈ `update, message, request` (`src/db/cards.ts:30`). Card objects
 are built `{ kind, id }`.
@@ -552,6 +553,15 @@ data: {"type":"claim","message_id":"…","claimed_by":"<name>","claimed_by_id":"
 
 `role` is the receiving agent's role after the claim. `ack.updated` changes no counts. The claiming
 agent and agents the message never reached get nothing.
+
+**Hand-over by assignment.** A person assigning an agent hands the thread to it, as @naming it
+alone does, for as long as it stays assigned; whichever came later wins. An assignment line is not
+read as a mention.
+
+**For the apps.** The owner reads end with `responders` (`GET /api/snapshot`, `/api/snapshot/updates`,
+`/api/snapshot/requests`, `/api/messages`, `/api/threads/{id}`): one `{card, agentId, agentName,
+others: [{agentId, agentName}]}` per thread covered, worked out in one batch. `thread.responder`
+(§1.6) says when one changes. Details in `docs/THREAD_RESPONDER.md`.
 
 ## 5. Snapshot cursor
 

@@ -62,6 +62,9 @@ hears they finished it.
 
 `card.assigned {card, projectId, by, assignees, added, removed}` (principals), then the card's own
 `update.updated` / `message.updated`. Filtered by channel like every event.
+When the change moves who answers the card's thread, `thread.responder` follows (spec/04 §4.10):
+a person assigning an agent hands the thread to it. The apps' "Hand over" sets the card's agent
+assignee to the one picked, keeping the people, through `POST …/assignees` with mode `set`.
 
 ## 4. HTTP
 

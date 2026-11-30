@@ -10,7 +10,8 @@ import dev.wildware.feed.server.db.Database
  * something the responder can't. Everything is worked out from what is already stored, so there is
  * no table to keep in step. The responder of a thread, as of a message in it, is the first of:
  *
- * 1. the agent a person @named alone (one agent, by name, no group) in the latest such message so far;
+ * 1. the agent a person handed the thread to last: @named it alone (one agent, by name, no group), or
+ *    assigned it (while it stays assigned), whichever came later;
  * 2. the first live agent assigned to the thread's card;
  * 3. the agent that wrote the card (an update or a question) or the post that started the thread;
  * 4. the first agent to post in the thread before this message;
@@ -67,67 +68,192 @@ class Responders(private val db: Database) {
     ) { Agent(it.getString(1), it.getString(2)) }
 
     /** The responder of [thread] as of the message at [seq]: see the class comment for the order. */
-    fun responder(thread: Subscriptions.Thread, seq: Long): Agent? =
-        handedTo(thread, seq) ?: assignee(thread) ?: author(thread) ?: firstPoster(thread, seq) ?: firstClaimant(thread, seq)
+    fun responder(thread: Subscriptions.Thread, seq: Long): Agent? = found(listOf(thread), Bounds.asOf(seq), others = false)[thread]?.agent
 
-    /** 1: the agent a person @named alone, in the latest message up to [seq] that named exactly one. */
-    private fun handedTo(thread: Subscriptions.Thread, seq: Long): Agent? {
-        val (on, args) = inThread(thread)
-        val candidates = db.query(
-            "SELECT m.body, a.id, a.name FROM messages AS m " +
+    /** Who is on a thread now: its responder, and the other agents taking part (repliers, then followers). */
+    data class Taking(val responder: Agent?, val others: List<Agent>)
+
+    /**
+     * Who is on each of [threads] now, for the apps' reads: one query per rule and kind of thread,
+     * however many threads, so a feed page costs the same for 3 cards as for 300.
+     */
+    fun taking(threads: Collection<Subscriptions.Thread>): Map<Subscriptions.Thread, Taking> {
+        val distinct = threads.distinct()
+        if (distinct.isEmpty()) return emptyMap()
+        val others = HashMap<Subscriptions.Thread, List<Agent>>()
+        val found = found(distinct, Bounds.NOW, others = true, othersOut = others)
+        return distinct.associateWith { t ->
+            val responder = found[t]?.agent
+            Taking(responder, others[t].orEmpty().filter { it.id != responder?.id }.take(MAX_OTHERS))
+        }
+    }
+
+    /** The responder of [thread] now, and which rule (1 to 5) named it; null when nothing does. */
+    fun now(thread: Subscriptions.Thread): Found? = found(listOf(thread), Bounds.NOW, others = false)[thread]
+
+    /** The responder of [thread] counting only messages before [seq]: as it was just before that message. */
+    fun before(thread: Subscriptions.Thread, seq: Long): Found? = found(listOf(thread), Bounds(seq, seq, seq), others = false)[thread]
+
+    /** The responder of [thread] counting the line at [seq] and everything before it, but no later line. */
+    fun upTo(thread: Subscriptions.Thread, seq: Long): Found? = before(thread, if (seq == Long.MAX_VALUE) seq else seq + 1)
+
+    /** A responder and the rule (1 to 5, as in the class comment) that named it. */
+    data class Found(val agent: Agent, val rule: Int)
+
+    /**
+     * Exclusive upper bounds on message seq: [hand] for rule 1, [post] for rule 4, [claim] for rule 5.
+     * As of a message, its own @mention and claims on it count, but it is not its own first reply.
+     */
+    data class Bounds(val hand: Long, val post: Long, val claim: Long) {
+        companion object {
+            val NOW = Bounds(Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE)
+            fun asOf(seq: Long) = if (seq == Long.MAX_VALUE) NOW else Bounds(seq + 1, seq, seq + 1)
+        }
+    }
+
+    /**
+     * The rules, each run once for every thread still without an answer, one kind of thread at a time.
+     * With [others], also who else takes part, into [othersOut].
+     */
+    private fun found(
+        threads: List<Subscriptions.Thread>, bounds: Bounds, others: Boolean,
+        othersOut: MutableMap<Subscriptions.Thread, List<Agent>> = HashMap(),
+    ): Map<Subscriptions.Thread, Found> {
+        val out = HashMap<Subscriptions.Thread, Found>()
+        for ((kind, ofKind) in threads.groupBy { it.kind }) {
+            for (chunk in ofKind.map { it.id }.distinct().chunked(CHUNK)) {
+                val shape = Shape(kind, chunk)
+                fun open() = chunk.filter { Subscriptions.Thread(kind, it) !in out }
+                fun take(rule: Int, hits: Map<String, Agent>) = hits.forEach { (id, agent) ->
+                    out.putIfAbsent(Subscriptions.Thread(kind, id), Found(agent, rule))
+                }
+                take(1, handedTo(shape, bounds.hand))
+                open().takeIf { it.isNotEmpty() && kind != "request" }?.let { take(2, assignees(kind, it)) }
+                open().takeIf { it.isNotEmpty() }?.let { take(3, authors(kind, it)) }
+                if (others || open().isNotEmpty()) {
+                    val posters = posters(shape, bounds.post)
+                    take(4, posters.mapValues { it.value.first() })
+                    if (others) {
+                        val followers = followers(kind, chunk)
+                        for (id in chunk) {
+                            val all = (posters[id].orEmpty() + followers[id].orEmpty()).distinctBy { it.id }
+                            if (all.isNotEmpty()) othersOut[Subscriptions.Thread(kind, id)] = all
+                        }
+                    }
+                }
+                open().takeIf { it.isNotEmpty() }?.let { take(5, firstClaimants(Shape(kind, it), bounds.claim)) }
+            }
+        }
+        return out
+    }
+
+    /**
+     * How to find the lines of threads of one [kind], for messages aliased `m`: [key] is the SQL for
+     * the thread a line is in, [where] picks the lines of the threads in [ids].
+     */
+    private class Shape(val kind: String, val ids: List<String>) {
+        private val marks = ids.joinToString(", ") { "?" }
+        val key: String = when (kind) {
+            "request" -> "m.request_id"
+            "update" -> "m.update_id"
+            else -> "coalesce(m.reply_to, m.id)"
+        }
+        val where: String = when (kind) {
+            "request" -> "m.request_id IN ($marks)"
+            "update" -> "m.update_id IN ($marks) AND m.request_id IS NULL"
+            else -> "(m.id IN ($marks) OR m.reply_to IN ($marks)) AND m.update_id IS NULL AND m.request_id IS NULL AND m.task_id IS NULL"
+        }
+        val args: List<Any?> = if (kind == "request" || kind == "update") ids else ids + ids
+    }
+
+    /**
+     * 1: the agent most recently handed the thread before [below]: @named alone by a person (among the
+     * latest few lines that named exactly one agent, the newest that wasn't a group), or assigned by a
+     * person, by the line that assigned it while it is still assigned.
+     */
+    private fun handedTo(shape: Shape, below: Long): Map<String, Agent> {
+        val named = db.query(
+            "SELECT ${shape.key}, m.seq, m.body, a.id, a.name FROM messages AS m " +
                 "JOIN message_mentions AS mm ON mm.team_id = m.team_id AND mm.message_id = m.id " +
                 "JOIN agents AS a ON a.team_id = m.team_id AND a.id = mm.agent_id " +
-                "WHERE m.team_id = :team AND m.author = 'human' AND m.deleted_at IS NULL AND m.seq <= ? AND $on AND a.revoked_at IS NULL " +
+                "WHERE m.team_id = :team AND m.author = 'human' AND m.deleted_at IS NULL AND m.seq < ? AND ${shape.where} AND a.revoked_at IS NULL " +
+                "AND coalesce(m.source, '') <> '${Messages.ASSIGNMENT}' " +
                 "AND (SELECT count(*) FROM message_mentions AS x WHERE x.team_id = m.team_id AND x.message_id = m.id) = 1 " +
-                "ORDER BY m.seq DESC LIMIT $HANDOVER_LOOKBACK",
-            seq, *args.toTypedArray(),
-        ) { Triple(it.getString(1), it.getString(2), it.getString(3)) }
-        // A group that happened to reach one agent (@here with one online) names nobody in particular.
-        return candidates.firstOrNull { (body, _, _) -> Mentions.mentionedNames(body, GROUPS).isEmpty() }?.let { Agent(it.second, it.third) }
+                "ORDER BY m.seq DESC",
+            below, *shape.args.toTypedArray(),
+        ) { Hand(it.getString(1), it.getLong(2), it.getString(3), Agent(it.getString(4), it.getString(5))) }
+            .groupBy { it.thread }
+            // A group that happened to reach one agent (@here with one online) names nobody in particular.
+            .mapValues { (_, lines) -> lines.take(HANDOVER_LOOKBACK).firstOrNull { Mentions.mentionedNames(it.body, GROUPS).isEmpty() } }
+        val assigned = if (shape.kind == "request") emptyMap() else db.query(
+            "SELECT ${shape.key}, m.seq, a.id, a.name FROM messages AS m " +
+                "JOIN card_assignees AS ca ON ca.team_id = m.team_id AND ca.message_id = m.id " +
+                "JOIN agents AS a ON a.team_id = m.team_id AND ca.principal = 'agent:' || a.id " +
+                "WHERE m.team_id = :team AND m.author = 'human' AND m.source = '${Messages.ASSIGNMENT}' AND m.deleted_at IS NULL AND m.seq < ? " +
+                "AND ${shape.where} AND a.revoked_at IS NULL ORDER BY m.seq DESC, ca.seq",
+            below, *shape.args.toTypedArray(),
+        ) { Hand(it.getString(1), it.getLong(2), "", Agent(it.getString(3), it.getString(4))) }
+            .groupBy { it.thread }.mapValues { it.value.first() }
+        return (named.keys + assigned.keys).mapNotNull { thread ->
+            listOfNotNull(named[thread], assigned[thread]).maxByOrNull { it.seq }?.let { thread to it.agent }
+        }.toMap()
     }
 
-    /** 2: the first live agent assigned to the thread's card (an update or a post can be assigned). */
-    private fun assignee(thread: Subscriptions.Thread): Agent? {
-        if (thread.kind == "request") return null
-        return db.one(
-            "SELECT a.id, a.name FROM card_assignees AS ca JOIN agents AS a ON a.team_id = ca.team_id AND ca.principal = 'agent:' || a.id " +
-                "WHERE ca.team_id = :team AND ca.card_kind = ? AND ca.card_id = ? AND a.revoked_at IS NULL ORDER BY ca.seq LIMIT 1",
-            thread.kind, thread.id,
-        ) { Agent(it.getString(1), it.getString(2)) }
+    private class Hand(val thread: String, val seq: Long, val body: String, val agent: Agent)
+
+    /** 2: the first live agent assigned to each card (an update or a post can be assigned). */
+    private fun assignees(kind: String, ids: List<String>): Map<String, Agent> = db.query(
+        "SELECT ca.card_id, a.id, a.name FROM card_assignees AS ca JOIN agents AS a ON a.team_id = ca.team_id AND ca.principal = 'agent:' || a.id " +
+            "WHERE ca.team_id = :team AND ca.card_kind = ? AND ca.card_id IN (${ids.joinToString(", ") { "?" }}) AND a.revoked_at IS NULL ORDER BY ca.seq",
+        kind, *ids.toTypedArray(),
+    ) { it.getString(1) to Agent(it.getString(2), it.getString(3)) }.firstPer()
+
+    /** 3: the live agent that wrote each card, or the post that started each thread. */
+    private fun authors(kind: String, ids: List<String>): Map<String, Agent> {
+        val marks = ids.joinToString(", ") { "?" }
+        val sql = when (kind) {
+            "update" -> "SELECT u.id, a.id, a.name FROM updates AS u JOIN agents AS a ON a.team_id = u.team_id AND a.id = u.agent_id " +
+                "WHERE u.team_id = :team AND u.id IN ($marks) AND a.revoked_at IS NULL"
+            "request" -> "SELECT r.id, a.id, a.name FROM approvals AS r JOIN agents AS a ON a.team_id = r.team_id AND a.id = r.agent_id " +
+                "WHERE r.team_id = :team AND r.id IN ($marks) AND a.revoked_at IS NULL"
+            else -> "SELECT m.id, a.id, a.name FROM messages AS m JOIN agents AS a ON a.team_id = m.team_id AND m.author = 'agent:' || a.id " +
+                "WHERE m.team_id = :team AND m.id IN ($marks) AND a.revoked_at IS NULL"
+        }
+        return db.query(sql, *ids.toTypedArray()) { it.getString(1) to Agent(it.getString(2), it.getString(3)) }.firstPer()
     }
 
-    /** 3: the agent that wrote the card or the post that started the thread. */
-    private fun author(thread: Subscriptions.Thread): Agent? {
-        val agentId = when (thread.kind) {
-            "update" -> db.one("SELECT agent_id FROM updates WHERE team_id = :team AND id = ?", thread.id) { it.getString(1) }
-            "request" -> db.one("SELECT agent_id FROM approvals WHERE team_id = :team AND id = ?", thread.id) { it.getString(1) }
-            else -> db.one("SELECT author FROM messages WHERE team_id = :team AND id = ?", thread.id) { it.getString(1) }
-                ?.takeIf { it.startsWith(AGENT) }?.removePrefix(AGENT)
-        } ?: return null
-        return live(agentId)
-    }
+    /**
+     * 4: every live agent that posted in each thread before [below], first poster first; lines the
+     * server writes for it don't count. The first is rule 4; all of them are who takes part.
+     */
+    private fun posters(shape: Shape, below: Long): Map<String, List<Agent>> = db.query(
+        "SELECT ${shape.key}, a.id, a.name, min(m.seq) AS first_seq FROM messages AS m JOIN agents AS a ON a.team_id = m.team_id AND m.author = 'agent:' || a.id " +
+            "WHERE m.team_id = :team AND m.seq < ? AND ${shape.where} AND m.deleted_at IS NULL AND a.revoked_at IS NULL AND $NOT_SERVER_LINE " +
+            "GROUP BY ${shape.key}, a.id, a.name ORDER BY first_seq",
+        below, *shape.args.toTypedArray(),
+    ) { it.getString(1) to Agent(it.getString(2), it.getString(3)) }.groupBy({ it.first }, { it.second })
 
-    /** 4: the first agent to post in the thread before [seq]; lines the server writes for it don't count. */
-    private fun firstPoster(thread: Subscriptions.Thread, seq: Long): Agent? {
-        val (on, args) = inThread(thread)
-        return db.one(
-            "SELECT a.id, a.name FROM messages AS m JOIN agents AS a ON a.team_id = m.team_id AND m.author = 'agent:' || a.id " +
-                "WHERE m.team_id = :team AND m.seq < ? AND $on AND m.deleted_at IS NULL AND a.revoked_at IS NULL AND $NOT_SERVER_LINE " +
-                "ORDER BY m.seq LIMIT 1",
-            seq, *args.toTypedArray(),
-        ) { Agent(it.getString(1), it.getString(2)) }
-    }
+    /** The live agents following each thread, oldest follower first. */
+    private fun followers(kind: String, ids: List<String>): Map<String, List<Agent>> = db.query(
+        "SELECT ts.thread_id, a.id, a.name FROM thread_subscriptions AS ts JOIN agents AS a ON a.team_id = ts.team_id AND ts.subscriber = 'agent:' || a.id " +
+            "WHERE ts.team_id = :team AND ts.kind = ? AND ts.thread_id IN (${ids.joinToString(", ") { "?" }}) AND ts.unsubscribed_at IS NULL AND a.revoked_at IS NULL " +
+            "ORDER BY ts.seq",
+        kind, *ids.toTypedArray(),
+    ) { it.getString(1) to Agent(it.getString(2), it.getString(3)) }.groupBy({ it.first }, { it.second })
 
-    /** 5: the first agent to claim any message in the thread up to [seq]. */
-    private fun firstClaimant(thread: Subscriptions.Thread, seq: Long): Agent? {
-        val (on, args) = inThread(thread)
-        return db.one(
-            "SELECT a.id, a.name FROM acknowledgements AS k JOIN messages AS m ON m.team_id = k.team_id AND m.id = k.message_id " +
-                "JOIN agents AS a ON a.team_id = k.team_id AND a.id = k.agent_id " +
-                "WHERE k.team_id = :team AND k.state IN ('thinking', 'done') AND m.seq <= ? AND $on AND a.revoked_at IS NULL " +
-                "ORDER BY k.created_at, k.id LIMIT 1",
-            seq, *args.toTypedArray(),
-        ) { Agent(it.getString(1), it.getString(2)) }
+    /** 5: the first agent to claim any message in each thread, on messages before [below]. */
+    private fun firstClaimants(shape: Shape, below: Long): Map<String, Agent> = db.query(
+        "SELECT ${shape.key}, a.id, a.name FROM acknowledgements AS k JOIN messages AS m ON m.team_id = k.team_id AND m.id = k.message_id " +
+            "JOIN agents AS a ON a.team_id = k.team_id AND a.id = k.agent_id " +
+            "WHERE k.team_id = :team AND k.state IN ('thinking', 'done') AND m.seq < ? AND ${shape.where} AND a.revoked_at IS NULL " +
+            "ORDER BY k.created_at, k.id",
+        below, *shape.args.toTypedArray(),
+    ) { it.getString(1) to Agent(it.getString(2), it.getString(3)) }.firstPer()
+
+    private fun List<Pair<String, Agent>>.firstPer(): Map<String, Agent> {
+        val out = LinkedHashMap<String, Agent>()
+        for ((id, agent) in this) out.putIfAbsent(id, agent)
+        return out
     }
 
     private fun named(messageId: String, agentId: String): Boolean =
@@ -143,16 +269,6 @@ class Responders(private val db: Database) {
         "SELECT 1 FROM card_assignees WHERE team_id = :team AND card_kind = ? AND card_id = ? AND principal = ?", thread.kind, thread.id, AGENT + agentId,
     ) { true } == true
 
-    private fun live(agentId: String): Agent? =
-        db.one("SELECT id, name FROM agents WHERE team_id = :team AND id = ? AND revoked_at IS NULL", agentId) { Agent(it.getString(1), it.getString(2)) }
-
-    /** The lines of [thread], for messages aliased `m`, as each kind of thread keeps them. */
-    private fun inThread(thread: Subscriptions.Thread): Pair<String, List<Any?>> = when (thread.kind) {
-        "request" -> "m.request_id = ?" to listOf(thread.id)
-        "update" -> "m.update_id = ? AND m.request_id IS NULL" to listOf(thread.id)
-        else -> "(m.id = ? OR m.reply_to = ?) AND m.update_id IS NULL AND m.request_id IS NULL AND m.task_id IS NULL" to listOf(thread.id, thread.id)
-    }
-
     companion object {
         const val ADDRESSED = "addressed"
         const val FYI = "fyi"
@@ -161,6 +277,10 @@ class Responders(private val db: Database) {
 
         /** How many single-mention messages to look back through for one that isn't a group. */
         private const val HANDOVER_LOOKBACK = 5
+
+        /** At most this many other agents are listed as taking part in a thread. */
+        const val MAX_OTHERS = 6
+        private const val CHUNK = 200
 
         private const val NOT_SERVER_LINE = "coalesce(m.source, '') NOT IN ('${Messages.ASSIGNMENT}', '${Messages.STATUS_LINE}', '${Messages.GITHUB}')"
 

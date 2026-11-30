@@ -182,8 +182,8 @@ class TeamTest {
             tool(app, agent, "request_input", buildJsonObject { put("kind", "confirm"); put("question", question); put("project", "web") })["structuredContent"]!!.jsonObject.s("request_id")
         val solo = ask("Before the team?")
         assertEquals(200, send(owner, "POST", "/api/requests/$solo/answer", "{\"value\":true}").status.value)
-        // A team of one reads exactly as before: no new key.
-        assertEquals(listOf("seq", "at", "requests"), send(owner, "GET", "/api/snapshot/requests").obj().keys.toList())
+        // A team of one reads as before: no answered list (who answers each question is always there).
+        assertEquals(listOf("seq", "at", "requests", "responders"), send(owner, "GET", "/api/snapshot/requests").obj().keys.toList())
 
         val (samId, samKey) = samJoins(owner)
         val bySam = ask("Ship it?")

@@ -13,9 +13,15 @@ mentions, assignments and acknowledgements the server already keeps. No migratio
 A thread is an update (its comments), a question (its discussion) or a feed post with its replies,
 as for `post_message`. Its responder, as of a given message, is the first of:
 
-1. **Handed over by name.** The agent a person @named on its own (exactly one agent, by name, not
-   `@here` or `@everyone`) in the latest such message in the thread so far. "From then on": the
-   next lines need no @mention.
+1. **Handed over.** The agent a person handed the thread to last, by either of:
+   - @naming it on its own (exactly one agent, by name, not `@here` or `@everyone`). "From then
+     on": the next lines need no @mention.
+   - assigning it (a person, not an agent, through the app or `POST /api/cards/{kind}/{id}/assignees`),
+     for as long as it stays assigned. This is how the app hands a thread over. An assignment line
+     names everyone it adds or takes off, so it is not read as a mention: "assigned Scout;
+     unassigned Rover" hands the thread to Scout. Taking Scout off again undoes it.
+
+   Whichever came later wins, so a person @naming one agent after a hand-over still moves it.
 2. **Assigned.** The first live agent assigned to the card (`assign_work`).
 3. **Author.** The agent that wrote the update or the question, or the post that started the thread.
 4. **First to reply.** The first agent to post in the thread before this message (server lines,
@@ -63,5 +69,47 @@ told the other agent is on it, so it answers its own part and doesn't repeat the
 
 ## The app
 
-It already shows "Rover is thinking…" under a person's message from the same acknowledgement, so
-there was nothing to add there.
+People see who handles each thread, and can hand it to another agent.
+
+- **Card in the feed**: a small outlined chip with the agent's avatar and name, on the line under
+  the card's header, before the newest live status (docs/THREAD_STATUS.md). No agent, no chip.
+- **Thread** (inline, opened on a phone, or a board card): "Handled by Rover" with its avatar at
+  the top, then "Also here: Scout and Pixel" when other agents take part (they replied, or they
+  follow it). A person's post no agent has yet says "No agent has this yet".
+- **Handing over**: a tap on the chip or the header opens a short list of the team's agents, the
+  one handling it marked. Picking one makes it the card's one agent assignee (people assigned stay),
+  which hands the thread over (rule 1 above). It needs Post on the channel, as assigning does; the
+  server refuses anyone else and the list says why. A question can't be assigned, so its chip and
+  header don't open the list.
+- "Rover is thinking…" under a person's message comes from the same acknowledgement, as before.
+
+### Reads
+
+Each of these ends with `responders`, one entry per thread it covers:
+`{card: {kind, id}, agentId, agentName, others: [{agentId, agentName}]}`. `agentId` is null when no
+agent answers yet. `others` lists up to 6 other live agents taking part: those that posted there
+(first to post first), then those that follow it.
+
+- `GET /api/snapshot`: the page's updates, its questions and every thread its messages are in
+  (before `people` on a team).
+- `GET /api/snapshot/updates`: the page's updates.
+- `GET /api/messages`: the threads of its messages, and the thread it asks for even when it has no
+  lines yet. `GET /api/threads/{id}` ends with the same.
+- `GET /api/snapshot/requests`: the waiting and lately answered questions.
+
+They are worked out in one batch: a few queries per kind of thread, whatever the number of cards
+(`ReadQueriesTest` holds the budget). The app keeps each thread's newest answer by the stream seq
+it was read at, so a slow read never undoes a newer event (`shared/ThreadResponders.kt`).
+
+### Live
+
+`thread.responder` `{card: {kind, id}, projectId, agentId, previousAgentId}` (ids only, as every
+event) goes out when a write changes who answers a thread: a person's line naming agents, an
+assignment, an agent's line in a thread nothing decided yet (first to reply), or a first claim in
+one with no responder. Each looks before and after, and says nothing when they match. The app
+updates the card at once from it; the thread's next read fills in the names. Agents' streams don't
+carry it.
+
+Not covered: editing a person's line to name a different agent, and revoking the agent that
+handles a thread, change the responder without an event. The app shows the change on its next read
+of that thread.

@@ -101,6 +101,11 @@ class ReadParityTest : ParityTest() {
      * server is retired; add to this list rather than loosening the comparison.
      */
     private val kotlinAdditions: List<Pair<String, Regex>> = if (!Parity.kotlin) emptyList() else listOf(
+        // Who answers each thread (docs/THREAD_RESPONDER.md): the last key of the snapshot (before a team's
+        // people), the update pages, the request list, a messages page and a card's thread, so taken out
+        // first. Worked out from what a TS-built database already holds (a card's author answers it), so
+        // it is filled there too: any value is taken out, and the Kotlin tests check what it says.
+        "a read's responders, its last key" to Regex(""","responders":\[.*?\](?=\}$|,"people":\[)"""),
         // A channel's place in its project (migration 069): last on a project row, so taken out first.
         "a project row's position, its last key" to Regex(""","position":null(?=\})"""),
         // Permissions (spec/15): a channel or project says whether it is private, its last key, so taken out first.

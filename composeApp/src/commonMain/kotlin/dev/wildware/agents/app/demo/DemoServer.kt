@@ -202,6 +202,10 @@ class DemoServer(private val now: () -> Long = { Clock.System.now().toEpochMilli
                             cardApps = emptyList(),
                             updates = UpdatesPage(updates.filter { slug == null || it.projectId == projectId }, null, false),
                             agentNames = data.agentNames + renamed,
+                            // Each update's own agent handles its thread, as on a real dashboard.
+                            responders = updates.map { u ->
+                                dev.wildware.agents.ResponderView(CardRef(CardKinds.Update, u.id), u.agentId, (data.agentNames + renamed)[u.agentId])
+                            },
                         ),
                     ),
                 )

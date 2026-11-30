@@ -261,6 +261,35 @@ class Reads(private val db: Database, private val clock: () -> Long = System::cu
         })
 
     /** The blocks on each of [ids] (migration 057), by card id. */
+    /**
+     * Who answers each thread and who else takes part (docs/THREAD_RESPONDER.md), for the apps' chips:
+     * `[{card: {kind, id}, agentId, agentName, others: [{agentId, agentName}]}]`, one entry per thread,
+     * `agentId` null when no agent answers it yet. A fixed number of queries, however many threads.
+     */
+    fun respondersFor(threads: Collection<Subscriptions.Thread>): JsonArray =
+        JsonArray(Responders(db).taking(threads).map { (thread, taking) -> respondersJson(thread, taking) })
+
+    private fun respondersJson(thread: Subscriptions.Thread, taking: Responders.Taking): JsonObject = buildJsonObject {
+        put("card", buildJsonObject {
+            put("kind", thread.kind)
+            put("id", thread.id)
+        })
+        put("agentId", taking.responder?.id)
+        put("agentName", taking.responder?.name)
+        put("others", JsonArray(taking.others.map { a ->
+            buildJsonObject {
+                put("agentId", a.id)
+                put("agentName", a.name)
+            }
+        }))
+    }
+
+    /** The threads of [messages] (an old task's lines have none), plus [also]. */
+    private fun threadsOf(messages: List<JsonObject>, also: List<Subscriptions.Thread> = emptyList()): List<Subscriptions.Thread> =
+        (also + messages.mapNotNull { m ->
+            Subscriptions.threadOf(m.str("id")!!, m.str("updateId"), m.str("requestId"), m.str("replyTo"), m.str("taskId"))
+        }).distinct()
+
     fun blocksFor(kind: String, ids: List<String>): Map<String, List<JsonObject>> = BlockReads(db, clock).views(kind, ids)
 
     /** The secrets attached to each of [ids] (migration 066), by card id: names only, never values. */
@@ -590,6 +619,10 @@ class Reads(private val db: Database, private val clock: () -> Long = System::cu
             "messageRefs" to byMessage(messageIds) { refs[it].orEmpty() },
             "messageBlocks" to byMessage(messageIds) { blocks[it].orEmpty() },
             "messageSecrets" to byMessage(messageIds) { secrets[it].orEmpty() },
+            // Who answers each thread on the page, last (docs/THREAD_RESPONDER.md).
+            "responders" to respondersFor(
+                threadsOf(messages, updates.ids.map { Subscriptions.Thread("update", it) } + scope.request.map { Subscriptions.Thread("request", it) }),
+            ),
         )
     }
 
@@ -612,7 +645,17 @@ class Reads(private val db: Database, private val clock: () -> Long = System::cu
             "refs" to byMessage(ids) { refs[it].orEmpty() },
             "blocks" to byMessage(ids) { blocks[it].orEmpty() },
             "secrets" to byMessage(ids) { secrets[it].orEmpty() },
+            // Who answers each thread in it, last (docs/THREAD_RESPONDER.md): the asked-for thread even with no lines yet.
+            "responders" to respondersFor(threadsOf(messages, listOfNotNull(asked(query)))),
         )
+    }
+
+    /** The one thread [query] asks for, if it names one. */
+    private fun asked(query: ThreadQuery): Subscriptions.Thread? = when {
+        query.updateId != null -> Subscriptions.Thread("update", query.updateId)
+        query.requestId != null -> Subscriptions.Thread("request", query.requestId)
+        query.replyTo != null -> Subscriptions.Thread("message", query.replyTo)
+        else -> null
     }
 
     // ---- summary --------------------------------------------------------------------------------

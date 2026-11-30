@@ -31,10 +31,14 @@ class AssignWatch(
 
     private var reading: Job? = null
 
-    /** Opens the picker for [card], titled [title], and reads who could be assigned. */
-    fun open(card: CardRef, title: String) {
+    /**
+     * Opens the picker for [card], titled [title], and reads who could be assigned. With [handOver]
+     * it is the short list that hands the thread to one agent (docs/THREAD_RESPONDER.md); [current]
+     * is the agent handling it now, as `agent:<id>`.
+     */
+    fun open(card: CardRef, title: String, handOver: Boolean = false, current: String? = null) {
         reading?.cancel()
-        mutable.value = AssignState(card.kind, card.id, title)
+        mutable.value = AssignState(card.kind, card.id, title, handOver = handOver, current = current)
         reading = scope.launch {
             try {
                 val read = client.cardAssignees(card)
@@ -70,9 +74,19 @@ class AssignWatch(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Throwable) {
-                if (mutable.value?.id == open.id) mutable.value = mutable.value?.copy(saving = false, problem = problemOf(failed, "assign it"))
+                if (mutable.value?.id == open.id) mutable.value = mutable.value?.copy(saving = false, problem = problemOf(failed, if (open.handOver) "hand it over" else "assign it"))
             }
         }
+    }
+
+    /**
+     * Hands the thread to the agent [principal]: it becomes the card's one agent assignee, and the
+     * people assigned stay. The server makes it the thread's responder; a later @mention still wins.
+     */
+    fun handTo(principal: String) {
+        val open = mutable.value ?: return
+        if (!open.loaded) return
+        save(open.assigned.filter { !it.isAgent }.map { it.principal } + principal)
     }
 
     private fun problemOf(failed: Throwable, what: String) =

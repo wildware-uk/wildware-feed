@@ -110,6 +110,9 @@ internal abstract class FeedReader(scope: CoroutineScope, protected val onChange
 
     /** Where this reader keeps its last good state between launches, or null for none. */
     internal var cache: FeedCache? = null
+
+    /** Where the threads' responders this reader reads go (docs/THREAD_RESPONDER.md); null keeps none. */
+    internal var responders: ThreadResponders? = null
     private var restoreTried = false
 
     /** This reader's name in the cache, or null when it keeps nothing. */
@@ -305,6 +308,7 @@ internal class TimelineReader(
         try {
             val page = client.olderUpdates(from, projectSlug, limit)
             page.agentNames?.let { agentNames = agentNames + it }
+            responders?.merge(page.seq, page.responders)
             val known = items.mapTo(HashSet()) { it.id }
             items = items + page.updates.items.filter { it.id !in known }
             cursor = page.updates.nextCursor
@@ -327,6 +331,7 @@ internal class TimelineReader(
         snapshot.cardApps?.let { cardApps = it }
         // Merged even on replace: a page that doesn't mention an agent isn't saying it lost its name.
         snapshot.agentNames?.let { agentNames = agentNames + it }
+        responders?.merge(snapshot.seq, snapshot.responders)
         // Adopted on replace (the answer to resync: a lower seq means the server restarted), raised on merge.
         seq = if (replace) snapshot.seq else maxOf(seq, snapshot.seq)
         loaded = true
@@ -586,6 +591,7 @@ internal class ThreadsReader(
     }
 
     internal fun apply(next: MessagesSnapshot) {
+        responders?.merge(next.seq, next.responders)
         snapshot = keepAdopted(next)
         seq = next.seq
         loaded = true
@@ -619,6 +625,7 @@ internal class ThreadsReader(
 
     /** Swaps one thread for its fresh copy, leaving every other thread as it was. */
     private fun merge(key: ThreadKey, part: MessagesSnapshot) {
+        responders?.merge(part.seq, part.responders)
         fun inThread(message: MessageView) = when (key) {
             is ThreadKey.Update -> message.updateId == key.id
             is ThreadKey.Request -> message.requestId == key.id
@@ -708,6 +715,7 @@ internal class RequestsReader(
     }
 
     internal fun apply(next: RequestsSnapshot) {
+        responders?.merge(next.seq, next.responders)
         items = next.requests
         answered = next.answered
         seq = next.seq

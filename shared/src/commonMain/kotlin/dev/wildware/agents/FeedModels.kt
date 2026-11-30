@@ -470,6 +470,8 @@ data class FeedSnapshot(
     val agentNames: Map<String, String>? = null,
     /** Everyone who has been in the team, only once there is more than one person (migration 055). */
     val people: List<Person>? = null,
+    /** Who answers each thread on the page (docs/THREAD_RESPONDER.md); null from a server before it. */
+    val responders: List<ResponderView>? = null,
 )
 
 /**
@@ -496,6 +498,8 @@ data class MessagesSnapshot(
     val blocks: Map<String, List<BlockView>> = emptyMap(),
     /** The secrets an agent attached to each message, by message id; only messages that have some. */
     val secrets: Map<String, List<SharedSecretView>> = emptyMap(),
+    /** Who answers each thread in it (docs/THREAD_RESPONDER.md); null from a server before it. */
+    val responders: List<ResponderView>? = null,
 )
 
 /**
@@ -514,6 +518,8 @@ data class RequestsSnapshot(
     val requests: List<RequestView> = emptyList(),
     /** On a team (migration 055): questions answered lately, newest answer first, each saying who answered. */
     val answered: List<RequestView> = emptyList(),
+    /** Who answers each question's discussion (docs/THREAD_RESPONDER.md); null from a server before it. */
+    val responders: List<ResponderView>? = null,
 )
 
 /** The agent that asked for a pairing over MCP, with a token it already holds. */

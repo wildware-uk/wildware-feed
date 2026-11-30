@@ -50,6 +50,11 @@ class ReadQueriesTest {
             val update = id("U")
             db.update("INSERT INTO updates (id, project_id, agent_id, body, created_at) VALUES (?, 'P1', 'A1', 'b', 1)", update)
             dress("update_id", update)
+            // Who answers it (docs/THREAD_RESPONDER.md): an assignee, and a person handing it over by name.
+            db.update("INSERT INTO card_assignees (id, card_kind, card_id, principal, assigned_by, assigned_at) VALUES (?, 'update', ?, 'agent:A1', 'human', 1)", id("CA"), update)
+            val ask = id("G")
+            db.update("INSERT INTO messages (id, project_id, author, body, created_at, update_id) VALUES (?, 'P1', 'human', '@rover go', 1, ?)", ask, update)
+            db.update("INSERT INTO message_mentions (id, message_id, agent_id) VALUES (?, ?, 'A1')", id("MM"), ask)
             val post = id("G")
             db.update("INSERT INTO messages (id, project_id, author, body, created_at) VALUES (?, 'P1', 'human', 'post', 1)", post)
             dress("message_id", post)
@@ -85,6 +90,24 @@ class ReadQueriesTest {
     }
 
     @Test
+    fun `who answers each thread is the same read together as one by one`() {
+        seed(4)
+        db.update("INSERT INTO agents (id, name, token_hash, created_at) VALUES ('A2', 'scout', 'h2', 1)")
+        val first = db.query("SELECT id FROM messages WHERE reply_to IS NULL AND update_id IS NULL ORDER BY seq LIMIT 1") { it.getString(1) }.single()
+        db.update("INSERT INTO messages (id, project_id, author, body, created_at, reply_to) VALUES (?, 'P1', 'agent:A2', 'me too', 1, ?)", id("G"), first)
+        val responders = Responders(db)
+        val threads = db.query("SELECT id FROM updates") { Subscriptions.Thread("update", it.getString(1)) } +
+            db.query("SELECT id FROM messages WHERE reply_to IS NULL AND update_id IS NULL") { Subscriptions.Thread("message", it.getString(1)) } +
+            db.query("SELECT id FROM approvals") { Subscriptions.Thread("request", it.getString(1)) }
+        val together = responders.taking(threads)
+        assertEquals(threads.toSet(), together.keys)
+        for (t in threads) assertEquals(responders.responder(t, Long.MAX_VALUE), together[t]!!.responder, "$t")
+        // The post's first replier answers it; the agent that replied after is also there.
+        assertEquals("rover", together[Subscriptions.Thread("message", first)]!!.responder?.name)
+        assertEquals(listOf("scout"), together[Subscriptions.Thread("message", first)]!!.others.map { it.name })
+    }
+
+    @Test
     fun `batched reads give the same answer as reading card by card`() {
         seed(5)
         val updates = db.query("SELECT id FROM updates ORDER BY seq") { it.getString(1) }
@@ -101,7 +124,8 @@ class ReadQueriesTest {
         // Blocks (migration 057) add a query for the updates' and one for the messages'; so do
         // secrets shared in a thread (migration 066), more only when a card carries one.
         // 34: one batched read of the page's pull requests (migration 080), the same for any number of cards.
-        const val SNAPSHOT_MAX = 34L
-        const val MESSAGES_MAX = 12L
+        // 50 and 22: who answers each thread (docs/THREAD_RESPONDER.md), a few queries per kind of thread.
+        const val SNAPSHOT_MAX = 50L
+        const val MESSAGES_MAX = 22L
     }
 }

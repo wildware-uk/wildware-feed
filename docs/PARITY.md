@@ -179,6 +179,7 @@ It doesn't, beyond oldest first.
 | 119 | Desktop tray: waiting count, Mark all read, keep running, start at login, DnD, updates | App only | — | — | Yes; tray updates in PR #6 | App only | — |
 | 120 | Offline outbox with retry/drop; a retried send is stored once (send key) | App only | — | Yes | Yes | App only | — |
 | 121 | Live after sleep (revive) | Done | Wake repair after 30 s hidden (`stream.ts:728-735`) | Yes: The stream revives after sleep | Yes | — | P0 |
+| 122 | Who handles each thread, and handing it over (docs/THREAD_RESPONDER.md) | App only | — | Yes: a chip with the agent's avatar and name on each card, "Handled by" and "Also here" at the top of the thread; a tap opens the hand-over list (`app/feed/ThreadHandlerViews.kt`) | Yes | App only | — |
 
 ## What is left
 

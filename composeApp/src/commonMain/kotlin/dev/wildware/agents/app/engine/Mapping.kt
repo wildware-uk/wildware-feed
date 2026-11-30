@@ -299,6 +299,7 @@ internal class FeedMapper(
                 secrets = update.secrets.shared(CardKinds.Update, update.id),
                 prs = update.prs,
                 statuses = liveStatuses(statuses, agents),
+                handler = handlerOf(responder, agents, handOver = true),
             )
         }
         is PostCard -> cardTime(createdAt, activityAt, post.message.editedAt).let { time -> FeedItem.Post(
@@ -337,6 +338,7 @@ internal class FeedMapper(
             secrets = post.secrets.shared(CardKinds.Message, id),
             quickReplies = post.message.replies?.quick(id),
             statuses = liveStatuses(statuses, agents),
+                handler = handlerOf(responder, agents, handOver = true),
         ) }
     }
 
@@ -434,6 +436,7 @@ internal class FeedMapper(
             refs = request.refs.linked(agents, project, request.projectId),
             blocks = request.blocks.cardBlocks(CardKinds.Request, request.id),
             statuses = liveStatuses(statuses, agents),
+                handler = handlerOf(responder, agents, handOver = false),
         )
     }
 
@@ -577,6 +580,21 @@ internal class FeedMapper(
                 dev.wildware.agents.app.feed.QuickAnswer(if (mine) "You" else a.name ?: "Someone", a.button, mine)
             },
             mine = answerOf(me)?.button,
+        )
+    }
+
+    /**
+     * Who handles a thread, as the screen draws it (docs/THREAD_RESPONDER.md). Null when no read has
+     * said yet; a handler with no [agent][dev.wildware.agents.app.feed.ThreadHandler.agent] when no
+     * agent has it. [handOver] is false for a question, which can't be assigned.
+     */
+    private fun handlerOf(view: dev.wildware.agents.ResponderView?, agents: AgentDirectory, handOver: Boolean): dev.wildware.agents.app.feed.ThreadHandler? {
+        view ?: return null
+        val agent = view.agentId?.let { agents.agent(it, view.agentName) }
+        return dev.wildware.agents.app.feed.ThreadHandler(
+            agent = agent,
+            others = view.others.filter { it.agentId != view.agentId }.map { agents.agent(it.agentId, it.agentName) },
+            canHandOver = handOver,
         )
     }
 

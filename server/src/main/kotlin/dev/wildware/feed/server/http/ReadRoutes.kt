@@ -58,7 +58,11 @@ fun Route.readRoutes(app: App, lastSeq: () -> Long) {
         "/api/snapshot/updates",
         HttpMethod.Get to {
             val query = SnapshotQuery.of(call.request.queryParameters)
-            stamped { listOf("updates" to reads.updatesPage(query.project, query.limit, query.cursor).json) }
+            stamped {
+                val page = reads.updatesPage(query.project, query.limit, query.cursor)
+                // Who answers each update's thread, last (docs/THREAD_RESPONDER.md).
+                listOf("updates" to page.json, "responders" to reads.respondersFor(page.ids.map { dev.wildware.feed.server.domain.Subscriptions.Thread("update", it) }))
+            }
         },
     )
     endpoint(
@@ -71,7 +75,11 @@ fun Route.readRoutes(app: App, lastSeq: () -> Long) {
                 val team = app.people.isTeam()
                 val settled = reads.answeredRequests(formsOnly = !team)
                 val answered = if (team || settled.isNotEmpty()) listOf("answered" to JsonArray(settled)) else emptyList()
-                listOf("requests" to JsonArray(reads.requestsSnapshot())) + answered
+                val pending = reads.requestsSnapshot()
+                // Who answers each question's discussion, last (docs/THREAD_RESPONDER.md).
+                val threads = (pending + settled).mapNotNull { (it["id"] as? JsonPrimitive)?.content }
+                    .map { dev.wildware.feed.server.domain.Subscriptions.Thread("request", it) }
+                listOf("requests" to JsonArray(pending)) + answered + ("responders" to reads.respondersFor(threads))
             }
         },
     )
