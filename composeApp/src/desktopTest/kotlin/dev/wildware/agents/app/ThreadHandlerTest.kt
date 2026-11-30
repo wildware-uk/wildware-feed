@@ -33,6 +33,12 @@ import dev.wildware.agents.app.design.AccessibilityPrefs
 import dev.wildware.agents.app.engine.FeedMapper
 import dev.wildware.agents.app.feed.FeedItem
 import dev.wildware.agents.app.feed.handlerSpoken
+import dev.wildware.agents.app.feed.cardShowsHandler
+import dev.wildware.agents.app.feed.Agent
+import dev.wildware.agents.app.feed.Author
+import dev.wildware.agents.app.feed.Presence
+import dev.wildware.agents.app.feed.Project
+import dev.wildware.agents.app.feed.ThreadHandler
 import dev.wildware.agents.app.session.AppPlatform
 import dev.wildware.agents.app.session.MemorySessionStore
 import dev.wildware.agents.app.session.SavedSession
@@ -91,6 +97,24 @@ class ThreadHandlerTest {
     }
 
     @Test
+    fun aCardHidesTheChipWhenItsOwnAgentHandlesIt() {
+        val own = mapped(update(ResponderView(CardRef(CardKinds.Update, "u1"), "rover", "Rover"))).single() as FeedItem.Update
+        assertFalse(cardShowsHandler(own), "the header already names rover")
+        val other = mapped(update(ResponderView(CardRef(CardKinds.Update, "u1"), "scout", "Scout"))).single() as FeedItem.Update
+        assertTrue(cardShowsHandler(other))
+        val nobody = mapped(update(ResponderView(CardRef(CardKinds.Update, "u1")))).single() as FeedItem.Update
+        assertFalse(cardShowsHandler(nobody), "an agent's own card with no agent on it shows nothing")
+    }
+
+    @Test
+    fun aPersonsPostShowsNoAgentYetOrWhoeverHandlesIt() {
+        val post = FeedItem.Post("m1", "9:41", Author.Owner("You"), Project("p1", "mega", unread = 0, hue = 0, slug = "mega"), "Anyone free?")
+        assertTrue(cardShowsHandler(post.copy(handler = ThreadHandler(agent = null))))
+        assertTrue(cardShowsHandler(post.copy(handler = ThreadHandler(Agent("a1", "forge", "Agent", Presence.Online, hue = 0)))))
+        assertFalse(cardShowsHandler(post), "nothing read yet")
+    }
+
+    @Test
     fun aQuestionShowsWhoHandlesItButCantBeHandedOver() {
         val request = RequestCard(
             request = RequestView(id = "r1", seq = 2, agentId = "rover", projectId = "p1", kind = "buttons", question = "Ship it?", options = listOf("Yes", "No"), expiresAt = noon + 3_600_000),
@@ -131,34 +155,39 @@ class ThreadHandlerTest {
     }
 
     private fun handedOverOnU1() {
-        server.responders = listOf(ResponderView(CardRef(CardKinds.Update, "u1"), "a1", "forge", listOf(ResponderOther("a2", "scout"))))
+        // forge wrote u1; scout was handed it, so the card names scout.
+        server.responders = listOf(ResponderView(CardRef(CardKinds.Update, "u1"), "a2", "scout", listOf(ResponderOther("a1", "forge"))))
         server.assignees = """{"card":{"kind":"update","id":"u1"},"assignees":[""" +
             """{"principal":"member:founder","kind":"person","id":"founder","name":"Shaun","handle":"shaun"},""" +
-            """{"principal":"agent:a1","kind":"agent","id":"a1","name":"forge"}],"candidates":[""" +
+            """{"principal":"agent:a2","kind":"agent","id":"a2","name":"scout"}],"candidates":[""" +
             """{"principal":"member:founder","kind":"person","id":"founder","name":"Shaun","handle":"shaun","canRead":true},""" +
             """{"principal":"agent:a1","kind":"agent","id":"a1","name":"forge","canRead":true},""" +
             """{"principal":"agent:a2","kind":"agent","id":"a2","name":"scout","canRead":true}],"max":5}"""
     }
 
-    private fun ComposeUiTest.handOverToScout() {
+    private fun ComposeUiTest.handOverToForge() {
         // Only agents are listed; the one handling it now is marked.
         waitForNode(hasText("Hand over to"))
         waitForNode(hasText("Handling it now"))
         assertTrue(onAllNodes(hasText("Shaun")).fetchSemanticsNodes().isEmpty(), "people are not in the hand-over list")
-        waitForNode(hasContentDescription("Hand over to scout") and hasClickAction()).performClick()
-        // Scout becomes the one agent assigned; Shaun stays.
-        assertEquals("""{"assignees":["member:founder","agent:a2"],"mode":"set"}""", waitForWrite("POST", "/api/cards/update/u1/assignees"))
+        waitForNode(hasContentDescription("Hand over to forge") and hasClickAction()).performClick()
+        // Forge becomes the one agent assigned; Shaun stays.
+        assertEquals("""{"assignees":["member:founder","agent:a1"],"mode":"set"}""", waitForWrite("POST", "/api/cards/update/u1/assignees"))
     }
 
+    // Tall windows: the channel composer floats over the end of the feed by design, and the list's
+    // bottom padding lets a person scroll anything above it. performScrollTo stops once a node is
+    // inside the list's viewport, which includes the strip under the composer, so in a short window
+    // the tap would land on the composer.
     @Test
     fun theThreadSaysWhoHandlesItAndATapHandsItOverKeepingThePeople() = runDesktopComposeUiTest(width = 1440, height = 1400) {
         handedOverOnU1()
         app(1440, 1400)
         waitForNode(hasText("Fixed the unread counts"))
         // On a wide screen the thread shows under its card, and says who handles it at its top.
-        waitForNode(hasTestTag("thread-handler") and hasContentDescription("Handled by forge, also here: scout. Hand over") and hasClickAction())
+        waitForNode(hasTestTag("thread-handler") and hasContentDescription("Handled by scout, also here: forge. Hand over") and hasClickAction())
             .performScrollTo().performClick()
-        handOverToScout()
+        handOverToForge()
     }
 
     @Test
@@ -166,8 +195,8 @@ class ThreadHandlerTest {
         handedOverOnU1()
         app(390, 1400)
         waitForNode(hasText("Fixed the unread counts"))
-        waitForNode(hasTestTag("handler-chip") and hasContentDescription("Handled by forge, also here: scout. Hand over") and hasClickAction())
+        waitForNode(hasTestTag("handler-chip") and hasContentDescription("Handled by scout, also here: forge. Hand over") and hasClickAction())
             .performScrollTo().performClick()
-        handOverToScout()
+        handOverToForge()
     }
 }

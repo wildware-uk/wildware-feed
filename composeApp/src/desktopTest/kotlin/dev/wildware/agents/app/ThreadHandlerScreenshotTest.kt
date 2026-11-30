@@ -36,8 +36,13 @@ class ThreadHandlerScreenshotTest {
     /** Each card handled by its own agent, the others in its thread "also here". */
     private val state: FeedState = FakeFeed.state.let { s ->
         fun FeedItem.handled(): FeedItem = when (this) {
-            is FeedItem.Update -> copy(handler = ThreadHandler(agent, others = s.agents.filter { it.id != agent.id }.take(2)))
-            is FeedItem.Post -> copy(handler = ThreadHandler(s.agents.first(), others = s.agents.drop(1).take(1)))
+            // Every other update handed to another agent, so its card shows the chip; the rest keep their own.
+            is FeedItem.Update -> {
+                val other = s.agents.first { it.id != agent.id }
+                val by = if (id.hashCode() % 2 == 0) agent else other
+                copy(handler = ThreadHandler(by, others = s.agents.filter { it.id != by.id }.take(2)))
+            }
+            is FeedItem.Post -> copy(handler = ThreadHandler(if (author is dev.wildware.agents.app.feed.Author.AgentAuthor) s.agents.first() else null, others = s.agents.drop(1).take(1)))
             is FeedItem.Question -> copy(handler = ThreadHandler(agent, canHandOver = false))
         }
         s.copy(
