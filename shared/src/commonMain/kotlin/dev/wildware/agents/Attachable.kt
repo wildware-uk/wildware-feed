@@ -1,16 +1,17 @@
 package dev.wildware.agents
 
 /**
- * What a file needs to go up with a message, for every app: a name and a type the dashboard takes,
- * and the size it takes. The phones' pickers and share sheets (Swift and Android) run what they are
- * handed through here, so any file from any app goes up as itself.
+ * What a file needs to go up with a message, for every app: a name and a type the dashboard takes.
+ * The phones' pickers and share sheets (Swift and Android) run what they are handed through here,
+ * so any file from any app goes up as itself. There is no limit on size: big files go straight to
+ * the bucket ([DirectUpload]), and only the team's storage allowance stops them.
  */
 object Attachable {
-    /** The biggest picture the dashboard takes (PNG, JPEG, WebP or GIF). */
-    const val MaxImageBytes: Long = 10L * 1024 * 1024
-
-    /** The biggest file of any other kind the apps send. The dashboard takes more; a phone reads it all into memory. */
-    const val MaxFileBytes: Long = 25L * 1024 * 1024
+    /**
+     * The most the iPhone's share sheet reads of one file. It reads each file whole, and iOS stops a
+     * share sheet past a little memory. The app itself reads files a piece at a time, at any size.
+     */
+    const val ShareSheetBytes: Long = 25L * 1024 * 1024
 
     /** The longest name the dashboard keeps. */
     const val MaxNameLength = 255
@@ -18,18 +19,14 @@ object Attachable {
     /** A type as the dashboard checks it: `type/subtype`, lower case, each part at most 63 characters. */
     private val Type = Regex("^[a-z0-9][a-z0-9!#$&^_.+-]{0,62}/[a-z0-9][a-z0-9!#$&^_.+-]{0,62}$")
 
-    /** The most a file of type [mimeType] may weigh. */
-    fun maxBytes(mimeType: String): Long = if (mediaKindOf(mimeType) == "image") MaxImageBytes else MaxFileBytes
+    /** The most of a file the iPhone's share sheet reads into memory ([ShareSheetBytes]), whatever its type. */
+    @Suppress("UNUSED_PARAMETER")
+    fun maxBytes(mimeType: String): Long = ShareSheetBytes
 
-    /** Why a file of [bytes] bytes can't go, in words for the owner, or null when it can. */
-    fun refusal(name: String, mimeType: String, bytes: Long): String? {
-        val most = maxBytes(mimeType)
-        return when {
-            bytes <= 0 -> "$name is empty, so it was left out."
-            bytes > most -> "$name is over ${most / (1024 * 1024)} MB, so it was left out."
-            else -> null
-        }
-    }
+    /** Why a file of [bytes] bytes can't go, in words for the owner, or null when it can. Only an empty one can't. */
+    @Suppress("UNUSED_PARAMETER")
+    fun refusal(name: String, mimeType: String, bytes: Long): String? =
+        if (bytes <= 0) "$name is empty, so it was left out." else null
 
     /**
      * [raw] as a name the dashboard keeps: no folders, no control or invisible characters (the

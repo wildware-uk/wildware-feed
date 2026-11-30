@@ -33,7 +33,7 @@ final class PhotoPicker: NSObject, FilePicker, PHPickerViewControllerDelegate {
                 let provider = result.itemProvider
                 if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
                     guard let video = await Self.video(from: provider) else { continue }
-                    files.append(IosPlatformKt.pendingFile(name: video.filename, mimeType: video.mimeType, data: video.data))
+                    files.append(video)
                 } else if let data = await Self.jpeg(from: provider) {
                     files.append(IosPlatformKt.pendingFile(name: "photo-\(index + 1).jpg", mimeType: "image/jpeg", data: data))
                 }
@@ -50,15 +50,35 @@ final class PhotoPicker: NSObject, FilePicker, PHPickerViewControllerDelegate {
         }
     }
 
-    /// The video's own file, read while the picker's copy still exists (it goes when the handler returns).
-    private static func video(from provider: NSItemProvider) async -> PickedFile? {
+    /// The video's own file, kept while the picker's copy still exists (it goes when the handler returns).
+    private static func video(from provider: NSItemProvider) async -> PendingFile? {
         await withCheckedContinuation { continuation in
             _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, _ in
                 continuation.resume(returning: url.flatMap {
-                    PickedFile.read($0, name: PickedFile.name(suggested: provider.suggestedName, file: $0))
+                    KeptFile.pending($0, name: PickedFile.name(suggested: provider.suggestedName, file: $0))
                 })
             }
         }
+    }
+}
+
+/// A picked file copied to a folder this app keeps until it is sent, then read from there a piece at a
+/// time (Kotlin's `pendingFileAt`), so a big video or document never has to fit in memory.
+private enum KeptFile {
+    static func pending(_ url: URL, name: String) -> PendingFile? {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Picked", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let kept = folder.appending(path: UUID().uuidString)
+        do {
+            try FileManager.default.copyItem(at: url, to: kept)
+        } catch {
+            return nil
+        }
+        // Empty when the name says nothing better: Kotlin then goes by the name.
+        let mimeType = UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType
+            ?? UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+            ?? ""
+        return IosPlatformKt.pendingFileAt(name: name, mimeType: mimeType, path: kept.path(percentEncoded: false))
     }
 }
 
@@ -85,8 +105,8 @@ final class DocumentPicker: NSObject, FilePicker, UIDocumentPickerDelegate {
             var files: [PendingFile] = []
             for url in urls {
                 defer { try? FileManager.default.removeItem(at: url) }
-                guard let file = PickedFile.read(url) else { continue }
-                files.append(IosPlatformKt.pendingFile(name: file.filename, mimeType: file.mimeType, data: file.data))
+                guard let file = KeptFile.pending(url, name: url.lastPathComponent) else { continue }
+                files.append(file)
             }
             await MainActor.run { onPicked(files) }
         }

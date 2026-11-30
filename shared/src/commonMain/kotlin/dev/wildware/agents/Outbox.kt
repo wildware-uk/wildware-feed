@@ -51,7 +51,20 @@ enum class OutboxKind {
 
 /** A photo or file waiting to go up with its message. [name] is the file in the outbox's folder. */
 @Serializable
-data class OutboxFile(val name: String, val filename: String, val mimeType: String)
+data class OutboxFile(
+    val name: String,
+    val filename: String,
+    val mimeType: String,
+    /** A big file part way up to the bucket: a retry carries on from there. */
+    val upload: OutboxUpload? = null,
+    /** Already up as this media, waiting for its message to go: a retry doesn't send it again. */
+    val mediaId: String? = null,
+    /** When [mediaId] finished going up. */
+    val mediaAtMillis: Long = 0,
+) {
+    /** A file not yet sent. Swift makes them this way: it can't see Kotlin's defaults. */
+    constructor(name: String, filename: String, mimeType: String) : this(name, filename, mimeType, null, null, 0)
+}
 
 /** The answer a notification button gave, kept so it can be sent once there is signal. */
 @Serializable
@@ -273,6 +286,20 @@ object Outbox {
     fun claim(items: List<OutboxItem>, id: String, nowMillis: Long): List<OutboxItem> =
         items.map { if (it.id == id) it.copy(claimedUntilMillis = nowMillis + ClaimMillis) else it }
 
+    /**
+     * Keeps where one of [id]'s files stands while it is being sent ([DashboardClient.deliver]), and
+     * holds the claim on it longer: a big file can take far longer to go up than one claim lasts.
+     * Nothing changes when the item is gone (the owner took it back).
+     */
+    fun keepFile(items: List<OutboxItem>, id: String, file: OutboxFile, nowMillis: Long): List<OutboxItem> =
+        items.map { item ->
+            if (item.id != id) return@map item
+            item.copy(files = item.files.map { if (it.name == file.name) file else it }, claimedUntilMillis = nowMillis + ClaimMillis)
+        }
+
+    /** The big uploads [item] has under way, to call off when it is taken out unsent. */
+    fun uploadsOf(item: OutboxItem): List<OutboxUpload> = item.files.mapNotNull { it.upload }
+
     /** Records how a send went: a sent item leaves the queue; a failed one waits or gives up. */
     fun afterAttempt(items: List<OutboxItem>, id: String, result: DeliveryResult, nowMillis: Long): List<OutboxItem> =
         items.mapNotNull { item ->
@@ -370,6 +397,8 @@ internal suspend fun DashboardClient.deliverQueued(
     attachments: List<Attachment>,
     /** How many bytes of the item's files have gone up so far. */
     uploaded: ((Long) -> Unit)? = null,
+    /** Where a file's upload stands, to keep in the item ([Outbox.keepFile]). */
+    saved: ((OutboxFile) -> Unit)? = null,
 ): DeliveryResult {
     var ticketMessageId = item.ticketMessageId
     var sent: MessageView? = null
@@ -379,7 +408,7 @@ internal suspend fun DashboardClient.deliverQueued(
                 // The item's id is its send key: every try of it is the same send, so the dashboard keeps one.
                 val posted = sendMessage(
                     item.thread + listOfNotNull(item.answers?.let { "answers" to it }, item.source?.let { "source" to it }),
-                    item.text, attachments, sendKey = item.id, sent = uploaded,
+                    item.text, attachments, sendKey = item.id, sent = uploaded, stored = item.files, saved = saved,
                 ).message
                 sent = posted
                 // As on the website, a tag that won't go on doesn't undo the post: the words matter more.

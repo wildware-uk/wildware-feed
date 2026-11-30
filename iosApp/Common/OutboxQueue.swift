@@ -176,13 +176,19 @@ enum OutboxQueue {
             guard let item = picked else { break }
             tried.append(item.id)
 
+            // Read from disk a piece at a time as they go up, so a big video never has to fit in memory.
             let attachments = item.files.compactMap { file -> Attachment? in
-                guard let data = try? Data(contentsOf: folder.appending(path: file.name)) else { return nil }
-                return IosDashboardKt.attachment(filename: file.filename, mimeType: file.mimeType, data: data)
+                IosFilesKt.fileAttachment(
+                    filename: file.filename, mimeType: file.mimeType, path: folder.appending(path: file.name).path(percentEncoded: false)
+                )
             }
             let result: DeliveryResult
             do {
-                result = try await client.deliver(item: item, attachments: attachments)
+                // A big file goes up in parts: where it stands is kept in the item as it goes, so a retry
+                // carries on from there, and keeping it renews the claim so no other process takes it over.
+                result = try await client.deliver(item: item, attachments: attachments, saved: { file in
+                    _ = OutboxQueue.update { Outbox.shared.keepFile(items: $0, id: item.id, file: file, nowMillis: OutboxQueue.nowMillis) }
+                })
             } catch {
                 // Cancelled: release the claim so the next pass can send it.
                 update { Outbox.shared.afterAttempt(items: $0, id: item.id, result: Outbox.shared.interrupted(), nowMillis: nowMillis) }

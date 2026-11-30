@@ -11,6 +11,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.awtTransferable
+import dev.wildware.agents.app.files.DiskFileSource
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Image
@@ -24,10 +25,15 @@ import java.net.URI
 import javax.imageio.ImageIO
 import javax.swing.SwingUtilities
 
-/** Reads a file into a [PendingFile], or null when it can't be read. */
+/**
+ * A file as a [PendingFile], or null when it can't be read. A small one is read now (a picture
+ * shows its thumbnail); a big one is read from disk as it goes up, so it can be any size.
+ */
 internal fun File.toPending(): PendingFile? = runCatching {
-    if (!isFile) return null
-    PendingFile(name, mimeTypeOf(name), readBytes())
+    if (!isFile || !canRead()) return null
+    val size = length()
+    if (size <= PendingFile.InMemoryBytes) PendingFile(name, mimeTypeOf(name), readBytes())
+    else PendingFile(name, mimeTypeOf(name), DiskFileSource(this, size))
 }.getOrNull()
 
 /** The desktop's own "choose files" dialog, opened over the app. */

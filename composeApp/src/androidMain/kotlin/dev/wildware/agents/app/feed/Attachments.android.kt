@@ -24,8 +24,14 @@ import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.platform.LocalContext
 import dev.wildware.agents.Attachable
+import dev.wildware.agents.FileSource
+import dev.wildware.agents.app.files.DiskFileSource
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
 import java.io.InputStream
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,20 +78,79 @@ private tailrec fun Context.activity(): Activity? = when (this) {
 }
 
 /**
- * Reads a shared, picked, dropped or pasted item into a [PendingFile]. It stops one byte past the
- * composer's limit for its type, so a huge video is turned away with the composer's own "over 25 MB"
- * note rather than filling the memory.
+ * A shared, picked, dropped or pasted item as a [PendingFile]. A small one is read now (a picture
+ * shows its thumbnail); a big one is read as it is copied into the outbox, a piece at a time, so a
+ * video of any size goes without filling the memory. Call it off the main thread.
  */
 fun readPending(resolver: ContentResolver, uri: Uri): PendingFile? = runCatching {
-    val shown = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) cursor.getString(0) else null
-    } ?: uri.lastPathSegment
+    var shown: String? = null
+    var size: Long? = null
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            shown = cursor.getString(0)
+            if (!cursor.isNull(1)) size = cursor.getLong(1)
+        }
+    }
     // Another app's name and type can be anything: make them ones the dashboard takes.
-    val name = Attachable.fileName(shown, fallback = "shared")
+    val name = Attachable.fileName(shown ?: uri.lastPathSegment, fallback = "shared")
     val type = Attachable.mimeType(resolver.getType(uri), name)
-    val bytes = resolver.openInputStream(uri)?.use { readCapped(it, Attachable.maxBytes(type) + 1) } ?: return null
-    PendingFile(name, type, bytes)
+    val known = size?.takeIf { it >= 0 }
+        ?: runCatching { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull()?.takeIf { it >= 0 }
+    when {
+        known != null && known <= PendingFile.InMemoryBytes -> {
+            val bytes = resolver.openInputStream(uri)?.use { readCapped(it, PendingFile.InMemoryBytes + 1) } ?: return null
+            PendingFile(name, type, bytes)
+        }
+        known != null -> PendingFile(name, type, ContentFileSource(resolver, uri, known))
+        else -> {
+            // An app that won't say how big it is: copy it aside first, then it is a file like any other.
+            val copy = File.createTempFile("picked-", null)
+            resolver.openInputStream(uri)?.use { input -> copy.outputStream().use { input.copyTo(it) } } ?: return null
+            PendingFile(name, type, DiskFileSource(copy))
+        }
+    }
 }.getOrNull()
+
+/**
+ * A file another app holds, read a piece at a time: in order (copying it into the outbox), one
+ * open stream serves every piece. The permission to read it lasts while the app runs, which is
+ * long enough to copy it in.
+ */
+private class ContentFileSource(private val resolver: ContentResolver, private val uri: Uri, override val size: Long) : FileSource {
+    private val lock = Mutex()
+    private var stream: InputStream? = null
+    private var at = 0L
+
+    override suspend fun read(offset: Long, length: Int): ByteArray = lock.withLock {
+        withContext(Dispatchers.IO) {
+            var input = stream
+            if (input == null || offset != at) {
+                input?.close()
+                input = resolver.openInputStream(uri) ?: throw IOException("The file is no longer there.")
+                var skip = offset
+                while (skip > 0) {
+                    val n = input.skip(skip)
+                    if (n > 0) skip -= n else if (input.read() >= 0) skip -= 1 else break
+                }
+                stream = input
+                at = offset
+            }
+            val out = ByteArray(length)
+            var done = 0
+            while (done < length) {
+                val n = input.read(out, done, length - done)
+                if (n < 0) break
+                done += n
+            }
+            at += done
+            if (done < length || at >= size) {
+                input.close()
+                stream = null
+            }
+            if (done == length) out else out.copyOf(done)
+        }
+    }
+}
 
 /** At most [limit] bytes from [input]. */
 fun readCapped(input: InputStream, limit: Long): ByteArray {

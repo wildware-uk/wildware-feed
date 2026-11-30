@@ -518,6 +518,11 @@ then `resolveCard`: missing or deleted → `not_found` `no such <kind>: <id>` (`
 - Writes (one transaction): `media` row (pending, `sha256=''`), upload-token row (own ULID, expires now+900 000 ms).
 - `upload_url` = `<PUBLIC_BASE_URL>/api/upload/<tokenRowId>.<base64url(HMAC-SHA256(TOKEN_SECRET, "agent-dashboard:upload-token:v1:"+tokenRowId))>` (`src/media/tokens.ts:35-87`). Token id ≠ media id.
 - Summary `Reserved <mime as given> upload <media_id>. PUT the raw bytes to <upload_url> within 15 minutes, then pass <media_id> to post_update as media_ids.`
+- Kotlin: `multipart: true` starts a large upload straight to the bucket instead (spec/07 §3c): no
+  per-kind cap, the team's storage allowance and 5 TB only. Structured content
+  `{media_id, upload_url, part_size, part_count, bytes, expires_at, parts, parts_expire_at}`; summary
+  `Started large <mime> upload <media_id> in <n> part(s) of <size> bytes. …`. Without a bucket:
+  `invalid_argument` with the `not_supported` message.
   Structured `{"media_id","upload_url","expires_at":<ISO>,"max_bytes":<= bytes>}` (`create-upload.ts:112-122`). No event.
 - If env config is invalid the call throws a non-domain error → `internal_error` (captured in a harness without env).
 

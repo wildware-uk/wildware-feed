@@ -407,6 +407,8 @@ class DemoServer(private val now: () -> Long = { Clock.System.now().toEpochMilli
                 projects = projects.map { if (it.slug == slug) after else it }.sortedByDescending { it.pinned }
                 ok("""{"project":${json.encodeToString(after)}}""")
             }
+            // The demo has no bucket: big files go up whole, as to a dashboard without one.
+            path == "api/media/uploads" -> ok("""{"error":"not_supported","message":"The demo keeps files in memory."}""", HttpStatusCode.NotImplemented)
             path == "api/media" -> ok(
                 """{"media":{"id":"demo-media-${++ids}","kind":"file","mime":"application/octet-stream","status":"pending"}}""",
                 HttpStatusCode.Created,

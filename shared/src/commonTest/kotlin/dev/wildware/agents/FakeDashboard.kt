@@ -65,6 +65,9 @@ class FakeDashboard(scheduler: TestCoroutineScheduler) {
     /** Set to make the stream refuse: 401 signs the device out. */
     var streamStatus: HttpStatusCode = HttpStatusCode.OK
 
+    /** A dashboard with a bucket, taking big files straight to it. Null is one without: starting such an upload is a 404. */
+    var bucket: FakeBucket? = null
+
     /** Answers writes. Return null to fall through to the default success. */
     var onWrite: (suspend MockRequestHandleScope.(HttpRequestData, String) -> HttpResponseData?)? = null
 
@@ -117,6 +120,8 @@ class FakeDashboard(scheduler: TestCoroutineScheduler) {
         val path = request.url.encodedPath
         val query = request.url.encodedQuery
         calls += if (query.isEmpty()) path else "$path?$query"
+        bucket?.run { answer(request) }?.let { return it }
+        if (path == "/api/media/uploads") return ok("""{"error":"not_found"}""", HttpStatusCode.NotFound)
         if (request.method != HttpMethod.Get) {
             val body = request.textOf()
             writes += "${request.method.value} $path" to body

@@ -184,8 +184,10 @@ class TeamList(
 /**
  * Moves everything waiting in [from] to the end of [to], files and all: the open team's outbox
  * is parked in its own place while another team is open, and comes back when it is opened again.
+ * Files are copied a piece at a time, so a big one is never held whole. A big file part way up
+ * keeps its place: its upload goes with it.
  */
-fun moveOutbox(from: OutboxStorage, to: OutboxStorage) {
+suspend fun moveOutbox(from: OutboxStorage, to: OutboxStorage) {
     var moved = emptyList<dev.wildware.agents.OutboxItem>()
     from.update { text ->
         moved = Outbox.decode(text)
@@ -193,7 +195,7 @@ fun moveOutbox(from: OutboxStorage, to: OutboxStorage) {
     }
     if (moved.isEmpty()) return
     moved.flatMap { it.files }.forEach { file ->
-        from.readFile(file.name)?.let { to.writeFile(file.name, it) }
+        from.source(file.name)?.let { to.copyIn(file.name, it) }
         from.deleteFile(file.name)
     }
     to.update { text ->

@@ -1525,7 +1525,7 @@ class DashboardSession(
         old.close()
     }
 
-    private fun upload(file: PendingFile) = dev.wildware.agents.Attachment(file.name, file.mimeType, file.bytes)
+    private fun upload(file: PendingFile) = dev.wildware.agents.Attachment(file.name, file.mimeType, file.source)
 
     /** New posts go to the project on screen. "All projects" has no single place to post. */
     private fun postTarget(): ProjectRef? = selected.value?.let(::projectRef)

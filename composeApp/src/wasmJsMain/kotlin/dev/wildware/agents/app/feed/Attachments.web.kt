@@ -152,11 +152,16 @@ class BrowserFilePicker : FilePicker {
     }
 }
 
-/** Reads every file in [list] into memory, skipping any the browser can't read. */
+/**
+ * Every file in [list], skipping any the browser can't read. A small one is read into memory (a
+ * picture shows its thumbnail); a big one stays the browser's File, read a slice at a time as it
+ * goes up.
+ */
 internal suspend fun readAll(list: FileList): List<PendingFile> = (0 until list.length).mapNotNull { i ->
     val file = list[i] ?: return@mapNotNull null
     runCatching {
-        val bytes = file.readBytes()
-        PendingFile(file.name, file.type.ifEmpty { mimeTypeOf(file.name) }, bytes)
+        val type = file.type.ifEmpty { mimeTypeOf(file.name) }
+        val source = BlobSource(file)
+        if (source.size <= PendingFile.InMemoryBytes) PendingFile(file.name, type, file.readBytes()) else PendingFile(file.name, type, source)
     }.getOrNull()
 }

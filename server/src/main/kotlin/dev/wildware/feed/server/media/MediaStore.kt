@@ -43,6 +43,12 @@ interface MediaStore {
 
     /** Every object under [prefix] with its size. */
     fun list(prefix: String): List<Pair<String, Long>>
+
+    /**
+     * A link ffmpeg can read the object from for [ttl] without the whole file being fetched first
+     * (byte ranges), or null where there is none (on disk, [local] is the file itself).
+     */
+    fun readLink(key: String, ttl: java.time.Duration): String? = null
 }
 
 /** Today's layout: files under `<DATA_DIR>/media`, dedupe by hard link. */
@@ -174,6 +180,8 @@ class S3MediaStore(private val client: S3Client, private val workDir: Path) : Me
     }
 
     override fun list(prefix: String): List<Pair<String, Long>> = io { client.list(prefix) }.map { it.key to it.size }
+
+    override fun readLink(key: String, ttl: java.time.Duration): String = client.presign("GET", key, ttl)
 }
 
 /** At most [left] bytes of [inner]. */

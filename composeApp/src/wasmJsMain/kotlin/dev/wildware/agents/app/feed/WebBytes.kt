@@ -1,5 +1,6 @@
 package dev.wildware.agents.app.feed
 
+import dev.wildware.agents.FileSource
 import kotlinx.coroutines.await
 import org.khronos.webgl.ArrayBuffer
 import org.w3c.files.Blob
@@ -22,4 +23,19 @@ private fun binaryString(buffer: ArrayBuffer): String = js(
 internal suspend fun Blob.readBytes(): ByteArray {
     val text = binaryString(arrayBufferOf(this).await())
     return ByteArray(text.length) { text[it].code.toByte() }
+}
+
+private fun blobSize(blob: Blob): Double = js("blob.size")
+
+private fun sliceOf(blob: Blob, start: Double, end: Double): Blob = js("blob.slice(start, end)")
+
+/**
+ * A browser File, read a slice at a time, so a big one never has to fit in memory. It lasts only
+ * while the page is open: after a reload a file waiting to go up is gone.
+ */
+class BlobSource(private val blob: Blob) : FileSource {
+    override val size: Long = blobSize(blob).toLong()
+
+    override suspend fun read(offset: Long, length: Int): ByteArray =
+        sliceOf(blob, offset.toDouble(), (offset + length).toDouble()).readBytes()
 }

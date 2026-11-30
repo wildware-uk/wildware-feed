@@ -6,18 +6,21 @@ import Shared
 #endif
 import UniformTypeIdentifiers
 
-/// A file picked in Files or shared from another app, read to go up with a message. Its name and type
-/// are made ones the dashboard takes (Kotlin's `Attachable`), and it is read no further than one byte
-/// past the most the dashboard takes for its type, so a huge file is turned away with a message
-/// instead of filling the memory (a share sheet has little).
+/// A file shared from another app, read whole to go up with a message. Its name and type are made
+/// ones the dashboard takes (Kotlin's `Attachable`), and it is read no further than one byte past the
+/// most a share sheet holds, so a huge file is turned away with a message instead of filling the
+/// memory (a share sheet has little). The app's own pickers read files from disk as they go up instead,
+/// at any size.
 struct PickedFile {
     let filename: String
     let mimeType: String
     let data: Data
 
-    /// Why it can't go, in words for the owner (empty, or over the limit), or nil when it can.
+    /// Why it can't go, in words for the owner (empty, or more than a share sheet holds), or nil when it can.
     var refusal: String? {
-        Attachable.shared.refusal(name: filename, mimeType: mimeType, bytes: Int64(data.count))
+        let most = Int(Attachable.shared.maxBytes(mimeType: mimeType))
+        if data.count > most { return "\(filename) is over \(most / (1024 * 1024)) MB, so it was left out." }
+        return Attachable.shared.refusal(name: filename, mimeType: mimeType, bytes: Int64(data.count))
     }
 
     /// Reads [url]. [name] is what the other app calls it, when that is better than the file's own

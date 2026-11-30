@@ -12,6 +12,7 @@ object Tokens {
     private val shape = Regex("^[A-Za-z0-9_-]{43}$")
     private val ulid = Regex("^[0-9A-HJKMNP-TV-Z]{26}$")
     private const val UPLOAD_PREFIX = "agent-dashboard:upload-token:v1:"
+    private const val MULTIPART_PREFIX = "agent-dashboard:multipart-upload:v1:"
 
     fun base64url(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
 
@@ -48,5 +49,17 @@ object Tokens {
         val (id, sig) = parts
         if (!ulid.matches(id) || sig.isEmpty()) return null
         return id.takeIf { same(signUpload(id, secret), token) }
+    }
+
+    /** A large upload's token (migration 085): like [signUpload], under its own prefix, so neither passes as the other. */
+    fun signMultipart(id: String, secret: String): String = "$id.${base64url(hmac(secret, MULTIPART_PREFIX + id))}"
+
+    /** The large upload's row id, or null for anything this server did not sign as one. */
+    fun verifyMultipart(token: String, secret: String): String? {
+        val parts = token.split('.')
+        if (parts.size != 2) return null
+        val (id, sig) = parts
+        if (!ulid.matches(id) || sig.isEmpty()) return null
+        return id.takeIf { same(signMultipart(id, secret), token) }
     }
 }

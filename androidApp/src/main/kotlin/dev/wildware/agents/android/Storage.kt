@@ -2,7 +2,10 @@ package dev.wildware.agents.android
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import dev.wildware.agents.FileSource
 import dev.wildware.agents.OutboxStorage
+import dev.wildware.agents.app.files.copyToFile
+import dev.wildware.agents.app.files.diskSource
 import dev.wildware.agents.TextStore
 import dev.wildware.agents.app.session.SavedSession
 import dev.wildware.agents.app.session.SessionStore
@@ -122,6 +125,8 @@ class FileOutboxStorage(private val dir: File) : OutboxStorage {
     override fun deleteFile(name: String) {
         File(files, name).delete()
     }
+    override fun source(name: String): FileSource? = diskSource(File(files, name))
+    override suspend fun copyIn(name: String, source: FileSource) = copyToFile(source, File(files, name))
 
     /** Signing out: nothing queued for that account should send. */
     fun clear() {

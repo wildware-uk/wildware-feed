@@ -241,7 +241,7 @@ class MemberProfileTest {
     @Test
     fun aPickedPictureIsCroppedToItsMiddleAndMadeSmall() {
         fun size(png: ByteArray) = org.jetbrains.skia.Image.makeFromEncoded(png).let { it.width to it.height }
-        assertEquals(40 to 40, size(squareAvatarPng(photo.bytes)!!), "a small one is only cropped")
+        assertEquals(40 to 40, size(squareAvatarPng(photo.bytes!!)!!), "a small one is only cropped")
         val big = pngOf(1200, 800, IntArray(1200 * 800) { 0xFF336699.toInt() })
         val made = squareAvatarPng(big)!!
         assertEquals(384 to 384, size(made))

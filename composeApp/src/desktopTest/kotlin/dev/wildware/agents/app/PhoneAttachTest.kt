@@ -46,15 +46,14 @@ class PhoneAttachTest {
     }
 
     @Test
-    fun aFileTooBigForTheDashboardIsLeftOutWithAReason() = runDesktopComposeUiTest(1440, 900) {
+    fun aFileOfAnySizeIsTakenButAnEmptyOneIsLeftOutWithAReason() = runDesktopComposeUiTest(1440, 900) {
         val big = PendingFile("scan.png", "image/png", ByteArray(10 * 1024 * 1024 + 1))
         val empty = PendingFile("blank.txt", "text/plain", ByteArray(0))
         val log = PendingFile("build.log", "text/plain", "slow".encodeToByteArray())
         phone(photos = { it(listOf(big)) }, files = { it(listOf(empty, log)) })
         onNodeWithContentDescription("Attach files").performClick()
         onNodeWithText("Photos and videos").performClick()
-        onNodeWithText("scan.png is over 10 MB, so it was left out.").assertExists()
-        onNodeWithContentDescription("Attached: scan.png").assertDoesNotExist()
+        onNodeWithContentDescription("Attached: scan.png").assertExists()
         onNodeWithContentDescription("Attach files").performClick()
         onNodeWithText("Files").performClick()
         onNodeWithText("blank.txt is empty, so it was left out.").assertExists()

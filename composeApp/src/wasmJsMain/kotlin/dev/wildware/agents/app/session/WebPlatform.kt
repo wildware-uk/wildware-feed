@@ -1,5 +1,7 @@
 package dev.wildware.agents.app.session
 
+import dev.wildware.agents.BytesSource
+import dev.wildware.agents.FileSource
 import dev.wildware.agents.OutboxStorage
 import dev.wildware.agents.TextStore
 import dev.wildware.agents.app.feed.BrowserFilePicker
@@ -114,10 +116,12 @@ private fun signOutCookie(): Unit = js(
 /**
  * The outbox in local storage. Files waiting to go up are kept there too while they fit (a
  * browser gives a page a few megabytes); a bigger one waits in memory, so it still sends unless
- * the tab is closed first.
+ * the tab is closed first. A big one is never read at all: the browser's own File waits, and is
+ * read a slice at a time as it goes up. After a reload it is gone, and the owner is told so.
  */
 class WebOutboxStorage(private val key: String) : OutboxStorage {
     private val memory = mutableMapOf<String, ByteArray>()
+    private val live = mutableMapOf<String, FileSource>()
 
     override fun load(): String = runCatching { localStorage[key] }.getOrNull().orEmpty()
 
@@ -135,11 +139,19 @@ class WebOutboxStorage(private val key: String) : OutboxStorage {
 
     override fun deleteFile(name: String) {
         memory.remove(name)
+        live.remove(name)
         runCatching { localStorage.removeItem("$key.file.$name") }
+    }
+
+    override fun source(name: String): FileSource? = live[name] ?: super.source(name)
+
+    override suspend fun copyIn(name: String, source: FileSource) {
+        if (source is BytesSource) writeFile(name, source.bytes) else live[name] = source
     }
 
     fun clear() {
         memory.clear()
+        live.clear()
         runCatching {
             val prefix = "$key.file."
             val names = (0 until localStorage.length).mapNotNull { localStorage.key(it) }.filter { it == key || it.startsWith(prefix) }

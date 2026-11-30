@@ -22,6 +22,7 @@ All are read by `loadConfig(env)` (`src/config.ts:206`). Before validation, **an
 | `MAX_IMAGE_BYTES` | int | `10485760` | `z.coerce.number().int().positive()` | `src/config.ts:36,69` |
 | `MAX_VIDEO_BYTES` | int | `209715200` | same | `src/config.ts:72` |
 | `MAX_FILE_BYTES` | int | `52428800` | same | `src/config.ts:81` |
+| `LARGE_MEDIA_BYTES` | int | `2147483648` | same; Kotlin only: originals over it are measured from a link, never fetched whole or transcoded (spec/07 §5) | `Config.kt` |
 | `HOLD_S` | int | `55` | coerced int, 1..59 | `src/config.ts:88` |
 | `VAPID_PUBLIC_KEY` | string | unset | length ≥ 1 | `src/config.ts:100` |
 | `VAPID_PRIVATE_KEY` | string | unset | length ≥ 1 | `src/config.ts:101` |

@@ -1,6 +1,9 @@
 package dev.wildware.agents.app.session
 
+import dev.wildware.agents.FileSource
 import dev.wildware.agents.OutboxStorage
+import dev.wildware.agents.app.files.copyToFile
+import dev.wildware.agents.app.files.diskSource
 import dev.wildware.agents.TextStore
 import dev.wildware.agents.app.feed.AwtFilePicker
 import java.io.File
@@ -107,6 +110,12 @@ class FileOutboxStorage(private val dir: File) : OutboxStorage {
     override fun readFile(name: String): ByteArray? = runCatching { File(files, name).readBytes() }.getOrNull()
     override fun deleteFile(name: String) {
         File(files, name).delete()
+    }
+    override fun source(name: String): FileSource? = diskSource(File(files, name))
+    override suspend fun copyIn(name: String, source: FileSource) {
+        val file = File(files, name)
+        copyToFile(source, file)
+        privateTo(file)
     }
 
     fun clear() {

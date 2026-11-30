@@ -3,7 +3,11 @@ package dev.wildware.agents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +29,12 @@ interface OutboxStorage {
     fun readFile(name: String): ByteArray?
     fun deleteFile(name: String)
 
+    /** [name]'s contents to read a piece at a time, or null when it is gone. Files on disk override it so a big one is never read whole. */
+    fun source(name: String): FileSource? = readFile(name)?.let(::BytesSource)
+
+    /** Copies [source] in as [name]. Files on disk override it to copy a piece at a time ([copyTo]). */
+    suspend fun copyIn(name: String, source: FileSource) = writeFile(name, source.readAll())
+
     /**
      * Reads the list, changes it and writes it back as one step. Where other processes share the
      * outbox (the iPhone's share sheet, Siri and alert buttons), this holds the file so none of their
@@ -41,6 +51,10 @@ interface OutboxStorage {
 class MemoryOutboxStorage : OutboxStorage {
     var text: String = ""
     val files = mutableMapOf<String, ByteArray>()
+
+    /** Files kept as they were handed in, not read: big ones. */
+    val sources = mutableMapOf<String, FileSource>()
+
     override fun load() = text
     override fun save(text: String) {
         this.text = text
@@ -51,6 +65,11 @@ class MemoryOutboxStorage : OutboxStorage {
     override fun readFile(name: String) = files[name]
     override fun deleteFile(name: String) {
         files.remove(name)
+        sources.remove(name)
+    }
+    override fun source(name: String): FileSource? = sources[name] ?: super.source(name)
+    override suspend fun copyIn(name: String, source: FileSource) {
+        if (source is BytesSource) writeFile(name, source.bytes) else sources[name] = source
     }
 }
 
@@ -128,10 +147,18 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
         kicks.trySend(ignoreBackoff)
     }
 
-    /** Adds an item, with its files' bytes, and sends it as soon as it can. */
-    fun add(item: OutboxItem, files: Map<String, ByteArray> = emptyMap()) {
+    /** Adds an item, with its files, and sends it as soon as it can. The files are copied in first. */
+    fun add(item: OutboxItem, files: Map<String, FileSource> = emptyMap()) {
         confined.launch {
-            files.forEach { (name, bytes) -> runCatching { storage.writeFile(name, bytes) } }
+            files.forEach { (name, source) ->
+                try {
+                    storage.copyIn(name, source)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    // Sending says it is missing: the owner sees which file and can try again.
+                }
+            }
             update { it + item }
             kick()
         }
@@ -144,10 +171,21 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
         }
     }
 
-    /** Takes an item out without sending it, and its files with it. */
+    /**
+     * Takes an item out without sending it, and its files with it. One going up now stops, and a
+     * big file part way up is let go at the bucket.
+     */
     fun remove(id: String) {
-        confined.launch { update { Outbox.remove(it, id) } }
+        confined.launch {
+            val uploads = mutableItems.value.firstOrNull { it.id == id }?.let(Outbox::uploadsOf).orEmpty()
+            sending?.takeIf { it.first == id }?.second?.cancel()
+            update { Outbox.remove(it, id) }
+            uploads.forEach { client.abortUpload(it.uploadUrl) }
+        }
     }
+
+    /** The item being sent now, and its send, so taking it out can stop it. */
+    private var sending: Pair<String, Job>? = null
 
     /** Keeps a held voice note from going while the owner picks a word: [VoiceNote.PauseMillis] at most. */
     fun pauseVoice(id: String) {
@@ -220,18 +258,14 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
             val item = picked ?: return
             tried += item.id
             val result = try {
-                val attachments = item.files.map { file ->
-                    val bytes = storage.readFile(file.name) ?: throw MissingFile(file.filename)
-                    Attachment(file.filename, file.mimeType, bytes)
-                }
-                val total = attachments.sumOf { it.bytes.size.toLong() }
-                if (total > 0) progress(item.id, 0f)
-                client.deliverQueued(item, attachments, if (total > 0) { bytes -> progress(item.id, bytes.toFloat() / total) } else null)
+                send(item)
             } catch (missing: MissingFile) {
                 DeliveryResult(DeliveryOutcome.GiveUp, message = "${missing.filename} is no longer on this device.")
             } finally {
                 mutableUploads.update { it - item.id }
             }
+            // Taken out while it was going: nothing more to note.
+            result ?: continue
             if (result.isSent) {
                 try {
                     onSent?.invoke(item, result)
@@ -242,6 +276,34 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
                 }
             }
             update { Outbox.afterAttempt(it, item.id, result, clock()) }
+        }
+    }
+
+    /** Sends [item]; null when the owner took it out meanwhile, which stopped it. */
+    private suspend fun send(item: OutboxItem): DeliveryResult? = coroutineScope {
+        val attachments = item.files.map { file ->
+            val source = storage.source(file.name) ?: throw MissingFile(file.filename)
+            Attachment(file.filename, file.mimeType, source)
+        }
+        val total = attachments.sumOf { it.size }
+        if (total > 0) progress(item.id, 0f)
+        val delivery = async {
+            client.deliverQueued(
+                item, attachments,
+                if (total > 0) { bytes -> progress(item.id, bytes.toFloat() / total) } else null,
+                // Where a big file stands, kept as it goes: a retry or a restart carries on from there.
+                saved = { file -> update { Outbox.keepFile(it, item.id, file, clock()) } },
+            )
+        }
+        sending = item.id to delivery
+        try {
+            delivery.await()
+        } catch (cancelled: CancellationException) {
+            // Stopped by [remove], not by this queue stopping.
+            currentCoroutineContext().ensureActive()
+            null
+        } finally {
+            sending = null
         }
     }
 
@@ -341,9 +403,9 @@ class OwnerActions(
 
     private fun queue(files: List<Attachment>, build: (String, List<OutboxFile>) -> OutboxItem): String {
         val id = newId()
-        val stored = files.map { OutboxFile("$id-${newId()}", it.filename, it.mimeType) to it.bytes }
+        val stored = files.map { OutboxFile("$id-${newId()}", it.filename, it.mimeType) to it.source }
         val item = build(id, stored.map { it.first })
-        outbox.add(item, stored.associate { (file, bytes) -> file.name to bytes })
+        outbox.add(item, stored.associate { (file, source) -> file.name to source })
         return id
     }
 }

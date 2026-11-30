@@ -65,7 +65,7 @@ class UploadProgressTest {
     @Test
     fun `sending counts the bytes of every file together`() = runTest {
         val seen = mutableListOf<Long>()
-        FakeDashboard(testScheduler).client().sendMessage(mapOf("replyTo" to "p1"), "Logs", listOf(log, clip)) { seen += it }
+        FakeDashboard(testScheduler).client().sendMessage(mapOf("replyTo" to "p1"), "Logs", listOf(log, clip), sent = { seen += it })
         assertEquals(400L, seen.last())
         assertTrue(100L in seen, "the first file's bytes are counted when it is up")
         assertEquals(seen.sorted(), seen, "it never goes backwards")

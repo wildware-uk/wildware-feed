@@ -79,7 +79,7 @@ class Uploads(
     data class Grant(val mediaId: String, val uploadUrl: String, val expiresAt: Long, val maxBytes: Long)
     data class Stored(val media: JsonObject, val id: String, val kind: String, val mime: String, val bytes: Long, val sha256: String, val status: String, val deduped: Boolean)
 
-    private fun checkFilename(filename: String): String {
+    internal fun checkFilename(filename: String): String {
         val trimmed = filename.jsTrim()
         if (trimmed.isEmpty()) throw MediaError("invalid_argument", "filename is required")
         if (trimmed.length > FILENAME_MAX) throw MediaError("invalid_argument", "filename must be at most $FILENAME_MAX characters")
@@ -100,7 +100,7 @@ class Uploads(
 
     private fun article(kind: String) = if (kind == "image" || kind == "audio") "an" else "a"
 
-    private fun kindOrRefuse(mime: String) =
+    internal fun kindOrRefuse(mime: String) =
         Mime.kindOf(mime) ?: throw MediaError("unsupported_type", "${Wire.encode(JsonPrimitive(mime))} $MIME_HELP")
 
     private fun tooLarge(kind: String, limit: Long, declared: Long) =
@@ -138,7 +138,7 @@ class Uploads(
         return Grant(mediaId, "${baseUrl()}/api/upload/${Tokens.signUpload(tokenId, tokenSecret)}", expiresAt, maxBytes)
     }
 
-    private fun insertMedia(id: String, agentId: String?, author: String, kind: String, mime: String, bytes: Long, filename: String?, at: Long) {
+    internal fun insertMedia(id: String, agentId: String?, author: String, kind: String, mime: String, bytes: Long, filename: String?, at: Long) {
         db.update(
             "INSERT INTO media (team_id, id, agent_id, author, kind, mime, bytes, sha256, filename, status, created_at) VALUES (:team, ?, ?, ?, ?, ?, ?, '', ?, 'pending', ?)",
             id, agentId, author, kind, mime, bytes, filename, at,
@@ -293,7 +293,8 @@ class Uploads(
 
     /**
      * The media sweeper (spec/07 §10): up to 200 unattached media over an hour old, that no project
-     * logo, no embed and nobody's picture names, lose their directory and row; so do up to 200 on an update or message
+     * logo, no embed and nobody's picture names, and that no large upload is still filling
+     * ([MultipartUploads]), lose their directory and row; so do up to 200 on an update or message
      * deleted over an hour ago. Then unused expired tokens go.
      */
     fun sweep() {
@@ -315,6 +316,7 @@ class Uploads(
                   AND feedback_id IS NULL
                   AND status IN ('ready', 'pending', 'failed')
                   AND created_at < ?
+                  AND NOT EXISTS (SELECT 1 FROM multipart_uploads AS u WHERE u.team_id = :team AND u.media_id = media.id AND u.completed_at IS NULL)
                   AND id NOT IN (${logoIds()})
                   AND id NOT IN (${embedStrings()})
                   AND id NOT IN (${dev.wildware.feed.server.domain.Profiles.AVATAR_IDS})

@@ -21,6 +21,35 @@ class S3SigV4Test {
         SigV4.sign(method, uri, query, headers + ("host" to s3Host), payloadHash, s3Time, "us-east-1", "s3", s3Key, s3Secret)
 
     @Test
+    fun `S3 example - presigned GET in the query string`() {
+        // "Authenticating Requests: Using Query Parameters (AWS Signature Version 4)", the example URL.
+        val query = SigV4.presign("GET", "/test.txt", emptyList(), s3Host, s3Time, 86400, "us-east-1", "s3", s3Key, s3Secret)
+        assertEquals(
+            "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request" +
+                "&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host" +
+                "&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404",
+            query,
+        )
+    }
+
+    @Test
+    fun `a presigned part link signs its part number and upload id and lasts at most a week`() {
+        val client = S3Client("https://acct.r2.example.test", "media", s3Key, s3Secret, clock = { s3Time })
+        val url = client.presign("PUT", "ab/01ABC/original.mp4", Duration.ofHours(6), listOf("partNumber" to "3", "uploadId" to "up/1+x"))
+        val uri = URI(url)
+        assertEquals("/media/ab/01ABC/original.mp4", uri.rawPath)
+        val q = uri.rawQuery.split('&').map { it.substringBefore('=') to it.substringAfter('=') }
+        // Sorted as SigV4 wants, the upload id encoded, the signature last.
+        assertEquals(
+            listOf("X-Amz-Algorithm", "X-Amz-Credential", "X-Amz-Date", "X-Amz-Expires", "X-Amz-SignedHeaders", "partNumber", "uploadId", "X-Amz-Signature"),
+            q.map { it.first },
+        )
+        assertEquals("up%2F1%2Bx", q.toMap()["uploadId"])
+        assertEquals("21600", q.toMap()["X-Amz-Expires"])
+        assertFailsWith<IllegalArgumentException> { client.presign("GET", "k", Duration.ofDays(8)) }
+    }
+
+    @Test
     fun `S3 example - GET object with a range`() {
         val signed = s3("GET", "/test.txt", emptyList(), mapOf("Range" to "bytes=0-9"), S3Client.EMPTY_SHA256)
         assertEquals(

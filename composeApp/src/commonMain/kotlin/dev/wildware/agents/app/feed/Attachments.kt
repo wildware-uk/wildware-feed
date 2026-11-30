@@ -26,17 +26,32 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.wildware.agents.Attachable
+import dev.wildware.agents.BytesSource
+import dev.wildware.agents.DirectUpload
+import dev.wildware.agents.FileSource
 import dev.wildware.agents.app.design.AgentTheme
 import dev.wildware.agents.app.design.Icons
 import dev.wildware.agents.app.design.pressable
 
-/** A file the owner picked, dropped or pasted, waiting to go up with a message. */
-class PendingFile(val name: String, val mimeType: String, val bytes: ByteArray) {
-    val isImage: Boolean get() = mimeType.startsWith("image/")
-}
+/**
+ * A file the owner picked, dropped or pasted, waiting to go up with a message. A small one is held
+ * in memory; a big one is read from where it is, a piece at a time, so a file of any size can go.
+ */
+class PendingFile(val name: String, val mimeType: String, val source: FileSource) {
+    constructor(name: String, mimeType: String, bytes: ByteArray) : this(name, mimeType, BytesSource(bytes))
 
-/** The biggest file the composer takes. Larger ones are turned away with a message; pictures, past [Attachable.MaxImageBytes]. */
-const val MaxFileBytes = Attachable.MaxFileBytes
+    /** The whole file when it is held in memory, for a picture's thumbnail; null for a big one. */
+    val bytes: ByteArray? get() = (source as? BytesSource)?.bytes
+
+    val size: Long get() = source.size
+
+    val isImage: Boolean get() = mimeType.startsWith("image/")
+
+    companion object {
+        /** Files up to this are read into memory when picked; bigger ones are read as they go up. */
+        const val InMemoryBytes: Long = DirectUpload.ThresholdBytes
+    }
+}
 
 /**
  * Picks files to attach: a file dialog on desktop; on a phone, the photo picker here and its
@@ -126,9 +141,10 @@ fun AttachmentStrip(files: List<PendingFile>, onRemove: (PendingFile) -> Unit, m
     ) {
         files.forEach { file ->
             Box(Modifier.semantics(mergeDescendants = false) { contentDescription = "Attached: ${file.name}" }) {
-                if (file.isImage) {
+                val picture = file.bytes?.takeIf { file.isImage }
+                if (picture != null) {
                     AsyncImage(
-                        model = file.bytes,
+                        model = picture,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(64.dp).clip(shape).border(1.dp, colors.border, shape),
@@ -154,6 +170,6 @@ fun AttachmentStrip(files: List<PendingFile>, onRemove: (PendingFile) -> Unit, m
     }
 }
 
-/** Why [file] can't go with a message (empty, or too big for the dashboard), or null when it can. */
-internal fun refusalOf(file: PendingFile): String? = Attachable.refusal(file.name, file.mimeType, file.bytes.size.toLong())
+/** Why [file] can't go with a message (it is empty), or null when it can. */
+internal fun refusalOf(file: PendingFile): String? = Attachable.refusal(file.name, file.mimeType, file.size)
 

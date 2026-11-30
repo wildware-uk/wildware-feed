@@ -18,6 +18,21 @@ import kotlinx.serialization.json.long
 fun ToolRegistry.registerMediaTools(app: App) {
     register("create_upload") { call ->
         val rawMime = call.args.string("mime")
+        if ((call.args["multipart"] as? JsonPrimitive)?.content == "true") {
+            // A large file straight to the bucket in parts (migration 085, spec/07 §3c).
+            val grant = translating {
+                app.multipart.start(
+                    dev.wildware.feed.server.media.MultipartUploads.Uploader(call.agent.id),
+                    call.args.string("filename"), rawMime, (call.args["bytes"] as JsonPrimitive).long,
+                )
+            }
+            return@register ToolResult.ok(
+                "Started large $rawMime upload ${grant.mediaId} in ${grant.partCount} part(s) of ${grant.partSize} bytes. PUT each part " +
+                    "to its url (no Authorization header), ask ${grant.uploadUrl}/parts?from=N for more links, then POST " +
+                    "${grant.uploadUrl}/complete and pass ${grant.mediaId} to post_update as media_ids.",
+                dev.wildware.feed.server.http.grantJson(grant),
+            )
+        }
         val grant = translating {
             app.uploads.reserve(call.agent.id, call.args.string("filename"), rawMime, (call.args["bytes"] as JsonPrimitive).long)
         }

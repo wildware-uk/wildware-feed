@@ -226,5 +226,11 @@
   "name": "thread-statuses",
   "file": "084-thread-statuses.sql",
   "checksum": "c4970d4a4cab7df8d96e0bb6d384cff53daadefc2ae99b0fa4ebb1bcdc420ede"
+ },
+ {
+  "version": 85,
+  "name": "multipart-uploads",
+  "file": "085-multipart-uploads.sql",
+  "checksum": "2c833e2c9108649e1838e58b3de960c94b442b9647378d4e94420ee12a18cb8f"
  }
 ]

@@ -51,6 +51,7 @@ object Access {
         "POST /api/messages/{id}/reactions" to M,
         "POST /api/messages/{id}/reply" to M, // a quick reply: one answer per person (migration 081)
         "POST /api/media" to M,
+        "POST /api/media/uploads" to M, // a large file straight to the bucket (migration 085)
         "PATCH /api/updates/{id}" to M, // pinned, and nothing else
         "POST /api/projects/{reference}/tags" to M,
         "POST /api/cards/{kind}/{id}/pin" to M,

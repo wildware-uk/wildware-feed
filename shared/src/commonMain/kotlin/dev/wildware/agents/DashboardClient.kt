@@ -48,8 +48,16 @@ class DashboardException(
     val upgradeUrl: String? = null,
 ) : Exception(message)
 
-/** A file going up with a post: a shared screenshot, photo or document. */
-class Attachment(val filename: String, val mimeType: String, val bytes: ByteArray)
+/**
+ * A file going up with a post: a shared screenshot, photo, video or document. Its [source] is read
+ * a piece at a time, so a file of any size goes up without being held whole.
+ */
+class Attachment(val filename: String, val mimeType: String, val source: FileSource) {
+    /** A file already in memory. */
+    constructor(filename: String, mimeType: String, bytes: ByteArray) : this(filename, mimeType, BytesSource(bytes))
+
+    val size: Long get() = source.size
+}
 
 /** A newly registered phone. [token] is returned once and is the phone's owner key from then on. */
 @Serializable
@@ -87,6 +95,20 @@ class DashboardClient(
      * cookie session ([SignIn.CookieSession]), where the browser sends the cookie instead.
      */
     val authorizationHeader: String? get() = deviceToken?.takeIf { it != SignIn.CookieSession }?.let { "Bearer $it" }
+
+    /**
+     * Puts a big file's parts in the bucket ([DirectUpload]). The app may swap in its own, one that
+     * keeps going while the app is closed.
+     */
+    @kotlin.concurrent.Volatile
+    var partSender: PartSender = HttpPartSender(http)
+
+    /** Files over this go straight to the bucket. Tests make it small. */
+    internal var directThreshold: Long = DirectUpload.ThresholdBytes
+
+    /** The time now, for how old a finished upload is. Tests set it. */
+    @OptIn(kotlin.time.ExperimentalTime::class)
+    internal var now: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() }
 
     // --- Reading the feed -------------------------------------------------------------------
 
@@ -632,19 +654,24 @@ class DashboardClient(
             })
         }.decoded<QuickReplyBody>().message
 
-    /** Uploads one file and returns it unattached: send its id with [postMessage] to attach it. */
+    /**
+     * Uploads one file whole and returns it unattached: send its id with [postMessage] to attach it.
+     * For pictures and small files; a message's big files go straight to the bucket ([DirectUpload]).
+     */
     @Throws(Exception::class)
     suspend fun uploadMedia(attachment: Attachment): MediaView = uploadMedia(attachment, null)
 
     /** [uploadMedia], telling [sent] how many of its bytes have gone up so far. */
-    internal suspend fun uploadMedia(attachment: Attachment, sent: ((Long) -> Unit)?): MediaView =
-        http.post("api/media") {
+    internal suspend fun uploadMedia(attachment: Attachment, sent: ((Long) -> Unit)?): MediaView {
+        val bytes = attachment.source.readAll()
+        return http.post("api/media") {
             authorise()
             parameter("filename", attachment.filename)
             contentType(ContentType.parse(attachment.mimeType))
-            setBody(attachment.bytes)
+            setBody(bytes)
             if (sent != null) onUpload { bytes, _ -> sent(bytes) }
         }.decoded<MediaCreatedBody>().media
+    }
 
     @Throws(Exception::class)
     suspend fun summary(): DashboardSummary = http.get("api/summary") { authorise() }.decoded()
@@ -1040,6 +1067,15 @@ class DashboardClient(
     @Throws(Exception::class)
     suspend fun deliver(item: OutboxItem, attachments: List<Attachment>): DeliveryResult = deliverQueued(item, attachments)
 
+    /**
+     * [deliver], telling [saved] where each big file's upload stands whenever that changes, and every
+     * little while as it goes: keep it in the item ([Outbox.keepFile]), so a retry carries on from
+     * the parts already up and no other process takes the item over meanwhile.
+     */
+    @Throws(Exception::class)
+    suspend fun deliver(item: OutboxItem, attachments: List<Attachment>, saved: (OutboxFile) -> Unit): DeliveryResult =
+        deliverQueued(item, attachments, null, saved)
+
     /** [sendKey] names this post for every try, so one sent twice is stored once ([sendMessage]). */
     internal suspend fun postToProject(projectSlug: String, text: String, sendKey: String? = null): String =
         postMessage(mapOf("project" to projectSlug, "body" to text), mediaIds = emptyList(), sendKey).id
@@ -1085,17 +1121,52 @@ class DashboardClient(
         sendKey: String? = null,
         /** How many bytes of all the files together have gone up so far. */
         sent: ((Long) -> Unit)? = null,
+        /** The outbox's record of each file, in the same order, when it keeps one: how far an earlier try got. */
+        stored: List<OutboxFile>? = null,
+        /** Told when a file's record changes ([deliver]). */
+        saved: ((OutboxFile) -> Unit)? = null,
     ): Posted {
         val body = text?.trim()?.takeIf { it.isNotEmpty() } ?: namesOf(attachments)
+        val records = stored?.takeIf { it.size == attachments.size }
         var done = 0L
-        val mediaIds = attachments.map { file ->
+        var reused = false
+        val mediaIds = attachments.mapIndexed { i, file ->
             val before = done
-            uploadMedia(file, sent?.let { report -> { bytes -> report(before + bytes) } }).id.also {
-                done += file.bytes.size
+            val record = records?.get(i)
+            val kept = record?.mediaId?.takeIf { now() - record.mediaAtMillis < DirectUpload.ReuseMillis }
+            if (kept != null) reused = true
+            (kept ?: upload(file, record, sent?.let { report -> { bytes -> report(before + bytes) } }, saved)).also {
+                done += file.size
                 sent?.invoke(done)
             }
         }
-        return postMessage(thread + ("body" to body), mediaIds, sendKey)
+        return try {
+            postMessage(thread + ("body" to body), mediaIds, sendKey)
+        } catch (refused: DashboardException) {
+            // A file that went up on an earlier try was cleared away since: send it again next time.
+            if (!reused || refused.status != 404 || refused.message?.contains("media") != true) throw refused
+            records?.filter { it.mediaId != null }?.forEach { saved?.invoke(it.copy(mediaId = null, mediaAtMillis = 0)) }
+            throw IllegalStateException("A file that went up earlier has to go again.")
+        }
+    }
+
+    /**
+     * Puts one file up and answers its media id: a big one straight to the bucket, carrying on from
+     * [record]'s upload when it has one; a small one whole.
+     */
+    private suspend fun upload(file: Attachment, record: OutboxFile?, sent: ((Long) -> Unit)?, saved: ((OutboxFile) -> Unit)?): String {
+        if (file.size > directThreshold) {
+            val keep: (OutboxUpload?) -> Unit = { state -> if (record != null) saved?.invoke(record.copy(upload = state)) }
+            val id = sendDirect(file, record?.upload, sent ?: {}, keep)
+            if (id != null) {
+                if (record != null) saved?.invoke(record.copy(upload = null, mediaId = id, mediaAtMillis = now()))
+                return id
+            }
+            if (file.size > DirectUpload.WholeMaxBytes) {
+                throw DashboardException(413, "too_large", "${file.filename} is too big for this dashboard to take.")
+            }
+        }
+        return uploadMedia(file, sent).id
     }
 
     fun close() = http.close()
@@ -1114,8 +1185,6 @@ class DashboardClient(
         val body = runCatching { json.parseToJsonElement(response.bodyAsText()) as? JsonObject }.getOrNull()
         return body?.get("signedOut")?.jsonPrimitive?.contentOrNull == "true"
     }
-
-    private suspend fun upload(attachment: Attachment): String = uploadMedia(attachment).id
 
     private suspend fun postMessage(fields: Map<String, String>, mediaIds: List<String>, sendKey: String? = null): Posted {
         val body = http.post("api/messages") {

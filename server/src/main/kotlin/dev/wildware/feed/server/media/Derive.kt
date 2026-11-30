@@ -31,8 +31,11 @@ class FfmpegTools(
     /** Whether ffmpeg can be run at all; a desktop install may not have it. */
     val available: Boolean by lazy { runCatching { run(ffmpeg, listOf("-version"), 10_000) }.isSuccess }
 
-    fun probe(file: Path): Probe {
-        val out = run(ffprobe, listOf("-v", "error", "-print_format", "json", "-show_format", "-show_streams", file.toString()), PROBE_TIMEOUT_MS).first
+    fun probe(file: Path): Probe = probe(file.toString())
+
+    /** [probe] of a file or a link ffmpeg can read (a presigned bucket URL: it asks for the byte ranges it needs). */
+    fun probe(input: String): Probe {
+        val out = run(ffprobe, listOf("-v", "error", "-print_format", "json", "-show_format", "-show_streams", input), PROBE_TIMEOUT_MS).first
         val parsed = runCatching { Wire.json.parseToJsonElement(out).jsonObject }.getOrElse { throw IllegalStateException("ffprobe returned output that is not JSON") }
         val streams = parsed["streams"]?.jsonArray?.map { it.jsonObject }.orEmpty()
         val format = parsed["format"]?.jsonObject
@@ -133,6 +136,13 @@ class Derive(
      * team's backlog never holds up another team's pictures (docs/HOSTING.md §7).
      */
     private val perTeam: Int = BATCH,
+    /**
+     * LARGE_MEDIA_BYTES: an original bigger than this is never fetched whole to the server's disk or
+     * transcoded. A video gets its poster and measurements from a presigned link (ffmpeg reads
+     * only the ranges it needs) and plays from its original; a picture is shown from its original;
+     * a sound is measured from the link. Keeps a multi-GB video from swamping a small dyno.
+     */
+    private val largeBytes: Long = LARGE_BYTES,
 ) {
     private class Produced(val kind: String, val width: Int?, val height: Int?, val name: String, val bytes: Long)
     private class Measured(val files: List<Produced>, val width: Int?, val height: Int?, val durationMs: Long?)
@@ -211,6 +221,7 @@ class Derive(
      */
     internal fun nextPlayback(): String? = db.one(
         "SELECT m.id FROM media AS m WHERE m.team_id = :team AND m.kind = 'video' AND m.status = 'ready' AND m.sha256 <> '' " +
+            "AND m.bytes <= $largeBytes " +
             "AND m.removed_at IS NULL AND (m.playback_tried_at IS NULL OR m.playback_tried_at < ?) AND NOT EXISTS (" +
             "SELECT 1 FROM derivatives AS d WHERE d.team_id = :team AND d.media_id = m.id AND d.kind = 'mp4' AND " +
             "((d.width <= $PLAYBACK_LONG AND d.height <= $PLAYBACK_SHORT) OR (d.width <= $PLAYBACK_SHORT AND d.height <= $PLAYBACK_LONG))" +
@@ -233,6 +244,7 @@ class Derive(
             Row(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5))
         } ?: return
         if (media.kind != "video" || media.status != "ready" || media.sha256.isEmpty() || !tools.available || !Mime.isAllowed(media.mime)) return
+        if (isLarge(media)) return
         val older = db.query("SELECT path FROM derivatives WHERE team_id = :team AND media_id = ? AND kind = 'mp4'", id) { it.getString(1) }
         val made = try {
             withFiles(media) { source, work -> Measured(listOf(playbackCopy(source, work)), null, null, null) }
@@ -268,10 +280,14 @@ class Derive(
         }
         if (!Mime.isAllowed(media.mime)) return fail(id, "type is not servable: ${media.mime}")
         val measured = try {
-            when (media.kind) {
-                "video" -> video(media)
-                "audio" -> audio(media)
-                else -> image(media)
+            if (isLarge(media)) {
+                large(media)
+            } else {
+                when (media.kind) {
+                    "video" -> video(media)
+                    "audio" -> audio(media)
+                    else -> image(media)
+                }
             }
         } catch (e: Exception) {
             return fail(id, reason(e))
@@ -440,6 +456,57 @@ class Derive(
         return Measured(files, probe.width ?: posterDims?.first, probe.height ?: posterDims?.second, probe.durationMs)
     }
 
+    /** Whether [media]'s original is over [largeBytes], so it is measured from a link and never fetched whole. */
+    private fun isLarge(media: Row): Boolean = (paths.store.size(paths.originalKey(media.id, media.mime)) ?: 0L) > largeBytes
+
+    /**
+     * A large original ([largeBytes]): ffmpeg reads it where it lies, from a presigned link (or the
+     * file itself on disk), only the ranges it needs. A video gets a poster when one can be made and
+     * never a playback copy: it plays from its original, through the media edge where there is one.
+     * A picture gets no thumbnails; a sound only its length. Nothing here fails the media: a large
+     * file that can't be measured is still ready, shown as a file of its kind.
+     */
+    private fun large(media: Row): Measured {
+        if (!tools.available) return Measured(emptyList(), null, null, null)
+        val key = paths.originalKey(media.id, media.mime)
+        val link = paths.store.readLink(key, LARGE_LINK_TTL)
+        return if (link != null) {
+            large(media, link)
+        } else {
+            paths.store.local(key) { file -> large(media, file.toString()) } ?: throw IllegalStateException("the original file is missing")
+        }
+    }
+
+    private fun large(media: Row, source: String): Measured {
+        val probe = runCatching { tools.probe(source) }.getOrNull() ?: return Measured(emptyList(), null, null, null)
+        if (media.kind != "video") {
+            return if (media.kind == "audio") Measured(emptyList(), null, null, probe.durationMs) else Measured(emptyList(), probe.width, probe.height, null)
+        }
+        val work = paths.workRoot.resolve(media.id)
+        work.toFile().deleteRecursively()
+        Files.createDirectories(work)
+        try {
+            val poster = work.resolve("poster.jpg")
+            for (seek in listOf(FfmpegTools.posterSeconds(probe.durationMs), 0.0)) {
+                runCatching {
+                    tools.ffmpeg(listOf("-y", "-ss", FfmpegTools.js(seek), "-i", source, "-frames:v", "1", "-an", "-q:v", "3", "-f", "image2", poster.toString()))
+                }
+                if (Files.isRegularFile(poster) && Files.size(poster) > 0) break
+            }
+            val files = if (Files.isRegularFile(poster) && Files.size(poster) > 0) {
+                val dims = runCatching { javax.imageio.ImageIO.read(poster.toFile())?.let { it.width to it.height } }.getOrNull()
+                val made = Produced("poster", dims?.first ?: probe.width, dims?.second ?: probe.height, "poster.jpg", Files.size(poster))
+                paths.store.put(paths.relative(media.id, made.name), poster, "image/jpeg")
+                listOf(made)
+            } else {
+                emptyList()
+            }
+            return Measured(files, probe.width, probe.height, probe.durationMs)
+        } finally {
+            work.toFile().deleteRecursively()
+        }
+    }
+
     private fun playbackCopy(source: Path, work: Path): Produced {
         val video = work.resolve(PLAYBACK_NAME)
         tools.ffmpeg(playbackArgs(source, video))
@@ -495,5 +562,11 @@ class Derive(
 
         /** Most of one team's media queued in one tick. */
         const val BATCH = 50
+
+        /** LARGE_MEDIA_BYTES's default: 2 GiB. */
+        const val LARGE_BYTES = 2L * 1024 * 1024 * 1024
+
+        /** How long the link ffmpeg reads a large original from works: long enough for a slow probe and poster. */
+        val LARGE_LINK_TTL: java.time.Duration = java.time.Duration.ofHours(1)
     }
 }

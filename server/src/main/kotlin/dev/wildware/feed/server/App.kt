@@ -153,6 +153,9 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
     /** Six attempts a minute per upload token, successful ones included (spec/07 §4). */
     val uploadLimiter = SlidingLimiter(limit = 6, windowMs = 60_000, clock = clock)
 
+    /** A large upload's calls (links, status, complete, abort): 300 a minute per upload, as a 5 TB file asks for links 100 parts at a time. */
+    val multipartLimiter = SlidingLimiter(limit = 300, windowMs = 60_000, clock = clock)
+
     /**
      * Agent pairing, keyed by client address since the caller has no token: five pairings started
      * in ten minutes, and 60 polls a minute (each waits up to 25 seconds, so one agent makes about 3).
@@ -174,13 +177,13 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
     /** Its own 120 a minute per agent token, apart from /mcp's (spec/07 §8). */
     val agentMediaLimiter = SlidingLimiter(limit = 120, windowMs = 60_000, clock = clock)
 
+    /** The bucket, when media lives in one (MEDIA_STORE=s3). */
+    private val s3Client = config.s3?.let { dev.wildware.feed.server.media.S3Client(it.endpoint, it.bucket, it.accessKeyId, it.secretAccessKey, it.region) }
+
     val mediaPaths = dev.wildware.feed.server.media.MediaPaths(
         config.dataDir,
-        config.s3?.let {
-            dev.wildware.feed.server.media.S3MediaStore(
-                dev.wildware.feed.server.media.S3Client(it.endpoint, it.bucket, it.accessKeyId, it.secretAccessKey, it.region),
-                java.nio.file.Path.of(config.dataDir, "tmp", "fetch").toAbsolutePath(),
-            )
+        s3Client?.let {
+            dev.wildware.feed.server.media.S3MediaStore(it, java.nio.file.Path.of(config.dataDir, "tmp", "fetch").toAbsolutePath())
         },
     )
 
@@ -200,10 +203,16 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
         db, mediaPaths, config.tokenSecret, { teams.address() }, config.maxImageBytes, config.maxVideoBytes, config.maxFileBytes, clock,
     ).also { it.checkStorage = { bytes -> teams.checkStorage(bytes) } }
 
+    /** Large files straight to the bucket in parts (migration 085). */
+    val multipart = dev.wildware.feed.server.media.MultipartUploads(
+        db, uploads, s3Client, config.tokenSecret, { teams.address() }, clock,
+    ).also { it.checkStorage = { bytes -> teams.checkStorage(bytes) } }
+
     /** Thumbnails, posters and transcodes for uploaded media. */
     val derive = dev.wildware.feed.server.media.Derive(
         db, bus, mediaPaths, dev.wildware.feed.server.media.FfmpegTools(threads = config.ffmpegThreads), clock, config.deriveWorkers,
         perTeam = if (config.multiTeam) 1 else dev.wildware.feed.server.media.Derive.BATCH,
+        largeBytes = config.largeMediaBytes,
     )
 
     init {
@@ -307,6 +316,8 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
         resealSecrets()
         everyTeam(dev.wildware.feed.server.media.Derive.WORKER_INTERVAL_MS, "media derive") { derive.tick() }
         everyTeam(15 * 60_000L, "media sweep") { uploads.sweep() }
+        everyTeam(15 * 60_000L, "multipart sweep") { multipart.sweep() }
+        every(6 * 60 * 60_000L, "multipart bucket sweep") { multipart.sweepBucket() }
         everyTeam(dev.wildware.feed.server.media.Retention.CHECK_INTERVAL_MS, "media retention") { retention.tick() }
         everyTeam(10 * 60_000L, "sign-in code sweep") { teams.sweepCodes() }
         every(60_000L, "team deletion") { teams.purgeDue() }

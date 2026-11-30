@@ -121,7 +121,7 @@ class TeamListTest {
     }
 
     @Test
-    fun `an outbox moves with its files and empties where it was`() {
+    fun `an outbox moves with its files and empties where it was`() = kotlinx.coroutines.test.runTest {
         val from = MemoryOutboxStorage()
         val to = MemoryOutboxStorage()
         val item = Outbox.message("o1", 1L, "Reply", mapOf("updateId" to "u1"), "hello", listOf(OutboxFile("f1", "a.png", "image/png")))

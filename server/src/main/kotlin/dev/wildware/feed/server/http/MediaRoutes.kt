@@ -6,6 +6,8 @@ import dev.wildware.feed.server.domain.feed
 import dev.wildware.feed.server.App
 import dev.wildware.feed.server.media.Chunks
 import dev.wildware.feed.server.media.MediaError
+import dev.wildware.feed.server.media.MultipartUploads
+import dev.wildware.feed.server.media.PartsMissing
 import dev.wildware.feed.server.media.Serve
 import io.ktor.http.Headers
 import io.ktor.http.HttpMethod
@@ -27,8 +29,26 @@ import java.nio.file.StandardOpenOption
 
 /** Uploads and media serving (spec/07 §3b, §4, §7, §8). */
 fun Route.mediaRoutes(app: App) {
-    endpoint("/api/upload/{token}", HttpMethod.Put to { call.upload(app) })
+    endpoint(
+        "/api/upload/{token}",
+        HttpMethod.Put to { call.upload(app) },
+        HttpMethod.Get to { call.multipart(app) { token -> 200 to statusJson(app.multipart.status(token)) } },
+        HttpMethod.Delete to { call.multipart(app) { token -> app.multipart.abort(token); 204 to null } },
+    )
+    endpoint("/api/upload/{token}/parts", HttpMethod.Get to {
+        call.multipart(app) { token ->
+            val from = request.queryParameters["from"]?.toIntOrNull() ?: 1
+            val count = request.queryParameters["count"]?.toIntOrNull() ?: MultipartUploads.BATCH
+            val (links, expiresAt) = app.multipart.parts(token, from, count)
+            200 to buildJsonObject {
+                put("parts", linksJson(links))
+                put("expires_at", JsonPrimitive(Wire.isoOf(expiresAt)))
+            }
+        }
+    })
+    endpoint("/api/upload/{token}/complete", HttpMethod.Post to { call.multipart(app) { token -> 201 to storedJson(app.multipart.complete(token)) } })
     endpoint("/api/media", HttpMethod.Post to { call.ownerUpload(app) })
+    endpoint("/api/media/uploads", HttpMethod.Post to { call.ownerMultipart(app) })
     endpoint("/media/{id}/{variant}", HttpMethod.Get to {
         val save = call.request.queryParameters["download"] == "1"
         val id = call.parameters["id"].orEmpty()
@@ -46,7 +66,8 @@ fun Route.mediaRoutes(app: App) {
         // The same rule as reading the card the file is on (issue #304, spec/15): any refusal is the same 404.
         val card = app.db.mediaCard(id)
         if (card == null || !Viewer.with(Viewer.agent(agent.id)) { app.feed.threads.mayFetch(agent.id, card) }) return@to call.mediaMiss()
-        call.serveMedia(app, id, "original", attachedOnly = true)
+        // `?redirect=1`: a large file comes from the media edge (a 302 to a signed link) instead of through here.
+        call.serveMedia(app, id, "original", attachedOnly = true, edgeOk = call.request.queryParameters["redirect"] == "1")
     })
 }
 
@@ -111,6 +132,103 @@ private suspend fun ApplicationCall.upload(app: App) {
     }
 }
 
+/** How a large upload's refusals answer (spec/07 §3c). */
+private val multipartStatus = uploadStatus + mapOf("too_large" to 400, "not_supported" to 501, "size_mismatch" to 400, "parts_missing" to 409)
+
+/** The answer to a finished upload, the same shape as `PUT /api/upload/<token>`'s. */
+private fun storedJson(stored: dev.wildware.feed.server.media.Uploads.Stored) = buildJsonObject {
+    put("media_id", JsonPrimitive(stored.id))
+    put("kind", JsonPrimitive(stored.kind))
+    put("mime", JsonPrimitive(stored.mime))
+    put("bytes", JsonPrimitive(stored.bytes))
+    put("sha256", JsonPrimitive(stored.sha256))
+    put("status", JsonPrimitive(stored.status))
+    put("deduped", JsonPrimitive(false))
+}
+
+private fun linksJson(links: List<MultipartUploads.PartLink>) = kotlinx.serialization.json.JsonArray(
+    links.map { buildJsonObject { put("part_number", JsonPrimitive(it.number)); put("url", JsonPrimitive(it.url)) } },
+)
+
+/** A large upload as it starts (the MCP tool's structured answer is the same). */
+fun grantJson(grant: MultipartUploads.Grant) = buildJsonObject {
+    put("media_id", JsonPrimitive(grant.mediaId))
+    put("upload_url", JsonPrimitive(grant.uploadUrl))
+    put("part_size", JsonPrimitive(grant.partSize))
+    put("part_count", JsonPrimitive(grant.partCount))
+    put("bytes", JsonPrimitive(grant.bytes))
+    put("expires_at", JsonPrimitive(Wire.isoOf(grant.expiresAt)))
+    put("parts", linksJson(grant.parts))
+    put("parts_expire_at", JsonPrimitive(Wire.isoOf(grant.partsExpireAt)))
+}
+
+private fun statusJson(status: MultipartUploads.Status) = buildJsonObject {
+    put("media_id", JsonPrimitive(status.mediaId))
+    put("state", JsonPrimitive(if (status.complete) "complete" else "open"))
+    put("part_size", JsonPrimitive(status.partSize))
+    put("part_count", JsonPrimitive(status.partCount))
+    put("bytes", JsonPrimitive(status.bytes))
+    put("expires_at", JsonPrimitive(Wire.isoOf(status.expiresAt)))
+    put("uploaded", kotlinx.serialization.json.JsonArray(status.uploaded.map {
+        buildJsonObject { put("part_number", JsonPrimitive(it.number)); put("bytes", JsonPrimitive(it.size)) }
+    }))
+}
+
+/** A large upload's error answer: a MediaError by its code, the storage limit as the owner routes answer it. */
+private suspend fun ApplicationCall.multipartError(e: Throwable) {
+    when (e) {
+        is PartsMissing -> respondJson(409, buildJsonObject {
+            put("error", JsonPrimitive("parts_missing"))
+            put("message", JsonPrimitive(e.message))
+            put("missing", kotlinx.serialization.json.JsonArray(e.missing.map(::JsonPrimitive)))
+        }, UPLOAD_JSON, "Cache-Control" to "no-store")
+        is MediaError -> respondJson(multipartStatus[e.code] ?: 400, Wire.error(e.code, e.message), UPLOAD_JSON, "Cache-Control" to "no-store")
+        is dev.wildware.feed.server.domain.DomainError -> respondDomainError(e)
+        else -> {
+            System.err.println("large upload failed: $e")
+            respondJson(500, Wire.error("internal_error", "the dashboard failed to handle this upload; see server logs"), UPLOAD_JSON, "Cache-Control" to "no-store")
+        }
+    }
+}
+
+/** A call on a large upload by its token: rate limited per upload, answered as JSON (or 204 for null). */
+private suspend fun ApplicationCall.multipart(app: App, handle: suspend ApplicationCall.(String) -> Pair<Int, JsonObject?>) {
+    val token = parameters["token"].orEmpty()
+    val verdict = app.multipartLimiter.take(token.substringBefore('.').take(64))
+    if (!verdict.allowed) {
+        return respondJson(
+            429, Wire.error("rate_limited", "too many calls for this upload"), UPLOAD_JSON,
+            "Cache-Control" to "no-store", "Retry-After" to verdict.retryAfterSeconds.toString(),
+        )
+    }
+    try {
+        // The bucket calls block: keep them off the request threads.
+        val (status, body) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { handle(token) }
+        if (body == null) respondRaw(status, "", null, "Cache-Control" to "no-store")
+        else respondJson(status, body, UPLOAD_JSON, "Cache-Control" to "no-store")
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        multipartError(e)
+    }
+}
+
+/** `POST /api/media/uploads`: the owner starts a large upload straight to the bucket. */
+private suspend fun ApplicationCall.ownerMultipart(app: App) {
+    val body = jsonObjectBody()
+    fun text(key: String) = (body[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    val filename = text("filename") ?: throw dev.wildware.feed.server.domain.invalid("filename is required")
+    val mime = text("mime") ?: throw dev.wildware.feed.server.domain.invalid("mime is required")
+    val bytes = (body["bytes"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toLongOrNull()
+        ?: throw dev.wildware.feed.server.domain.invalid("bytes must be the whole number of bytes the file has")
+    try {
+        val grant = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.multipart.start(MultipartUploads.Uploader(null), filename, mime, bytes) }
+        respondOwner(201, grantJson(grant))
+    } catch (e: MediaError) {
+        respondOwner(multipartStatus[e.code] ?: 400, Wire.error(e.code, e.message))
+    }
+}
+
 private suspend fun ApplicationCall.ownerUpload(app: App) {
     try {
         val stored = app.uploads.ownerUpload(
@@ -148,13 +266,13 @@ private fun dev.wildware.feed.server.db.Database.mediaFeedback(id: String): Stri
 private suspend fun ApplicationCall.mediaMiss() =
     respondJson(404, JsonObject(mapOf("error" to JsonPrimitive("not_found"))), UPLOAD_JSON, "Cache-Control" to "no-store")
 
-private suspend fun ApplicationCall.serveMedia(app: App, id: String, variant: String, attachedOnly: Boolean = false, save: Boolean = false) {
+private suspend fun ApplicationCall.serveMedia(app: App, id: String, variant: String, attachedOnly: Boolean = false, save: Boolean = false, edgeOk: Boolean = !attachedOnly) {
     if (attachedOnly && !app.db.mediaAttached(id)) return mediaMiss()
     // Deleting a card takes back what was on it: its files answer as any other miss.
     if (app.db.mediaOnDeletedCard(id)) return mediaMiss()
     // From the edge: every check above has passed, so hand out a signed link instead of the bytes.
-    // An agent's fetch stays here, as an agent's client may not follow a redirect.
-    val edge = app.mediaEdge?.takeUnless { attachedOnly }
+    // An agent's fetch stays here, as an agent's client may not follow a redirect, unless it asks.
+    val edge = app.mediaEdge?.takeIf { edgeOk }
     val file = runCatching { app.serve.open(id, variant, save, sized = edge == null) }.getOrNull() ?: return mediaMiss()
     if (edge != null) return redirectToEdge(edge, file, app.clock())
     val size = file.size ?: return mediaMiss()

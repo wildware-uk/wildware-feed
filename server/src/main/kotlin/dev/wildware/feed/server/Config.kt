@@ -36,6 +36,8 @@ data class Config(
     /** FFMPEG_THREADS: ffmpeg's thread cap (null: ffmpeg decides). DERIVE_WORKERS: derivations at once. */
     val ffmpegThreads: Int? = null,
     val deriveWorkers: Int = 2,
+    /** LARGE_MEDIA_BYTES: originals bigger than this are measured from a link, never fetched whole or transcoded. */
+    val largeMediaBytes: Long = dev.wildware.feed.server.media.Derive.LARGE_BYTES,
     /**
      * WEB_DIR: the web app's bundle, served at the site's root. Unset: the `web` folder of the
      * installed server, when it has one. Null: no web app; every page path answers 404.
@@ -184,6 +186,7 @@ data class Config(
             val maxImage = bytes("MAX_IMAGE_BYTES", 10L * 1024 * 1024)
             val maxVideo = bytes("MAX_VIDEO_BYTES", 200L * 1024 * 1024)
             val maxFile = bytes("MAX_FILE_BYTES", 50L * 1024 * 1024)
+            val largeMedia = bytes("LARGE_MEDIA_BYTES", dev.wildware.feed.server.media.Derive.LARGE_BYTES)
 
             var hold = 55
             get("HOLD_S")?.let { raw ->
@@ -341,6 +344,7 @@ data class Config(
                 s3 = s3,
                 ffmpegThreads = env["FFMPEG_THREADS"]?.toIntOrNull()?.takeIf { it > 0 },
                 deriveWorkers = env["DERIVE_WORKERS"]?.toIntOrNull()?.takeIf { it > 0 } ?: 2,
+                largeMediaBytes = largeMedia,
                 webDir = env["WEB_DIR"]?.takeIf { it.isNotBlank() } ?: dev.wildware.feed.server.http.WebApp.besideInstall(),
                 secretsKeys = secretsKey?.let { SecretsKeys(it, oldSecretsKeys.filter { old -> old != it }) },
                 rowSecurity = rowSecurity || teamDomain != null,

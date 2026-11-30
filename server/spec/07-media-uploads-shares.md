@@ -16,6 +16,10 @@ Source of truth: the `agent-dashboard` working tree. All paths below are relativ
 | `MAX_VIDEO_BYTES` | 209715200 (200 MiB) | cap for kind `video` | `src/config.ts:72` |
 | `MAX_FILE_BYTES` | 52428800 (50 MiB) | cap for kind `file` **and `audio`** | `src/config.ts:81`, `src/media/upload.ts:99-106` |
 | `BODY_SIZE_LIMIT` | adapter default 512K | boot fails unless ≥ max of the three caps | `src/config.ts:290-307`, `src/hooks.server.ts:39` |
+| `LARGE_MEDIA_BYTES` | 2147483648 (2 GiB) | Kotlin only: an original bigger than this is measured from a presigned link and never fetched whole or transcoded (§5) | `Config.kt`, `media/Derive.kt` |
+
+The three caps apply to the single-PUT paths (§3a, §3b, §4) only. Large uploads (§3c) have no
+per-file cap: only the team's storage allowance, and 5 TB.
 
 If config does not validate, the upload and media routes answer 503 (see §4, §6) (`src/http/media/env.ts:13-19`).
 
@@ -91,6 +95,73 @@ Tool structured result (`create-upload.ts:113-121`): `{ media_id, upload_url, ex
 - All MediaErrors are translated (`translatingAsync`, `src/domain/media.ts:91-99`): `too_large`/`unsupported_type`/`invalid_argument` → **400**, `not_found` → 404, `conflict` → 409. Body `{"error":<code>,"message":<text>}` (`src/http/owner/actions.ts:159-160`).
 - Success: `201 {"media": <Media>}`, `content-type: application/json; charset=utf-8`, `cache-control: no-store` (`src/http/owner/actions.ts:295-304`). `<Media>` key order: `seq,id,agentId,author,updateId,messageId,requestId,taskId,kind,mime,bytes,sha256,width,height,durationMs,filename,status,createdAt` (`src/db/media.ts:38-59`). `status` is `pending`.
 
+### 3c. Large uploads straight to the bucket (Kotlin only, migration 085)
+`media/Multipart.kt`, `http/MediaRoutes.kt`, `mcp/MediaTools.kt`. Only with `MEDIA_STORE=s3`.
+
+A file of any size (up to 5 TB) goes from the uploader to the bucket as an S3 multipart upload,
+through presigned part links, so it never passes through Cloudflare's 100 MB request limit or the
+server. The single-PUT paths (§3a, §3b, §4) are unchanged and keep their caps.
+
+**Start.** The owner: `POST /api/media/uploads` with `{"filename","mime","bytes"}` (owner auth,
+Member). An agent: `create_upload` with `multipart: true`. Checks: the filename and mime as §3a;
+`bytes` ≥ 1 and ≤ 5 000 000 000 000 (`too_large`); the agent exists. Then, in one transaction,
+the team's storage check for `bytes` and the `media` row (`pending`, `sha256 = ''`, `bytes` =
+declared, so the size counts at once). Then `CreateMultipartUpload` on the media's original key
+(on failure the media row is deleted), then a `multipart_uploads` row: its own ULID, `media_id`,
+the bucket's `upload_id`, `object_key`, `part_size`, `part_count`, `bytes`, `created_at`,
+`expires_at = now + 1 day`, `completed_at` null.
+
+Part size: 50 MiB, or `ceil(bytes / 10 000)` rounded up to a whole MiB when that is more (S3 allows
+10 000 parts). Every part is `part_size` bytes but the last.
+
+Answer, `201` (and the tool's structured content), snake_case:
+`{media_id, upload_url, part_size, part_count, bytes, expires_at, parts: [{part_number, url}], parts_expire_at}`.
+`parts` holds links for parts 1 to 100 at most. `upload_url` is
+`<team address>/api/upload/<id>.<base64url(HMAC-SHA256(TOKEN_SECRET, "agent-dashboard:multipart-upload:v1:"+id))>`:
+a different prefix from §3a's, so neither token passes as the other. The token is the only
+credential the calls below need. Without a bucket: `501 not_supported` (the tool: `invalid_argument`).
+
+**Part links** are SigV4 query-presigned `PUT`s of `partNumber` and `uploadId`, `host` signed only,
+`UNSIGNED-PAYLOAD`, valid 6 hours. The uploader PUTs part n's bytes
+`[(n-1)*part_size, min(n*part_size, bytes))` with no credentials of its own. A part sent again
+replaces the first.
+
+**Calls on the token** (no session; rate limited to 300 a minute per upload; every answer
+`application/json`, `Cache-Control: no-store`):
+
+| Call | Answer |
+|---|---|
+| `GET {upload_url}` | `{media_id, state: "open"\|"complete", part_size, part_count, bytes, expires_at, uploaded: [{part_number, bytes}]}` from `ListParts`. A completed upload lists none. |
+| `GET {upload_url}/parts?from=N&count=M` | `{parts: [{part_number, url}], expires_at}`; `from` 1..part_count, `count` 1..100 (default 100) |
+| `POST {upload_url}/complete` | `201`, the same body as §4's: `{media_id, kind, mime, bytes, sha256, status, deduped: false}`. Again after success: the same `201`. |
+| `DELETE {upload_url}` | `204`: aborts the bucket's upload, deletes the empty media row and the upload's row |
+
+Each call on an open upload moves `expires_at` to now + 1 day, never past `created_at` + 7 days.
+
+**Complete**, in order: every part 1..part_count must be listed, else `409 parts_missing` with
+`missing: [n…]` (the upload stays open); `CompleteMultipartUpload` (S3's `EntityTooSmall`,
+`InvalidPart` → `400 size_mismatch`); `HeadObject` size must equal `bytes`, else
+`400 size_mismatch`; the storage check again for `real - counted` (refused: `413` as the owner
+routes answer it, `storage_full` or `plan_limit`); for image, video and audio, the first 4100
+bytes are sniffed and must be the declared type, else `415 unsupported_type`. Every failure after
+the first throws the upload away: the object, the media row and the upload's row. On success the
+media row gets the real `bytes`, `sha256 = "s3-etag:<the object's ETag>"` (no SHA-256 is taken
+of bytes that never pass through the server; the tag stands in for it, in ETags too), and
+`created_at = now`, so the hour an unattached file is kept starts when it lands. `status` stays
+`pending` and derivation runs as for any upload (§5). The upload's row is kept a day, then swept.
+
+Other statuses: `403 token_rejected` for an unknown, expired, aborted or forged token; `409
+conflict` for links or abort on a completed upload; `400 invalid_argument`; `500 internal_error`.
+
+**Sweeps.** Every 15 minutes per team: open uploads past `expires_at` are aborted in the bucket,
+their empty media row and their row deleted; completed rows a day old are deleted (100 a run).
+The media sweeper (§10) leaves a media row alone while its upload is open. Every 6 hours, for the
+whole bucket: any multipart upload begun more than 8 days ago (`ListMultipartUploads`'
+`Initiated`) is aborted, known or not. A bucket that lists no start time (SeaweedFS) is left alone
+there; R2 also aborts unfinished uploads after 7 days on its own by default.
+
+**Browsers** need a CORS rule on the bucket to PUT parts (docs/HOSTING.md, "Large uploads").
+
 ---
 
 ## 4. `PUT /api/upload/[token]`
@@ -158,6 +229,16 @@ Exact messages:
 - Failure message: `<binary> failed: <last 4 stderr lines joined "; ">` or `… (is it installed?)` on ENOENT (`ffmpeg.ts:164`, `:176-183`).
 
 **Audio** (`derive.ts:351-365`): ffprobe for duration only; any probe failure ignored. No files. Always `ready`.
+
+**Large originals** (Kotlin only; over `LARGE_MEDIA_BYTES`, 2 GiB by default, `media/Derive.kt`
+`large`). Nothing is fetched whole to the server's disk and nothing is transcoded, so a multi-GB
+video can't swamp a 512 MB dyno. ffmpeg and ffprobe read the original from a presigned GET link
+(1 hour; on disk, the file itself) and ask only for the byte ranges they need. A video gets its
+probe (width, height, duration) and a poster (the same seeks as above) and **never a playback
+copy**, not later either (`nextPlayback` skips it): it plays from its original, through the media
+edge where there is one. A picture gets its size and no thumbnails, so it is shown from its
+original. A sound gets its length. A probe or poster that fails leaves the file `ready` without
+it, never `failed`.
 
 **Event `media.ready`** (exactly once per media; not on `force`) payload: `{ mediaId, updateId, messageId, requestId, kind }` (row as read back after the status flip) (`derive.ts:144-150`, `:207-215`; type `src/events/types.ts:100-107`). No `taskId`. Published synchronously right after the `ready` UPDATE.
 
@@ -240,6 +321,10 @@ Mount `src/http/routes/api/agent/media/[id]/+server.ts:11-18` (variant forced to
 - **Every refusal is `404 {"error":"not_found"}`** — no bearer, malformed, revoked, rate-limited, unattached, unknown (`serve.ts:93-97`). No 401/429, no `retry-after`.
 - Then identical to §7 for variant `original` (headers, Range, 304). Images/video/audio come back `inline` with their own type; only kind `file` is `attachment` + octet-stream. No project scoping.
 - Where agents are told this URL: `PUBLIC_BASE_URL + "/api/agent/media/" + id` (`src/mcp/attachments.ts:112-115`).
+- Kotlin: `?redirect=1` answers a `302` to the file's signed media-edge link instead of the bytes,
+  when the server has a media edge (MEDIA_EDGE_URL), so a large file doesn't pass through the
+  server; the agent follows it (`curl -L`). Without the parameter, or without an edge, the bytes
+  come as before.
 
 ---
 
@@ -272,6 +357,7 @@ Mount `src/http/routes/api/updates/[id]/share/+server.ts:11-15`; handlers `src/h
 - `setInterval` every **15 min** (`MEDIA_SWEEP_INTERVAL_MS`); no run at boot — first sweep 15 min after start.
 - Selects up to **200** rows (`SWEEP_BATCH`) `ORDER BY seq` where: `update_id, message_id, request_id, task_id` all NULL; `status IN ('ready','pending','failed')`; `created_at < now - 3600000`; id not any `projects.theme` `$.logoMediaId`; id not any text value anywhere in `embeds.data` (`json_tree`) (`src/db/media.ts:384-425`).
 - For each: `rm -rf <DATA_DIR>/media/<id[0:2]>/<id>`, then `DELETE FROM media WHERE id=?` (cascades derivatives and upload_tokens).
+- Kotlin: a media row whose large upload (§3c) is still open is skipped; the multipart sweep owns it.
 - Then `DELETE FROM upload_tokens WHERE used_at IS NULL AND expires_at <= now` (`src/db/upload-tokens.ts:106-109`). Spent tokens are kept forever.
 - Nothing cleans `<DATA_DIR>/tmp/uploads`.
 

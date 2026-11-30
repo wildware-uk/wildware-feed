@@ -1,6 +1,9 @@
 package dev.wildware.agents.app.session
 
 import dev.wildware.agents.Attachable
+import dev.wildware.agents.FileSource
+import dev.wildware.agents.IosFileSource
+import dev.wildware.agents.writeFileFrom
 import dev.wildware.agents.Outbox
 import dev.wildware.agents.OutboxStorage
 import dev.wildware.agents.TextStore
@@ -152,6 +155,8 @@ private class IosParkedOutbox(private val dir: String) : OutboxStorage {
     }
     override fun readFile(name: String): ByteArray? = NSData.dataWithContentsOfFile("$dir/$name")?.toByteArray()
     override fun deleteFile(name: String) = remove("$dir/$name")
+    override fun source(name: String): FileSource? = IosFileSource.at("$dir/$name")
+    override suspend fun copyIn(name: String, source: FileSource) = writeFileFrom("$dir/$name", source)
 }
 
 /**
@@ -238,6 +243,8 @@ class IosOutboxStorage(private val dir: String) : OutboxStorage {
     }
     override fun readFile(name: String): ByteArray? = NSData.dataWithContentsOfFile("$dir/$name")?.toByteArray()
     override fun deleteFile(name: String) = remove("$dir/$name")
+    override fun source(name: String): FileSource? = IosFileSource.at("$dir/$name")
+    override suspend fun copyIn(name: String, source: FileSource) = writeFileFrom("$dir/$name", source)
 
     /** Signing out: nothing queued for that account should send. */
     fun clear() {
@@ -319,4 +326,23 @@ private fun NSData.toByteArray(): ByteArray {
 fun pendingFile(name: String, mimeType: String, data: NSData): PendingFile {
     val clean = Attachable.fileName(name)
     return PendingFile(clean, Attachable.mimeType(mimeType, clean), data.toByteArray())
+}
+
+/**
+ * A picked video or file Swift has put at [path], in a folder the app keeps until it is sent. A
+ * big one is read from there a piece at a time, so it never has to fit in memory; a small one is
+ * read now, so a picture still shows its thumbnail. Null when the file is gone. [mimeType] may be
+ * empty: the name says it then.
+ */
+fun pendingFileAt(name: String, mimeType: String, path: String): PendingFile? {
+    val clean = Attachable.fileName(name)
+    val type = Attachable.mimeType(mimeType, clean)
+    val source = IosFileSource.at(path) ?: return null
+    if (source.size <= PendingFile.InMemoryBytes) {
+        val data = NSData.dataWithContentsOfFile(path) ?: return null
+        // Held in memory now: the copy Swift kept is no longer needed.
+        remove(path)
+        return PendingFile(clean, type, data.toByteArray())
+    }
+    return PendingFile(clean, type, source)
 }

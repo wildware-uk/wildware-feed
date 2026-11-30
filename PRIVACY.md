@@ -62,6 +62,10 @@ one is refused), or the internet address it came from.
   voice notes and the words written down from them) goes only to the server you sign in to.
   Whoever runs that server controls that data. The app keeps a copy of recent items on your device
   so it opens quickly; signing out removes it.
+- **Large files.** When your server keeps files in a cloud bucket, the app sends a large file
+  (over 8 MB) straight to that bucket, using one-time links your server hands out, instead of
+  through the server. The bucket's provider then sees the upload and your internet address. For a
+  hosted team that is Cloudflare R2, which holds the team's files either way.
 - **Apple push notifications (iPhone and iPad).** If you allow notifications, your server sends
   alerts through Apple's push service, so Apple handles their content in transit. You can turn
   notifications off in Settings.

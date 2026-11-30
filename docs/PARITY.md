@@ -119,7 +119,7 @@ It doesn't, beyond oldest first.
 | **Composer** |||||||
 | 73 | Post to a project | Done | Textarea, Cmd/Ctrl+Enter, media-only OK | Yes (shown only when a project is open) | Yes | — | — |
 | 74 | Post from All projects | Done | "Choose a project" select (`Composer.svelte:170-189`) | Yes: the message box shows on All projects, saying which project it posts to, and can change it; it remembers where you last worked | Yes | — | P1 |
-| 75 | Attachments | Done | Paste, drop, Add file, progress bar, max 24 (`Attachments.svelte`, `uploads.svelte.ts`) | Yes; any file on phones too (paperclip: Photos and videos, or Files); phones paste a copied picture with the long-press Paste (Android: the keyboard's clipboard too); 25 MB cap, 10 MB for pictures; no progress bar | Yes | No upload progress | P2 |
+| 75 | Attachments | Done | Paste, drop, Add file, progress bar, max 24 (`Attachments.svelte`, `uploads.svelte.ts`) | Yes; any file on phones too (paperclip: Photos and videos, or Files); phones paste a copied picture with the long-press Paste (Android: the keyboard's clipboard too); no size cap: files over 8 MiB go straight to the bucket in parts while the app is open, carried on after a restart, with progress (only the team's storage allowance limits them; no background upload yet) | Yes | — | P2 |
 | 76 | Tags at post time | Done | Pick tags before posting | Yes: "#" by the message box picks tags (or makes one); they show above the box and go on the post once it is up | Yes | — | P2 |
 | 77 | Voice dictation | Done | — | Yes hold-to-talk (`Voice.kt`) | Yes: click to start and stop, written down on the computer by whisper.cpp (`voice/`) | App only | — |
 | 78 | Share into the app | Done | — | Yes, iOS share extension | Desktop drop | App only | — |

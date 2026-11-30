@@ -218,6 +218,7 @@ class FakeServer {
                 path == "/api/secrets" -> ok("""{"secret":{"id":"s2","name":"NEW","createdAt":"2026-11-19T10:00:00Z","updatedAt":"2026-11-19T10:00:00Z"}}""", HttpStatusCode.Created)
                 path.startsWith("/api/secrets/") && path.endsWith("/reveal") -> ok(revealed)
                 path.startsWith("/api/secrets/") -> ok("""{"secret":{"id":"s1","name":"OPENAI_API_KEY","createdAt":"2026-11-18T10:00:00Z","updatedAt":"2026-11-19T10:00:00Z"}}""")
+                path == "/api/media/uploads" -> ok("""{"error":"not_supported"}""", HttpStatusCode.NotImplemented)
                 path == "/api/media" -> ok("""{"media":{"id":"md-up","kind":"image","mime":"image/png","status":"pending"}}""", HttpStatusCode.Created)
                 request.method == HttpMethod.Delete && Regex("^/api/agents/[^/]+$").matches(path) -> {
                     val id = path.substringAfterLast('/')

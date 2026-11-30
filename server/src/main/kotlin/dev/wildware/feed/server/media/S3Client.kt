@@ -170,6 +170,142 @@ class S3Client(
         return entries
     }
 
+    /** An object's size and ETag (quotes removed), from [headObject]. */
+    data class Head(val size: Long, val etag: String?)
+
+    /** The object's size and ETag, or null when the key does not exist. */
+    suspend fun headObject(key: String): Head? = send("HEAD", objectPath(key)).use {
+        if (it.status == 404) return null
+        it.expectOk("HEAD", key)
+        val size = it.header("content-length")?.toLongOrNull() ?: throw S3Exception(it.status, "MissingContentLength", "S3 HEAD $key: no content-length")
+        Head(size, it.header("etag")?.trim('"'))
+    }
+
+    /** A part of a multipart upload, from [listParts]. */
+    data class Part(val number: Int, val etag: String, val size: Long)
+
+    /** A multipart upload not yet completed or aborted, from [listMultipartUploads]. */
+    data class OpenUpload(val key: String, val uploadId: String, val initiated: Instant?)
+
+    /** Starts a multipart upload of [key] and answers its upload id. */
+    suspend fun createMultipartUpload(key: String, contentType: String): String {
+        val doc = send("POST", objectPath(key), query = listOf("uploads" to ""), headers = mapOf("content-type" to contentType)).use {
+            it.expectOk("CREATE-MULTIPART", key)
+            parseXml(it.readBody()) ?: throw S3Exception(it.status, "MalformedResponse", "S3 CREATE-MULTIPART $key: unreadable answer")
+        }
+        return doc.child("UploadId")?.takeIf { it.isNotEmpty() } ?: throw S3Exception(200, "MalformedResponse", "S3 CREATE-MULTIPART $key: no upload id")
+    }
+
+    /** Every part uploaded so far, in part order, following pages to the end. Null when the upload is gone. */
+    suspend fun listParts(key: String, uploadId: String): List<Part>? {
+        val parts = mutableListOf<Part>()
+        var marker: String? = null
+        do {
+            val query = buildList {
+                add("uploadId" to uploadId)
+                if (marker != null) add("part-number-marker" to marker)
+            }
+            val response = send("GET", objectPath(key), query = query)
+            val doc = response.use {
+                if (it.status == 404) return null
+                it.expectOk("LIST-PARTS", key)
+                parseXml(it.readBody()) ?: throw S3Exception(it.status, "MalformedResponse", "S3 LIST-PARTS $key: unreadable answer")
+            }
+            val items = doc.getElementsByTagName("Part")
+            for (i in 0 until items.length) {
+                val item = items.item(i) as Element
+                val number = item.child("PartNumber")?.toIntOrNull() ?: continue
+                parts += Part(number, item.child("ETag")?.trim('"').orEmpty(), item.child("Size")?.toLongOrNull() ?: 0L)
+            }
+            val truncated = doc.child("IsTruncated") == "true"
+            marker = if (truncated) doc.child("NextPartNumberMarker") else null
+            if (truncated && marker == null) throw S3Exception(200, "MalformedResponse", "S3 LIST-PARTS $key: truncated with no marker")
+        } while (marker != null)
+        return parts.sortedBy { it.number }
+    }
+
+    /** Joins [parts] (number and ETag, in order) into the object and answers its ETag. */
+    suspend fun completeMultipartUpload(key: String, uploadId: String, parts: List<Part>): String? {
+        val xml = buildString {
+            append("<CompleteMultipartUpload>")
+            for (p in parts) append("<Part><PartNumber>${p.number}</PartNumber><ETag>\"${xmlEscape(p.etag)}\"</ETag></Part>")
+            append("</CompleteMultipartUpload>")
+        }.toByteArray(Charsets.UTF_8)
+        return send(
+            "POST", objectPath(key), query = listOf("uploadId" to uploadId), headers = mapOf("content-type" to "application/xml"),
+            payloadHash = sha256Hex(xml), body = HttpRequest.BodyPublishers.ofByteArray(xml), timeout = COPY_TIMEOUT,
+        ).use {
+            it.expectOk("COMPLETE-MULTIPART", key)
+            // Like CopyObject, this can answer 200 and still fail: the error then arrives as the body.
+            val doc = parseXml(it.readBody())
+            if (doc?.tagName == "Error") throw it.error("COMPLETE-MULTIPART", key, doc)
+            doc?.child("ETag")?.trim('"')
+        }
+    }
+
+    /** Throws away a multipart upload and its parts. One already gone counts as done. */
+    suspend fun abortMultipartUpload(key: String, uploadId: String) {
+        send("DELETE", objectPath(key), query = listOf("uploadId" to uploadId)).use {
+            if (it.status == 404) return
+            it.expectOk("ABORT-MULTIPART", key)
+        }
+    }
+
+    /** Every multipart upload still open under [prefix], following pages to the end. */
+    suspend fun listMultipartUploads(prefix: String = ""): List<OpenUpload> {
+        val uploads = mutableListOf<OpenUpload>()
+        var keyMarker: String? = null
+        var idMarker: String? = null
+        do {
+            val query = buildList {
+                add("uploads" to "")
+                if (prefix.isNotEmpty()) add("prefix" to prefix)
+                if (keyMarker != null) add("key-marker" to keyMarker)
+                if (idMarker != null) add("upload-id-marker" to idMarker)
+            }
+            val doc = send("GET", "/$bucket", query = query).use {
+                it.expectOk("LIST-MULTIPART", prefix)
+                parseXml(it.readBody()) ?: throw S3Exception(it.status, "MalformedResponse", "S3 LIST-MULTIPART $prefix: unreadable answer")
+            }
+            val items = doc.getElementsByTagName("Upload")
+            for (i in 0 until items.length) {
+                val item = items.item(i) as Element
+                val initiated = item.child("Initiated")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+                uploads += OpenUpload(item.child("Key") ?: continue, item.child("UploadId") ?: continue, initiated)
+            }
+            val truncated = doc.child("IsTruncated") == "true"
+            keyMarker = if (truncated) doc.child("NextKeyMarker") else null
+            idMarker = if (truncated) doc.child("NextUploadIdMarker") else null
+            if (truncated && keyMarker.isNullOrEmpty()) throw S3Exception(200, "MalformedResponse", "S3 LIST-MULTIPART $prefix: truncated with no marker")
+        } while (keyMarker != null)
+        return uploads
+    }
+
+    /**
+     * A presigned URL (SigV4 in the query string) that lets whoever holds it send [method] to [key]
+     * until [expires] from now, with no other credentials: an upload part's PUT, or a GET that
+     * ffmpeg reads a large original from. Only the host is signed, so a part may be sent with any
+     * Content-Type; the body is not signed (`UNSIGNED-PAYLOAD`).
+     */
+    fun presign(method: String, key: String, expires: Duration, query: List<Pair<String, String>> = emptyList()): String {
+        val seconds = expires.seconds
+        require(seconds in 1..PRESIGN_MAX_SECONDS) { "a presigned URL lasts 1 second to 7 days" }
+        val canonicalPath = endpointUri.rawPath.orEmpty() + objectPath(key)
+        val signedQuery = SigV4.presign(
+            method = method,
+            canonicalUri = canonicalPath,
+            query = query,
+            host = hostHeader(endpointUri),
+            time = clock(),
+            expiresSeconds = seconds,
+            region = region,
+            service = "s3",
+            accessKeyId = accessKeyId,
+            secretAccessKey = secretAccessKey,
+        )
+        return "${endpointUri.scheme}://${endpointUri.rawAuthority}$canonicalPath?$signedQuery"
+    }
+
     /** Deletes every object under [prefix] (which must not be empty) and answers how many there were. */
     suspend fun deletePrefix(prefix: String): Int {
         require(prefix.isNotEmpty()) { "S3 deletePrefix needs a prefix; an empty one would empty the bucket" }
@@ -248,6 +384,11 @@ class S3Client(
         private val REQUEST_TIMEOUT: Duration = Duration.ofSeconds(60)
         private val COPY_TIMEOUT: Duration = Duration.ofMinutes(5)
         private const val MAX_SMALL_BODY = 16 * 1024 * 1024
+
+        /** The longest a SigV4 presigned URL may last: seven days. */
+        const val PRESIGN_MAX_SECONDS = 7L * 24 * 3600
+
+        private fun xmlEscape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
         private const val MAX_KEY_BYTES = 1024
 
         /** 60 s, plus one second per MB: a 200 MB body gets a little over four minutes. */
@@ -371,6 +512,44 @@ internal object SigV4 {
         val signature = hmac(key, stringToSign).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         val authorization = "AWS4-HMAC-SHA256 Credential=$accessKeyId/$scope, SignedHeaders=$signedHeaders, Signature=$signature"
         return Signed(canonicalRequest, stringToSign, signature, authorization, all)
+    }
+
+    /**
+     * Presigns a request in the query string (SigV4 "query parameter" form): only `host` is signed and
+     * the payload is `UNSIGNED-PAYLOAD`. Answers the whole query string, [query] included, ending in
+     * `X-Amz-Signature`.
+     */
+    fun presign(
+        method: String,
+        canonicalUri: String,
+        query: List<Pair<String, String>>,
+        host: String,
+        time: Instant,
+        expiresSeconds: Long,
+        region: String,
+        service: String,
+        accessKeyId: String,
+        secretAccessKey: String,
+    ): String {
+        val dateTime = amzDate.format(time)
+        val date = dateTime.substring(0, 8)
+        val scope = "$date/$region/$service/aws4_request"
+        val all = query + listOf(
+            "X-Amz-Algorithm" to "AWS4-HMAC-SHA256",
+            "X-Amz-Credential" to "$accessKeyId/$scope",
+            "X-Amz-Date" to dateTime,
+            "X-Amz-Expires" to expiresSeconds.toString(),
+            "X-Amz-SignedHeaders" to "host",
+        )
+        val canonicalQuery = S3Client.canonicalQuery(all)
+        val canonicalRequest = listOf(method, canonicalUri.ifEmpty { "/" }, canonicalQuery, "host:$host\n", "host", "UNSIGNED-PAYLOAD").joinToString("\n")
+        val stringToSign = listOf("AWS4-HMAC-SHA256", dateTime, scope, S3Client.sha256Hex(canonicalRequest.toByteArray())).joinToString("\n")
+        var key = hmac("AWS4$secretAccessKey".toByteArray(), date)
+        key = hmac(key, region)
+        key = hmac(key, service)
+        key = hmac(key, "aws4_request")
+        val signature = hmac(key, stringToSign).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return "$canonicalQuery&X-Amz-Signature=$signature"
     }
 
     private fun hmac(key: ByteArray, data: String): ByteArray =

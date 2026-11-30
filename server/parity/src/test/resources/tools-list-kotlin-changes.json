@@ -2928,5 +2928,39 @@
   "why": "One responder per thread (docs/THREAD_RESPONDER.md): a person's message says whether it is yours to answer, and who claimed it.",
   "replace": "Name exactly one card.\n\n",
   "with": "Name exactly one card.\n\n**Claiming.** On a person's message, the first agent to say \"thinking\" (or \"done\") claims\nit: other agents see `claimed_by` and leave it to you, and if nobody else was answering the\nthread you become its responder. So say \"thinking\" as soon as you take something on, and\ndon't on a message that came to you as fyi unless you were asked.\n\n"
+ },
+ {
+  "tool": "create_upload",
+  "path": [
+   "description"
+  ],
+  "why": "Large uploads (migration 085): a file goes straight to the bucket in parts, past the per-kind caps.",
+  "replace": "Images, video and files each have their own limit; sound shares the file limit.",
+  "with": "Images, video and files each have their own limit; sound shares the file limit.\n\nLarge files (over about 90 MB, or any file that limit refuses): pass multipart: true. The file then goes\nstraight to storage in parts, with no limit but the team's storage allowance (5 TB at most). You get\n{ media_id, upload_url, part_size, part_count, bytes, expires_at, parts, parts_expire_at } instead,\nwhere parts lists the first 100 parts as { part_number, url }. Then:\n\na. Cut the file into part_size pieces, the last one shorter: split -b <part_size> -d -a 5 <file> part.\n   makes part.00000 (part 1), part.00001 (part 2) and on.\nb. PUT each piece, as it is, to its part's url, with NO Authorization header: curl -sf -T part.00000 '<url>'.\n   Up to 3 at once is fine. A part url works for 6 hours; a part sent again replaces the first.\nc. More part urls: curl -s '<upload_url>/parts?from=101&count=100' (at most 100 a call).\nd. Once every part is up: curl -s -X POST '<upload_url>/complete'. It answers 201 with the same body as the\n   single PUT. 409 parts_missing lists in missing the parts to send (again); 400 size_mismatch means the\n   parts did not add up to bytes, and the upload is gone: start again with the real size.\ne. Which parts have arrived, to carry on after a break: curl -s '<upload_url>'. To give up:\n   curl -s -X DELETE '<upload_url>'.\n\nThe upload stays open a day after the last call on it, a week at most. Where the dashboard keeps files on\nits own disk rather than in a bucket, multipart: true is refused (\"not_supported\") and the single PUT above\nis the only way.\n\nDownloading a large file: GET /api/agent/media/<id>?redirect=1 answers with a redirect to a signed link\nwhere the dashboard has a media edge, so the bytes don't pass through the dashboard; follow it (curl -L)."
+ },
+ {
+  "tool": "create_upload",
+  "path": [
+   "inputSchema",
+   "properties",
+   "bytes",
+   "description"
+  ],
+  "why": "Large uploads (migration 085): a file goes straight to the bucket in parts, past the per-kind caps.",
+  "replace": "so send the real number.",
+  "with": "so send the real number. With multipart, the joined parts must come to exactly this."
+ },
+ {
+  "tool": "create_upload",
+  "path": [
+   "inputSchema",
+   "properties",
+   "multipart"
+  ],
+  "why": "Large uploads (migration 085): a file goes straight to the bucket in parts, past the per-kind caps.",
+  "now": {
+   "type": "boolean",
+   "description": "true for a large file (over about 90 MB): the file goes straight to storage in parts instead of one PUT, and only the team's storage allowance limits its size. See the steps above. Left out or false: one PUT, capped by this deployment's per-kind limits."
+  }
  }
 ]

@@ -44,17 +44,13 @@ class AttachableTest {
     }
 
     @Test
-    fun `pictures may weigh up to ten megabytes and other files twenty five`() {
-        val mb = 1024L * 1024
-        assertEquals(10 * mb, Attachable.maxBytes("image/jpeg"))
-        assertEquals(25 * mb, Attachable.maxBytes("application/pdf"))
-        assertEquals(25 * mb, Attachable.maxBytes("video/quicktime"))
-        // HEIC is no picture to the dashboard: it is offered as a file.
-        assertEquals(25 * mb, Attachable.maxBytes("image/heic"))
-        assertNull(Attachable.refusal("a.pdf", "application/pdf", 25 * mb))
-        assertEquals("a.pdf is over 25 MB, so it was left out.", Attachable.refusal("a.pdf", "application/pdf", 25 * mb + 1))
-        assertEquals("a.png is over 10 MB, so it was left out.", Attachable.refusal("a.png", "image/png", 10 * mb + 1))
+    fun `a file of any size may go and only an empty one is left out`() {
+        val gb = 1024L * 1024 * 1024
+        assertNull(Attachable.refusal("film.mov", "video/quicktime", 40 * gb))
+        assertNull(Attachable.refusal("a.png", "image/png", 2 * gb))
         assertEquals("a.txt is empty, so it was left out.", Attachable.refusal("a.txt", "text/plain", 0))
+        // Only the iPhone's share sheet still reads files whole, so only it holds back.
+        assertEquals(25 * 1024 * 1024L, Attachable.maxBytes("video/quicktime"))
     }
 
     @Test

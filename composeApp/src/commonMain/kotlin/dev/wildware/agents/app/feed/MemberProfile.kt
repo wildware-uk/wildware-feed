@@ -200,12 +200,15 @@ internal fun PictureControls(key: String, hasPicture: Boolean, set: (picture: By
                 onClick = {
                     picker.pick { files ->
                         val image = files.firstOrNull { it.isImage }
+                        // A picture too big to hold in memory is far too big for a profile picture.
+                        val bytes = image?.bytes
                         when {
-                            image != null -> {
+                            bytes != null -> {
                                 busy = "change"
                                 problem = null
-                                set(image.bytes, finished)
+                                set(bytes, finished)
                             }
+                            image != null -> problem = "That picture is too big. Pick a smaller one."
                             files.isNotEmpty() -> problem = "Pick a picture: a PNG, JPEG, WebP or GIF."
                         }
                     }

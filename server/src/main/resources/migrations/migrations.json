@@ -586,5 +586,12 @@
   "file": "084-thread-statuses.sql",
   "rebuildsTables": false,
   "checksum": "9fa9f1837cfc3749288d741c6d1184ffe1eee5a63f650497e86f43a1dbc8df5f"
+ },
+ {
+  "version": 85,
+  "name": "multipart-uploads",
+  "file": "085-multipart-uploads.sql",
+  "rebuildsTables": false,
+  "checksum": "ba6c2ee7654b4f0893e300ea34b84ef2bfc0324e7782ff749bcac50bc540c28d"
  }
 ]

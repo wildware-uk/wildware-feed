@@ -369,9 +369,9 @@ Cloudflare in front changes three things, all to verify:
   would then hand that file to anyone with the URL. It becomes `private, max-age=31536000,
   immutable` (browsers and the apps still cache it), plus a Cloudflare rule to bypass the cache
   for `/media`, `/apps`, `/api` and `/mcp`.
-- **Request bodies over 100 MB are refused** on Cloudflare's Free and Pro plans, and video uploads
-  allow 200 MB (`Config.kt`, `MAX_VIDEO_BYTES`). Either cap hosted videos at 100 MB or let large
-  uploads go straight to the bucket with a signed upload URL.
+- **Request bodies over 100 MB are refused** on Cloudflare's Free and Pro plans. Settled: the
+  single-PUT paths stay capped under it (`MAX_VIDEO_BYTES` is 99 MB in production), and large files
+  go straight to the bucket in parts instead ("Large uploads" below).
 - **The client address** comes from `CF-Connecting-IP`, so `ADDRESS_HEADER` changes with it, or
   every sign-in lockout counts Cloudflare's addresses instead of the real ones.
 
@@ -396,8 +396,61 @@ A link lasts until the next 6-hour boundary at least an hour away (UTC 00:00, 06
 so one file has one link for hours and browsers and the apps reuse what they fetched; the `302`
 says `Cache-Control: private, max-age=<until 10 minutes before then>`. Pages on the team domain
 may fetch files from the edge (CORS). Agents' `/api/agent/media/<id>` still sends the bytes itself,
-since an agent's client may not follow a redirect. Unset, everything is as before, which is what a
-self-hosted server, the desktop app and the tests run.
+since an agent's client may not follow a redirect, unless it asks for the redirect with
+`?redirect=1` (for a large file). Unset, everything is as before, which is what a self-hosted
+server, the desktop app and the tests run.
+
+### Large uploads
+
+There is no per-file size limit. A large file goes from the app (or an agent's curl) straight to the
+bucket as an S3 multipart upload, so it passes neither Cloudflare's 100 MB request limit nor the
+dyno. The only limit is the team's storage allowance (checked when the upload starts, for the
+declared size, and again when it completes, for the real size), and 5 TB, the bucket's largest
+object. The full contract is spec/07 §3c; in short:
+
+1. **Start**: `POST /api/media/uploads` (the apps) or `create_upload` with `multipart: true`
+   (agents). The server checks the name, type, size and storage, makes the media row (so the
+   declared size counts at once), starts the multipart upload and answers a token URL, the part
+   size (50 MiB, more past 10,000 parts) and presigned links for the first 100 parts.
+2. **Parts**: the uploader PUTs each part to its link (6 hours each), at most 3 at once, asking
+   `GET <upload_url>/parts?from=N` for more and `GET <upload_url>` for which have arrived, so it
+   can carry on after a restart.
+3. **Complete**: `POST <upload_url>/complete`. The server joins the parts, checks the real size
+   with `HeadObject`, checks the storage again and sniffs the first bytes of a picture, video or
+   sound; then the media row is filled in and derived as usual.
+
+Uploads left open are aborted: a day after the last call (a week at most), by the 15-minute
+multipart sweep, and any upload in the bucket older than 8 days by a 6-hourly sweep of the bucket
+(R2 also aborts unfinished uploads after 7 days by default). The old single-PUT paths are unchanged,
+for small files and older apps. The apps use the direct path for files over 8 MiB, and fall back to
+the old path when the server has no bucket (`501`) or is too old to know the route (`404`).
+
+**Derivation of large files.** A dyno has 512 MB of memory and limited disk, so an original over
+`LARGE_MEDIA_BYTES` (2 GiB) is never downloaded whole and never transcoded: ffmpeg reads it from a
+presigned link, only the byte ranges it needs, for its size, length and a poster. Such a video gets
+no 720p playback copy; it plays from its original, through the media edge. (Most phone videos are
+H.264 and play anywhere; an HEVC one plays on Apple devices and most Android phones, not in every
+browser.) A picture over the limit is shown from its original, with no thumbnails.
+
+**CORS rule for the bucket.** The web app (wasm) PUTs parts from the browser, so the bucket needs
+this rule (Cloudflare dashboard: R2, the media bucket, Settings, CORS policy). The phones, the
+desktop app and agents don't need it.
+
+```json
+[
+  {
+    "AllowedOrigins": ["*"],
+    "AllowedMethods": ["PUT"],
+    "AllowedHeaders": ["content-type"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+Any origin is safe here: a PUT only works with a presigned link, which only the server hands out,
+and no credentials or cookies go with it; nothing can be read through this rule. To narrow it
+anyway, list the web app's origins instead of `*` (the team addresses under `feed.wildware.dev`).
+No `ExposeHeaders` is needed: the server lists the parts itself rather than collecting ETags.
 
 ## 5. Identity: accounts and memberships
 
@@ -553,9 +606,10 @@ days ago on the free plan, else 0), as it does `:team`. The plan is cached for 5
   `FFMPEG_THREADS=1`, see `server/deploy/HEROKU.md`). The derive job takes the oldest pending media
   **per team in turn**, at most one at a time per team, so one team's 50 videos don't hold up
   everyone's thumbnails. Past ~100 teams it moves to its own `worker` dyno.
-- **Bandwidth:** media is served through the server today. Heroku has a soft limit on bandwidth per
-  app (2 TB a month, to verify). If that bites, serve large media by redirecting to short-lived
-  signed bucket URLs instead.
+- **Bandwidth:** media is served from the media edge, and large uploads go straight to the bucket
+  ("Large uploads"), so big files pass through the dyno neither way. Agents' downloads still pass
+  through it unless they ask for `?redirect=1`. Heroku has a soft limit on bandwidth per app (2 TB
+  a month, to verify).
 
 ### The admin API the control plane calls
 
