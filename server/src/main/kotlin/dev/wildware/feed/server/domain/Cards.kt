@@ -128,13 +128,15 @@ class Cards(private val feed: Feed) {
         if (state !in ACK_STATES) throw invalid("state must be one of: ${ACK_STATES.joinToString(", ")}")
         db.one("SELECT id FROM agents WHERE team_id = :team AND id = ?", agentId) { it.getString(1) } ?: throw notFound("no such agent: $agentId")
         resolve(card)
+        // A first claim decides who answers a thread nothing else did (docs/THREAD_RESPONDER.md).
+        val claimed = if (card.kind == "message" && state in CLAIMS) feed.messages.find(card.id) else null
         val now = feed.now()
-        db.update(
+        ResponderEvents(feed).aroundClaim(claimed) { db.update(
             "INSERT INTO acknowledgements (team_id, id, agent_id, ${card.anchor}, state, created_at, updated_at) VALUES (:team, ?, ?, ?, ?, ?, ?) " +
                 "ON CONFLICT (agent_id, ${card.anchor}) WHERE ${card.anchor} IS NOT NULL " +
                 "DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at",
             Ulid.next(), agentId, card.id, state, now, now,
-        )
+        ) }
         val ack = db.one(
             "SELECT ${Rows.ACK} FROM acknowledgements WHERE team_id = :team AND agent_id = ? AND ${card.anchor} = ?", agentId, card.id,
         ) { AckRow(Rows.ack(it)) }!!
@@ -193,6 +195,8 @@ class Cards(private val feed: Feed) {
     companion object {
         val STATUSES = listOf("todo", "in_progress", "blocked", "done", "cancelled")
         val ACK_STATES = listOf("thinking", "read", "done")
+        /** The acknowledgements that claim a person's message (docs/THREAD_RESPONDER.md). */
+        private val CLAIMS = listOf("thinking", "done")
         private val WORKABLE = listOf("update", "message")
         const val WORK_SUMMARY_CHARS = 240
 

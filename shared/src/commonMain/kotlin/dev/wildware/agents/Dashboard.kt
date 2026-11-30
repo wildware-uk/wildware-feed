@@ -91,6 +91,8 @@ sealed interface FeedCard {
     val apps: List<AppView>
     /** Each agent's live status on its thread, newest first (docs/THREAD_STATUS.md). */
     val statuses: List<ThreadStatusView>
+    /** Who answers its thread and who else takes part (docs/THREAD_RESPONDER.md); null until a read says. */
+    val responder: ResponderView?
 }
 
 data class UpdateCard(
@@ -106,6 +108,7 @@ data class UpdateCard(
     override val fields: List<CardFieldView>,
     override val apps: List<AppView>,
     override val statuses: List<ThreadStatusView> = emptyList(),
+    override val responder: ResponderView? = null,
 ) : FeedCard {
     override val id get() = update.id
     override val card get() = CardRef(CardKinds.Update, update.id)
@@ -127,6 +130,7 @@ data class PostCard(
     override val fields: List<CardFieldView>,
     override val apps: List<AppView>,
     override val statuses: List<ThreadStatusView> = emptyList(),
+    override val responder: ResponderView? = null,
 ) : FeedCard {
     override val id get() = post.message.id
     override val card get() = CardRef(CardKinds.Message, post.message.id)
@@ -150,6 +154,8 @@ data class RequestCard(
     val fields: List<CardFieldView>,
     /** Each agent's live status on the question's thread, newest first. */
     val statuses: List<ThreadStatusView> = emptyList(),
+    /** Who answers the question's discussion (docs/THREAD_RESPONDER.md). */
+    val responder: ResponderView? = null,
 ) {
     val id: String get() = request.id
     val card: CardRef get() = CardRef(CardKinds.Request, request.id)
@@ -248,7 +254,9 @@ class Dashboard internal constructor(
     val stream: LiveStream = streamFactory(confined)
     val status: StateFlow<StreamStatus> get() = stream.status
 
-    private val requests = RequestsReader(client, confined, ::changed).also { it.cache = cache }
+    /** Who answers each thread, from every read and `thread.responder` (docs/THREAD_RESPONDER.md). */
+    internal val responders = ThreadResponders()
+    private val requests = RequestsReader(client, confined, ::changed).also { it.cache = cache; it.responders = responders }
     private val presence = PresenceReader(client, confined, ::changed).also { it.cache = cache }
     private val bell = NotificationsReader(client, confined, ::changed)
     private val joining = PairingsReader(client, confined, ::changed)
@@ -655,6 +663,7 @@ class Dashboard internal constructor(
         joining.receive(event)
         follows.receive(event)
         statuses.receive(event)
+        if (responders.receive(event)) changed()
         blocks.receive(event)
         feeds.values.toList().forEach { it.receive(event) }
     }
@@ -694,7 +703,7 @@ class Dashboard internal constructor(
         val onlineIds = onlineAgents.mapTo(HashSet()) { it.agentId }
         fun withBlocks(request: RequestView) = request.copy(blocks = blocks.on(CardRef(CardKinds.Request, request.id), request.blocks))
         val context = FeedContext(
-            names, projectsById, sending, onlineIds, readMarks, requests.items.map(::withBlocks), requests.answered.map(::withBlocks), blocks::on, statuses::on,
+            names, projectsById, sending, onlineIds, readMarks, requests.items.map(::withBlocks), requests.answered.map(::withBlocks), blocks::on, statuses::on, responders::on,
         )
         mutableWaiting.value = context.requests.map { context.requestCard(it, everything) }
         open.forEach { it.publish(context, stream.status.value, requests.loading) }
@@ -764,6 +773,8 @@ internal class FeedContext(
     val blocks: (CardRef, List<BlockView>) -> List<BlockView> = { _, read -> read },
     /** Each agent's live status on the thread a card starts ([ThreadStatusesReader]). */
     val statuses: (CardRef) -> List<ThreadStatusView> = { emptyList() },
+    /** Who answers the thread a card starts ([ThreadResponders]). */
+    val responders: (CardRef) -> ResponderView? = { null },
 ) {
     fun agentName(agentId: String): String = names[agentId] ?: "Removed agent"
 
@@ -788,6 +799,7 @@ internal class FeedContext(
             tags = feed.tagsOn(ref),
             fields = feed.fieldsOn(ref),
             statuses = statuses(ref),
+            responder = responders(ref),
         )
     }
 }
@@ -807,6 +819,8 @@ class Feed internal constructor(
     init {
         timeline.cache = dashboard.cache
         threads.cache = dashboard.cache
+        timeline.responders = dashboard.responders
+        threads.responders = dashboard.responders
     }
 
     private val mutableState = MutableStateFlow(FeedState.empty(projectSlug))
@@ -877,6 +891,7 @@ class Feed internal constructor(
         val read = client.thread(id) ?: return@withContext null
         aloneId = read.card.id
         aloneRead = read
+        dashboard.responders.merge(read.thread.seq, read.thread.responders)
         dashboard.changed()
         read.card.id
     }
@@ -930,6 +945,7 @@ class Feed internal constructor(
                         // Gone, or hidden from here now: it closes.
                         if (found == null) aloneId = null
                         aloneRead = found
+                        found?.let { dashboard.responders.merge(it.thread.seq, it.thread.responders) }
                         dashboard.changed()
                     }
                 } while (aloneStale)
@@ -995,6 +1011,7 @@ class Feed internal constructor(
                     fields = fields,
                     apps = apps,
                     statuses = context.statuses(ref),
+                    responder = context.responders(ref),
                 )
             }
             CardKinds.Message -> {
@@ -1012,6 +1029,7 @@ class Feed internal constructor(
                     fields = fields,
                     apps = apps,
                     statuses = context.statuses(ref),
+                    responder = context.responders(ref),
                 )
             }
             else -> null
@@ -1188,6 +1206,7 @@ class Feed internal constructor(
                 fields = fieldsOn(ref),
                 apps = appsOn(ref),
                 statuses = context.statuses(ref),
+                responder = context.responders(ref),
             )
         }
         val postCards = index.posts.map { post ->
@@ -1204,6 +1223,7 @@ class Feed internal constructor(
                 fields = fieldsOn(ref),
                 apps = appsOn(ref),
                 statuses = context.statuses(ref),
+                responder = context.responders(ref),
             )
         }
         val all: List<FeedCard> = updateCards + postCards

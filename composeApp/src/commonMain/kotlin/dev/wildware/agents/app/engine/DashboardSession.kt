@@ -1314,6 +1314,11 @@ class DashboardSession(
             is FeedEvent.AssignCard -> assign.open(CardRef(event.kind, event.id), event.title)
             is FeedEvent.SaveAssignees -> assign.save(event.principals)
             is FeedEvent.CloseAssign -> assign.close()
+            is FeedEvent.HandOver -> cardRef(event.targetId)?.takeIf { it.kind != CardKinds.Request }?.let { card ->
+                val item = state.value.item(event.targetId) as? dev.wildware.agents.app.feed.Threaded
+                assign.open(card, item?.title.orEmpty(), handOver = true, current = item?.handler?.agent?.id?.let { "agent:$it" })
+            }
+            is FeedEvent.HandTo -> assign.handTo(event.principal)
             is FeedEvent.Pin -> cardRef(event.targetId)?.let { actions.pin(it, event.pinned) }
             is FeedEvent.SetField -> cardRef(event.targetId)?.let { actions.setField(it, event.name, event.value) }
             is FeedEvent.OpenThread -> dashboard.markRead(event.cardId)

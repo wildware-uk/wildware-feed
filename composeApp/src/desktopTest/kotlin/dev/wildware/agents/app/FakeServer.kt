@@ -76,6 +76,8 @@ class FakeServer {
         """{"principal":"member:founder","kind":"person","id":"founder","name":"Shaun","handle":"shaun","canRead":true},""" +
         """{"principal":"agent:a1","kind":"agent","id":"a1","name":"forge","canRead":true},""" +
         """{"principal":"agent:a2","kind":"agent","id":"a2","name":"lumen","canRead":false}],"max":5}"""
+    /** Who answers each thread, as the snapshot ends with it (docs/THREAD_RESPONDER.md). */
+    var responders = listOf<dev.wildware.agents.ResponderView>()
     /** Questions answered lately, as a team's `GET /api/snapshot/requests` lists them (migration 055). */
     var answered = listOf<RequestView>()
     /** `GET /api/me` and `GET /api/people`; null answers 404, a server from before teams. */
@@ -278,6 +280,7 @@ class FakeServer {
                     tags = emptyList(), cardTags = emptyList(), cardFields = emptyList(), cardApps = emptyList(),
                     updates = UpdatesPage(updates.filter { slug == null || it.projectId == projectId }, if (hasMore) "1" else null, hasMore),
                     agentNames = agentNames,
+                    responders = responders,
                 )))
             }
             "/api/snapshot/updates" -> ok(json.encodeToString(FeedSnapshot.serializer(), FeedSnapshot(seq = seq, updates = UpdatesPage(emptyList(), null, false))))

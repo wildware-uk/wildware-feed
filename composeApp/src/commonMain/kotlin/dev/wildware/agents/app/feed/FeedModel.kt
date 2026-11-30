@@ -504,6 +504,18 @@ data class LiveStatus(
     val updatedDetail: String = "",
 )
 
+/**
+ * Who handles a thread (docs/THREAD_RESPONDER.md): the one agent expected to answer it, and the
+ * other agents taking part. [agent] is null when no agent has it yet.
+ */
+@Immutable
+data class ThreadHandler(
+    val agent: Agent?,
+    val others: List<Agent> = emptyList(),
+    /** It can be handed to another agent here: an update or a post can, a question can't. */
+    val canHandOver: Boolean = true,
+)
+
 /** A card that can have a thread under it. */
 sealed interface Threaded : FeedItem {
     val title: String
@@ -514,6 +526,8 @@ sealed interface Threaded : FeedItem {
     val pinned: Boolean
     /** Each agent's live status on the thread, newest first. */
     val statuses: List<LiveStatus>
+    /** Who handles the thread; null until the dashboard says. */
+    val handler: ThreadHandler?
 }
 
 sealed interface FeedItem {
@@ -566,6 +580,7 @@ sealed interface FeedItem {
         /** Pull requests an agent linked, drawn as chips with their CI and reviews (server migration 080). */
         val prs: List<dev.wildware.agents.PrView> = emptyList(),
         override val statuses: List<LiveStatus> = emptyList(),
+        override val handler: ThreadHandler? = null,
     ) : Threaded {
         override val starter: Author get() = Author.AgentAuthor(agent)
     }
@@ -637,6 +652,7 @@ sealed interface FeedItem {
         /** Blocks drawn on the question: a checklist to tick, a diff to decide on, a poll. */
         val blocks: List<CardBlock> = emptyList(),
         override val statuses: List<LiveStatus> = emptyList(),
+        override val handler: ThreadHandler? = null,
     ) : Threaded {
         /** Still waiting on someone: it has controls, and sits under "Waiting on you". */
         val waiting: Boolean get() = answered == null
@@ -712,6 +728,7 @@ sealed interface FeedItem {
         /** Buttons or a small form the agent put on it; a tap is your reply under it. Null for none. */
         val quickReplies: QuickReplies? = null,
         override val statuses: List<LiveStatus> = emptyList(),
+        override val handler: ThreadHandler? = null,
     ) : Threaded {
         override val title: String get() = body.lineSequence().first().take(120)
         override val starter: Author get() = author

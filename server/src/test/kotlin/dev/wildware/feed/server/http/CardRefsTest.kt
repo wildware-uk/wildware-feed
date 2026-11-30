@@ -156,7 +156,8 @@ class CardRefsTest {
         val message = posted.o("message").s("id")!!
 
         val snapshot = read(c.key, "/api/snapshot")
-        assertEquals(listOf("messageRefs", "messageBlocks", "messageSecrets"), snapshot.keys.toList().takeLast(3))
+        // Then who answers each thread, last (docs/THREAD_RESPONDER.md).
+        assertEquals(listOf("messageRefs", "messageBlocks", "messageSecrets", "responders"), snapshot.keys.toList().takeLast(4))
         val onMessage = snapshot.o("messageRefs").a(message)
         assertEquals(listOf(question, update, first), onMessage.map { it.jsonObject.s("id") })
         assertEquals("Release 1.2", onMessage.o(1).s("title"))
@@ -164,7 +165,7 @@ class CardRefsTest {
         assertEquals(setOf(message), snapshot.o("messageRefs").keys, "only messages that point at something")
 
         val thread = read(c.key, "/api/messages?update=$update")
-        assertEquals(listOf("refs", "blocks", "secrets"), thread.keys.toList().takeLast(3))
+        assertEquals(listOf("refs", "blocks", "secrets", "responders"), thread.keys.toList().takeLast(4))
         assertEquals(3, thread.o("refs").a(message).size)
 
         val later = c.ok("post_update", buildJsonObject { put("channel", "web"); put("body", "Follow-up"); put("refs", refs("message" to message)) })

@@ -774,6 +774,8 @@ fun PhoneThreadScreen(ui: FeedUi, item: Threaded, widthPx: Float, safeArea: Safe
                 Column(Modifier.closesComposer(ui).keepsBelowStill(scroll, writing)) {
                     Spacer(Modifier.height(8.dp))
                     // Each agent's live status, pinned above the card.
+                    // Who handles it, pinned above the card.
+                    ThreadHandlerHeader(item, Modifier.padding(bottom = 6.dp))
                     PinnedStatuses(item, Modifier.padding(bottom = 8.dp))
                     // Lit while it is open to edit in the box below.
                     CompositionLocalProvider(LocalLit provides (ui.boxEditing == item.id)) {

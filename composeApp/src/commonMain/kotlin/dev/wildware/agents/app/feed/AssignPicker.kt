@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -86,6 +87,10 @@ data class AssignState(
     val assigned: List<Assignee> = emptyList(),
     val candidates: List<Assignee> = emptyList(),
     val problem: String? = null,
+    /** The short list that hands the thread to one agent, instead of the full picker (docs/THREAD_RESPONDER.md). */
+    val handOver: Boolean = false,
+    /** The agent handling the thread now, as `agent:<id>`: marked in the hand-over list. */
+    val current: String? = null,
 )
 
 /** How [a] is drawn: an agent in its colour, a person in theirs. */
@@ -130,7 +135,7 @@ fun AssigneeAvatars(assignees: List<Assignee>, modifier: Modifier = Modifier, si
 @Composable
 fun AssignPickerHost(ui: FeedUi, safeArea: SafeArea) {
     val open by remember(ui) { derivedStateOf { ui.state.assign } }
-    open?.let { AssignPicker(ui, it, safeArea) }
+    open?.let { if (it.handOver) HandOverPicker(ui, it, safeArea) else AssignPicker(ui, it, safeArea) }
 }
 
 /**
@@ -140,7 +145,6 @@ fun AssignPickerHost(ui: FeedUi, safeArea: SafeArea) {
 @Composable
 fun AssignPicker(ui: FeedUi, state: AssignState, safeArea: SafeArea) {
     val colors = AgentTheme.colors
-    val shape = AgentTheme.shapes.large
     val close = { ui.emit(FeedEvent.CloseAssign) }
     val chosen = remember(state.id, state.loaded) { mutableStateListOf<String>().apply { addAll(state.assigned.map { it.principal }) } }
     val query = rememberTextFieldState()
@@ -151,6 +155,69 @@ fun AssignPicker(ui: FeedUi, state: AssignState, safeArea: SafeArea) {
         words.isEmpty() || c.name.lowercase().contains(words) || c.handle?.lowercase()?.contains(words) == true
     }
     val save = { if (!state.saving) ui.emit(FeedEvent.SaveAssignees(chosen.toList())) }
+    PickerPanel("Assign", safeArea, close) {
+        Text("Assign", Modifier.padding(horizontal = 16.dp).semantics { heading() }, color = colors.text, style = AgentTheme.type.label)
+        MetaText(state.title, Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+        TextInput(
+            query, label = "Search people and agents", placeholder = "Search people and agents",
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth().focusRequester(focus),
+            onSubmit = save,
+        )
+        when {
+            !state.loaded -> MetaText("Loading…", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            shownList.isEmpty() -> MetaText("Nobody matches.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        }
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+            items(shownList, key = { it.principal }) { c ->
+                val on = c.principal in chosen
+                val full = !on && chosen.size >= state.max
+                val can = c.canRead && !full
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics { selected = on }
+                        .then(
+                            // Spoken as what a press does: "Assign forge", "Unassign forge".
+                            if (can || on) Modifier.pressable(if (on) "Unassign ${c.name}" else "Assign ${c.name}", AgentTheme.shapes.small, role = Role.Checkbox) {
+                                if (on) chosen.remove(c.principal) else chosen.add(c.principal)
+                            } else Modifier.alpha(0.5f),
+                        )
+                        .semantics { testTag = "assign-${c.name}" }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Avatar(assigneeAuthor(c), 24.dp)
+                    Column(Modifier.padding(start = 10.dp).weight(1f)) {
+                        Text(c.name, color = colors.text, style = AgentTheme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        MetaText(
+                            when {
+                                !c.canRead -> "Can't read this channel"
+                                c.isAgent -> "Agent"
+                                else -> c.handle?.let { "@$it" } ?: "Person"
+                            },
+                        )
+                    }
+                    if (on) Icon(Icons.Check, null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+        state.problem?.let { MetaText(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = colors.error) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            MetaText(if (chosen.isEmpty()) "Nobody assigned" else "${chosen.size} of ${state.max}", Modifier.weight(1f))
+            PickerButton("Cancel", primary = false, onClick = close)
+            PickerButton(if (state.saving) "Saving…" else "Save", primary = true, onClick = save)
+        }
+    }
+}
+
+/**
+ * The frame both pickers share: a dimmed screen that closes it on a tap, and a raised panel near the
+ * top holding [content]. Escape closes it too.
+ */
+@Composable
+internal fun PickerPanel(paneTitle: String, safeArea: SafeArea, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val colors = AgentTheme.colors
+    val shape = AgentTheme.shapes.large
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -168,7 +235,7 @@ fun AssignPicker(ui: FeedUi, state: AssignState, safeArea: SafeArea) {
                 .clip(shape)
                 .background(colors.surfaceRaised)
                 .border(1.dp, colors.borderStrong, shape)
-                .semantics { paneTitle = "Assign" }
+                .semantics { this.paneTitle = paneTitle }
                 .onPreviewKeyEvent { e ->
                     when {
                         e.type != KeyEventType.KeyDown -> false
@@ -177,64 +244,13 @@ fun AssignPicker(ui: FeedUi, state: AssignState, safeArea: SafeArea) {
                     }
                 }
                 .padding(vertical = 8.dp),
-        ) {
-            Text("Assign", Modifier.padding(horizontal = 16.dp).semantics { heading() }, color = colors.text, style = AgentTheme.type.label)
-            MetaText(state.title, Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
-            TextInput(
-                query, label = "Search people and agents", placeholder = "Search people and agents",
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth().focusRequester(focus),
-                onSubmit = save,
-            )
-            when {
-                !state.loaded -> MetaText("Loading…", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                shownList.isEmpty() -> MetaText("Nobody matches.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
-                items(shownList, key = { it.principal }) { c ->
-                    val on = c.principal in chosen
-                    val full = !on && chosen.size >= state.max
-                    val can = c.canRead && !full
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .semantics { selected = on }
-                            .then(
-                                // Spoken as what a press does: "Assign forge", "Unassign forge".
-                                if (can || on) Modifier.pressable(if (on) "Unassign ${c.name}" else "Assign ${c.name}", AgentTheme.shapes.small, role = Role.Checkbox) {
-                                    if (on) chosen.remove(c.principal) else chosen.add(c.principal)
-                                } else Modifier.alpha(0.5f),
-                            )
-                            .semantics { testTag = "assign-${c.name}" }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Avatar(assigneeAuthor(c), 24.dp)
-                        Column(Modifier.padding(start = 10.dp).weight(1f)) {
-                            Text(c.name, color = colors.text, style = AgentTheme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            MetaText(
-                                when {
-                                    !c.canRead -> "Can't read this channel"
-                                    c.isAgent -> "Agent"
-                                    else -> c.handle?.let { "@$it" } ?: "Person"
-                                },
-                            )
-                        }
-                        if (on) Icon(Icons.Check, null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-            state.problem?.let { MetaText(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = colors.error) }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                MetaText(if (chosen.isEmpty()) "Nobody assigned" else "${chosen.size} of ${state.max}", Modifier.weight(1f))
-                PickerButton("Cancel", primary = false, onClick = close)
-                PickerButton(if (state.saving) "Saving…" else "Save", primary = true, onClick = save)
-            }
-        }
+            content = content,
+        )
     }
 }
 
 @Composable
-private fun PickerButton(label: String, primary: Boolean, onClick: () -> Unit) {
+internal fun PickerButton(label: String, primary: Boolean, onClick: () -> Unit) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.small
     Text(

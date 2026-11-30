@@ -216,6 +216,10 @@ sealed interface FeedEvent {
     data class SaveAssignees(val principals: List<String>) : FeedEvent
     /** The picker closes without saving. */
     data object CloseAssign : FeedEvent
+    /** The handler chip or the thread's "Handled by" line: the short list of agents to hand it to opens. */
+    data class HandOver(val targetId: String) : FeedEvent
+    /** Hand the open card's thread to this agent (`agent:<id>`): it becomes the card's agent assignee. */
+    data class HandTo(val principal: String) : FeedEvent
     /** Save which alerts this device gets; null is every alert. */
     data class SetAlertPrefs(val prefs: AlertPrefs?) : FeedEvent
     /** Read how long the dashboard keeps media again, after a read that failed. */

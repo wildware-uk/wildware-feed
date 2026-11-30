@@ -136,6 +136,9 @@ class Assignees(private val feed: Feed) {
             return@op Change(card, now, emptyList(), emptyList(), null, row.status)
         }
 
+        // Who answers the thread may change (docs/THREAD_RESPONDER.md): looked at before and after.
+        val responder = ResponderEvents(feed).watch(runCatching { Subscriptions(db, feed.clock).threadAt(card).first }.getOrNull(), row.projectId)
+
         // Assigning makes it work, if it was not yet.
         val status = if (added.isNotEmpty() && row.status == null) feed.cards.setStatus(card, "todo") else row.status
 
@@ -182,6 +185,7 @@ class Assignees(private val feed: Feed) {
             put("removed", JsonArray(removed.map { JsonPrimitive(it.principal) }))
         })
         feed.cards.find(card)?.let { feed.cards.announce(card, it) }
+        responder.done()
         Change(card, result, added, removed, line?.id, status)
     }
 

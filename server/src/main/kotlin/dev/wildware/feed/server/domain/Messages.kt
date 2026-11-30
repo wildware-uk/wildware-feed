@@ -191,7 +191,8 @@ class Messages(private val feed: Feed) {
             return@op sentAlready(person, sendKey) ?: if (input.replyFor != null) throw conflict(QuickReplies.ANSWERED) else throw IllegalStateException("message $id was not stored")
         }
         val message = find(id)!!
-        followed(subscriptions.afterPost(message, Mentions.record(db, message.id, message.body, message.author, feed.now()), Mentions.mentionedPeople(db, message.body)))
+        val mentioned = Mentions.record(db, message.id, message.body, message.author, feed.now())
+        followed(subscriptions.afterPost(message, mentioned, Mentions.mentionedPeople(db, message.body)))
 
         val agentId = if (author.startsWith(AGENT_PREFIX)) author.removePrefix(AGENT_PREFIX).ifEmpty { null } else null
         if (mediaIds.isNotEmpty()) FeedAttachments.attachMedia(db, mediaIds, "message_id", id, "author", author)
@@ -208,6 +209,8 @@ class Messages(private val feed: Feed) {
             threadKeys(message)
             message.json["userId"]?.let { put("userId", it) }
         })
+        // After message.created: a hand-over or a first reply may change who answers the thread.
+        ResponderEvents(feed).afterPost(message, mentioned)
         message
     }
 
