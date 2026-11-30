@@ -56,27 +56,42 @@ internal fun names(all: List<String>): String = when (all.size) {
 }
 
 /**
- * The card's line under its header: the agent handling its thread as a small chip, then the newest
- * live status. Nothing at all when there is neither. A tap on the chip opens the hand-over list.
+ * Whether a card in the feed shows its handler chip. Not when the agent that wrote it handles it:
+ * the header already names it. Yes when another agent does, and on a person's post no agent has
+ * yet ("No agent yet"), so that is plain on the card too. The thread's header always says.
+ */
+internal fun cardShowsHandler(item: Threaded): Boolean {
+    val handler = item.handler ?: return false
+    val author = (item.starter as? Author.AgentAuthor)?.agent?.id
+    return when (val agent = handler.agent) {
+        null -> author == null && handler.canHandOver
+        else -> agent.id != author
+    }
+}
+
+/**
+ * The card's line under its header: who handles its thread as a small chip (see
+ * [cardShowsHandler]), then the newest live status. Nothing at all when there is neither. A tap on
+ * the chip opens the hand-over list.
  */
 @Composable
 internal fun CardHandlerLine(item: Threaded, modifier: Modifier = Modifier) {
-    val agent = item.handler?.agent
-    if (agent == null && item.statuses.isEmpty()) return
+    val chip = cardShowsHandler(item)
+    if (!chip && item.statuses.isEmpty()) return
     val ui = LocalFeedUi.current
     val handOver = remember(ui, item.id) { { ui?.emit(FeedEvent.HandOver(item.id)); Unit } }
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        item.handler?.takeIf { agent != null }?.let { h ->
+        item.handler?.takeIf { chip }?.let { h ->
             HandlerChip(h, onClick = handOver.takeIf { h.canHandOver && ui != null }, Modifier.padding(end = 8.dp))
         }
         CardStatusLine(item.statuses, Modifier.weight(1f))
     }
 }
 
-/** The agent handling a thread: its avatar and name in a quiet outlined pill. */
+/** The agent handling a thread: its avatar and name in a quiet outlined pill; "No agent yet" when none does. */
 @Composable
 internal fun HandlerChip(handler: ThreadHandler, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
-    val agent = handler.agent ?: return
+    val agent = handler.agent
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.pill
     val spoken = handlerSpoken(handler)
@@ -91,13 +106,13 @@ internal fun HandlerChip(handler: ThreadHandler, onClick: (() -> Unit)?, modifie
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            Modifier.clip(shape).border(1.dp, colors.border, shape).padding(start = 3.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+            Modifier.clip(shape).border(1.dp, colors.border, shape).padding(start = if (agent != null) 3.dp else 8.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Avatar(Author.AgentAuthor(agent), 16.dp, Modifier.clearAndSetSemantics { })
+            if (agent != null) Avatar(Author.AgentAuthor(agent), 16.dp, Modifier.clearAndSetSemantics { })
             Text(
-                agent.name,
-                Modifier.padding(start = 5.dp).clearAndSetSemantics { },
+                agent?.name ?: "No agent yet",
+                Modifier.padding(start = if (agent != null) 5.dp else 0.dp).clearAndSetSemantics { },
                 color = colors.textMuted,
                 style = AgentTheme.type.label,
                 maxLines = 1,
