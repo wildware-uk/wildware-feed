@@ -11,5 +11,5 @@ plugins {
 // Ktor's web client pulls ws 8.20.1 into the wasm build, and that release has a known HIGH
 // advisory (GHSA-96hv-2xvq-fx4p). Pin the fixed release until Ktor ships with it.
 plugins.withType<org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnPlugin> {
-    the<org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnRootExtension>().resolution("ws", "8.21.0")
+    the<org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnRootExtension>().resolution("ws", "8.23.0")
 }
