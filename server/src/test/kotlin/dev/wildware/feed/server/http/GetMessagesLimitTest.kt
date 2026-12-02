@@ -5,6 +5,7 @@ import dev.wildware.feed.server.Config
 import dev.wildware.feed.server.db.Database
 import dev.wildware.feed.server.domain.Agents
 import dev.wildware.feed.server.domain.Messages
+import dev.wildware.feed.server.domain.Updates
 import dev.wildware.feed.server.domain.feed
 import dev.wildware.feed.server.mcp.Attachments
 import dev.wildware.feed.server.media.Chunks
@@ -122,6 +123,72 @@ class GetMessagesLimitTest {
             assertEquals(1, tool(app, alpha, "get_messages", "mark_read" to false, "include_images" to true).imageBlocks().size)
             assertEquals(emptyList(), tool(app, alpha, "get_messages", "message_id" to post.id).imageBlocks())
             assertEquals(1, tool(app, alpha, "get_messages", "message_id" to post.id, "include_images" to true).imageBlocks().size)
+        } finally {
+            app.close()
+        }
+    }
+
+    private fun JsonObject.earlier() = structured["earlier"]!!.s.toInt()
+
+    @Test
+    fun `a thread read gives the newest replies, oldest first, and says how many older ones are left out`() {
+        val app = App(config, Database.memory())
+        try {
+            val (alpha, _) = app.agents.mint("alpha")
+            app.feed.projects.create("Web", null, null)
+            tool(app, alpha, "subscribe", "channel" to "web")
+            val update = app.feed.updates.post(Updates.Post(project = "web", agentId = alpha.id, body = "the card"))
+            val post = app.feed.messages.post(Messages.Post(author = Messages.HUMAN, body = "root", project = "web"))
+            val request = app.requests.create(alpha.id, dev.wildware.feed.server.domain.NewRequest(kind = "confirm", question = "Ship it?", project = "web")).first
+            val requestId = request.json["id"]!!.jsonPrimitive.content
+            repeat(20) {
+                app.feed.messages.post(Messages.Post(author = Messages.HUMAN, body = "u$it", updateId = update.id))
+                app.feed.messages.post(Messages.Post(author = Messages.HUMAN, body = "m$it", replyTo = post.id, project = "web"))
+                app.feed.messages.post(Messages.Post(author = Messages.HUMAN, body = "r$it", requestId = requestId))
+            }
+            val newest = listOf("17", "18", "19")
+
+            val byUpdate = tool(app, alpha, "get_messages", "update_id" to update.id, "limit" to 3)
+            assertEquals(newest.map { "u$it" }, byUpdate.bodies())
+            assertEquals(17, byUpdate.earlier())
+
+            // A feed post keeps its first line (the post itself) on top of the newest replies.
+            val byMessage = tool(app, alpha, "get_messages", "message_id" to post.id, "limit" to 3)
+            assertEquals(listOf("root") + newest.map { "m$it" }, byMessage.bodies())
+            assertEquals(17, byMessage.earlier())
+
+            val byRequest = tool(app, alpha, "get_messages", "request_id" to requestId, "limit" to 3)
+            assertEquals(newest.map { "r$it" }, byRequest.bodies())
+            assertEquals(17, byRequest.earlier())
+
+            // No limit: ten, the newest ten.
+            val dflt = tool(app, alpha, "get_messages", "update_id" to update.id)
+            assertEquals((10 until 20).map { "u$it" }, dflt.bodies())
+            assertEquals(10, dflt.earlier())
+        } finally {
+            app.close()
+        }
+    }
+
+    @Test
+    fun `a channel read stays in its channel, and what it left out is still unread`() {
+        val app = App(config, Database.memory())
+        try {
+            val (alpha, _) = app.agents.mint("alpha")
+            app.feed.projects.create("Web", null, null)
+            app.feed.projects.create("Ops", null, null)
+            tool(app, alpha, "subscribe", "channel" to "web")
+            tool(app, alpha, "subscribe", "channel" to "ops")
+            app.feed.messages.post(Messages.Post(author = Messages.HUMAN, body = "web one", project = "web"))
+            app.feed.messages.post(Messages.Post(author = Messages.HUMAN, body = "ops mention @alpha", project = "ops"))
+            app.feed.messages.post(Messages.Post(author = Messages.HUMAN, body = "ops plain", project = "ops"))
+            app.feed.messages.post(Messages.Post(author = Messages.HUMAN, body = "web two", project = "web"))
+
+            val web = tool(app, alpha, "get_messages", "channel" to "web", "limit" to 8)
+            assertEquals(listOf("web one", "web two"), web.bodies())
+
+            // The other channel's lines were not handed over, so they are still waiting.
+            assertEquals(listOf("ops mention @alpha", "ops plain"), tool(app, alpha, "get_messages").bodies())
         } finally {
             app.close()
         }

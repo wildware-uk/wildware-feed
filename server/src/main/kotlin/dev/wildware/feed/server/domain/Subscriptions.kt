@@ -65,7 +65,13 @@ class Subscriptions(private val db: Database, private val clock: () -> Long = Sy
      * (a bridge that named channels, [bridge]) [within] narrows only the channels it follows, never
      * the threads. A followed message in no channel passes [within] only with [channelless].
      */
-    data class Reach(val within: List<String>? = null, val channelless: Boolean = true, val threadsAnywhere: Boolean = false) {
+    data class Reach(
+        val within: List<String>? = null,
+        val channelless: Boolean = true,
+        val threadsAnywhere: Boolean = false,
+        /** False for a read of one channel: a mention in another channel stays out of it. */
+        val mentionsAnywhere: Boolean = true,
+    ) {
         companion object {
             /** What the agent follows, plus mentions of it. */
             val Followed = Reach()
@@ -171,7 +177,8 @@ class Subscriptions(private val db: Database, private val clock: () -> Long = Sy
         }
         // A message that @mentions the agent reaches it wherever it is, as a mention always has,
         // except in a channel it has no access to (spec/15): there nothing reaches it.
-        return " AND ($narrowed OR " + namesReader(agentId, args, oneMessage) + ")" + access.notHiddenFor(agent(agentId), "m.project_id")
+        val mentions = if (within == null || reach.mentionsAnywhere) " OR " + namesReader(agentId, args, oneMessage) else ""
+        return " AND ($narrowed$mentions)" + access.notHiddenFor(agent(agentId), "m.project_id")
     }
 
     private fun followsThread(agentId: String, args: MutableList<Any?>, oneMessage: Boolean): String = if (oneMessage) {

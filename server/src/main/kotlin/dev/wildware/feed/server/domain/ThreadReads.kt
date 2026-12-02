@@ -44,17 +44,17 @@ class ThreadReads(private val feed: Feed) {
         val messages: List<MessageRow>,
         /** Lines addressed only to other agents, left out. */
         val withheld: Int,
-        /** Older lines left out because the thread is longer than [LIMIT]. */
+        /** Older lines left out because the thread is longer than the limit. */
         val earlier: Int,
     )
 
-    fun read(agentId: String, card: CardRef): Read = feed.op {
+    fun read(agentId: String, card: CardRef, limit: Int = LIMIT): Read = feed.op {
         val (thread, projectId, head, all, shown) = open(agentId, card)
         val withheld = all.size - shown.size
         // A feed post's root stays first; the newest replies win when the thread is long.
         val root = shown.firstOrNull()?.takeIf { thread.kind == "message" && it.id == thread.id }
         val replies = if (root != null) shown.drop(1) else shown
-        val kept = replies.takeLast(LIMIT)
+        val kept = replies.takeLast(limit.coerceIn(1, LIMIT))
         // A feed post addressed only to other agents keeps its fields to itself, as it keeps its words.
         val rootHeld = thread.kind == "message" && all.any { it.id == thread.id } && root == null
         val fields = if (rootHeld) emptyList() else feed.fields.on(CardRef(thread.kind, thread.id))

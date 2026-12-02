@@ -3017,5 +3017,41 @@
    "description": "Send attached pictures inline, as images you can look at. Default false: each picture is listed with a download_url instead.",
    "type": "boolean"
   }
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "description"
+  ],
+  "why": "A thread read honours limit and gives the newest replies; a channel read stays in its channel, @mentions included.",
+  "replace": "and since, channel, mark_read and limit are ignored.",
+  "with": "and since, channel and mark_read are ignored. `limit` gives the newest replies, still oldest\n  first; `earlier` says how many older ones were left out."
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "description"
+  ],
+  "why": "A thread read honours limit and gives the newest replies; a channel read stays in its channel, @mentions included.",
+  "replace": "Defaults to 10. `unread` says how\n  many are still waiting, so call again for the rest.",
+  "with": "Defaults to 10. On what is new,\n  oldest first; `unread` says how many are still waiting, so call again for the rest. On a\n  thread read, the newest `limit` replies (the card and the post that started it always come)."
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "description"
+  ],
+  "why": "A thread read honours limit and gives the newest replies; a channel read stays in its channel, @mentions included.",
+  "replace": "`earlier` counts older replies left out of a\nvery long thread.",
+  "with": "`earlier` counts older replies left out by `limit`."
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "description"
+  ],
+  "why": "A thread read honours limit and gives the newest replies; a channel read stays in its channel, @mentions included.",
+  "replace": "With `channel`\nyou read only what reaches you there.",
+  "with": "With `channel`\nyou read only that channel: an @mention in another channel waits for a read without it."
  }
 ]

@@ -476,7 +476,8 @@ private fun ToolCall.includeImages() = args["include_images"].jsBoolean == true
 
 private fun readThread(app: App, call: ToolCall): ToolResult {
     val card = Cards.oneCard(update = call.text("update_id"), message = call.text("message_id"), request = call.text("request_id"))
-    val read = app.feed.threads.read(call.agent.id, card)
+    val limit = call.args["limit"].jsNumber?.toInt() ?: GET_MESSAGES_LIMIT
+    val read = app.feed.threads.read(call.agent.id, card, limit)
     val ids = read.messages.map { it.id }
     // Read is handed over, as for any get_messages: the owner's app shows a line nobody was handed as "Not delivered".
     app.work.markDelivered(call.agent.id, null, ids.filter { id -> read.messages.first { it.id == id }.author != call.author })
@@ -496,7 +497,7 @@ private fun readThread(app: App, call: ToolCall): ToolResult {
         else -> if (count <= 1) "the post, with no replies yet" else "the post and ${count - 1} repl${if (count - 1 == 1) "y" else "ies"}"
     }
     val lines = mutableListOf("The whole thread: $what, oldest first. Your read cursor did not move.")
-    if (read.earlier > 0) lines += "${read.earlier} older repl${if (read.earlier == 1) "y is" else "ies are"} left out: the thread is longer than ${ThreadReads.LIMIT}."
+    if (read.earlier > 0) lines += "${read.earlier} older repl${if (read.earlier == 1) "y is" else "ies are"} left out: pass a bigger limit (up to ${Messages.PAGE}) to read more of them."
     if (read.withheld > 0) lines += "${read.withheld} line${plural(read.withheld)} addressed only to other agents ${if (read.withheld == 1) "is" else "are"} not shown."
     val responders = Responders(app.db)
     val deliveries = read.messages.associate { it.id to responders.delivery(call.agent.id, Responders.Line.of(it)) }

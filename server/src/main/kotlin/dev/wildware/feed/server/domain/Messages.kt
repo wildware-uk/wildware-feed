@@ -403,8 +403,8 @@ class Messages(private val feed: Feed) {
         val limit = limit.coerceIn(1, PAGE)
         val projectId = if (!project.isNullOrEmpty()) feed.projects.resolve(project).id else null
         val sinceSeq = decodeCursor(since)
-        // One channel named: what reaches the agent there, never a channel it does not hear.
-        val reach = if (projectId == null) Subscriptions.Reach.Followed else Subscriptions.Reach(within = listOf(projectId), channelless = false)
+        // One channel named: what reaches the agent there, never another channel (mentions included).
+        val reach = if (projectId == null) Subscriptions.Reach.Followed else Subscriptions.Reach(within = listOf(projectId), channelless = false, mentionsAnywhere = false)
         val scope = Scope(reach, agentId)
 
         val messages = if (sinceSeq != null && sinceSeq != 0L) {

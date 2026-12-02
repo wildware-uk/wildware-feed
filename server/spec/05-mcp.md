@@ -699,7 +699,10 @@ then `resolveCard`: missing or deleted → `not_found` `no such <kind>: <id>` (`
   (section 2.3) plus, when no `project` was given, any message that names this agent; derived `null`
   → all projects. Page size 50 (`pageLimit` default; no tool arg). Order `seq ASC`.
   Kotlin server: `limit?` (integer 1-50, default 10) sets the page size; marking read moves the
-  cursor only past what was handed. A whole-thread read ignores it.
+  cursor only past what was handed. A whole-thread read takes `limit` too (same default and cap):
+  it hands over the newest `limit` replies, oldest first, with the card and a feed post's first line
+  always; `earlier` counts the older replies left out. With `project` (channel), a message that
+  @mentions the agent in another channel is not handed over and stays unread.
   - No `since` or `since:"0"`: unread rows, i.e. `seq >` the agent's `read_cursors` row for that
     project (`''` bucket for project-less).
   - `since:"N"` (N>0): rows with `seq > N`, read or not.

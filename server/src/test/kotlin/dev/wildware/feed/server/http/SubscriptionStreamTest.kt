@@ -235,10 +235,10 @@ class SubscriptionStreamTest {
 
         fun read(args: JsonObject) = structured(tool(app, agent, "get_messages", args))["messages"]!!.jsonArray
             .map { it.jsonObject["body"]!!.jsonPrimitive.content }
-        // Reading home hands over the mention in work too, as a mention reaches it anywhere...
-        assertEquals(listOf("@worker over here", "home news"), read(buildJsonObject { put("channel", JsonPrimitive("home")) }))
-        // ...but the work line it was never handed is still unread. A cursor is a place in a channel,
-        // not a set of lines, so the mention after it comes again rather than the line before it being lost.
+        // Reading home hands over only home: the mention in work waits, as a mention reaches it anywhere
+        // else but a read of one channel...
+        assertEquals(listOf("home news"), read(buildJsonObject { put("channel", JsonPrimitive("home")) }))
+        // ...and the work lines it was never handed are still unread.
         assertEquals(listOf("work news", "@worker over here"), read(JsonObject(emptyMap())))
         assertEquals(emptyList(), read(JsonObject(emptyMap())))
     }
