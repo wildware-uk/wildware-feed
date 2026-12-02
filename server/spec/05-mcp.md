@@ -395,6 +395,10 @@ tool result after the main text block.
   image/svg+xml`), or `/\+(json|xml|yaml)$/` (`src/mcp/attachments.ts:93-97`).
 - `download_url` = `<PUBLIC_BASE_URL without trailing slashes>/api/agent/media/<media_id>`, omitted
   if no base (`src/mcp/attachments.ts:112-115`). (That route takes the bearer token; spec'd elsewhere.)
+- Kotlin server: images go inline only when the call passes `include_images: true` (channel and
+  whole-thread reads alike). Otherwise each image is listed with `included: false`, `reason:
+  "pictures are left out unless you pass include_images: true"` and its `download_url`, and its
+  note reads `<id> (picture: pass include_images true to see it<hint>)`. Files are unchanged.
 - Bytes: `readAttachmentBytes` tries variants `thumb-1600`, `thumb-640`, `original` in that order,
   only those listed on the media row, skipping any whose size > `maxBytes` (checked before reading)
   or that fail to open (`src/domain/media.ts:447-471`).
@@ -694,6 +698,8 @@ then `resolveCard`: missing or deleted → `not_found` `no such <kind>: <id>` (`
   agents is visible only to those agents). Scope: `[project]` if given, else the derived projects
   (section 2.3) plus, when no `project` was given, any message that names this agent; derived `null`
   → all projects. Page size 50 (`pageLimit` default; no tool arg). Order `seq ASC`.
+  Kotlin server: `limit?` (integer 1-50, default 10) sets the page size; marking read moves the
+  cursor only past what was handed. A whole-thread read ignores it.
   - No `since` or `since:"0"`: unread rows, i.e. `seq >` the agent's `read_cursors` row for that
     project (`''` bucket for project-less).
   - `since:"N"` (N>0): rows with `seq > N`, read or not.

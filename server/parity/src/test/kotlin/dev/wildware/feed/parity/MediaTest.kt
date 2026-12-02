@@ -311,6 +311,7 @@ class MediaTest : ParityTest() {
 
     @Test
     fun `an agent's get_messages carries the owner's attachments inline`() = parity {
+        // The Kotlin server sends pictures inline only when asked (include_images); files always.
         val here = Fixtures.project()
         Fixtures.update(here) // alpha works here, so the owner's message reaches it
         suspend fun ownerUpload(name: String, type: ContentType, bytes: ByteArray): String =
@@ -325,7 +326,7 @@ class MediaTest : ParityTest() {
             .obj()["message"]["id"].s
 
         val read = eventually(timeout = 60.seconds, what = "the picture to be ready") {
-            alpha.tool("get_messages", obj("project" to here.slug, "mark_read" to false))
+            alpha.tool("get_messages", JsonObject(obj("project" to here.slug, "mark_read" to false) + if (Parity.kotlin) obj("include_images" to true) else obj()))
                 .takeIf { r -> r.structured["messages"].arr.single { it["id"].s == message }["attachments"].arr.all { it["status"].s == "ready" } }
         }
         val base = Parity.baseUrl.trimEnd('/')
@@ -355,6 +356,21 @@ class MediaTest : ParityTest() {
             obj("type" to "resource", "resource" to obj("uri" to "attachment:$report/report.pdf", "mimeType" to "application/pdf", "blob" to java.util.Base64.getEncoder().encodeToString(pdf))),
             content[3],
         )
+
+        if (Parity.kotlin) {
+            // Not asked for: the picture is listed with its link and left out; the files still come.
+            val plain = alpha.tool("get_messages", obj("project" to here.slug, "mark_read" to false))
+            assertEquals(
+                arr(
+                    JsonObject(view(image, "image", "image/png", png.size, null) + obj("included" to false, "reason" to "pictures are left out unless you pass include_images: true")),
+                    view(notes, "file", "application/json", json.size, "notes.json"), view(report, "file", "application/pdf", pdf.size, "report.pdf"),
+                ),
+                plain.structured["messages"].arr.single { it["id"].s == message }["attachments"],
+            )
+            val blocks = plain.raw["content"].arr
+            assertEquals(listOf("text", "text", "resource"), blocks.map { it["type"].s }, "no picture block")
+            assertTrue(blocks[0]["text"].s.contains("$image (picture: pass include_images true to see it — fetch it with your bearer token at $base/api/agent/media/$image)"), blocks[0]["text"].s)
+        }
     }
 
     @Test

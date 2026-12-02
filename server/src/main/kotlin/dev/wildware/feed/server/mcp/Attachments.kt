@@ -14,9 +14,9 @@ import java.nio.file.Files
 import java.util.Base64
 
 /**
- * Message attachments in `get_messages` (spec/05-mcp.md §6, TS `src/mcp/attachments.ts`): images as
- * image blocks, files as text or resource blocks, inside one shared budget; everything else listed
- * with a `download_url` and the reason it was left out.
+ * Message attachments in `get_messages` (spec/05-mcp.md §6, TS `src/mcp/attachments.ts`): files as
+ * text or resource blocks, and images as image blocks only when asked for, inside one shared budget;
+ * everything else listed with a `download_url` and the reason it was left out.
  */
 object Attachments {
     const val MAX_INLINE_IMAGES = 4
@@ -48,14 +48,23 @@ object Attachments {
         return if (base.isEmpty()) null else "$base/api/agent/media/$mediaId"
     }
 
-    fun forMessages(app: App, messageIds: List<String>): Result = forCards(app, "message", messageIds)
+    /** Why a picture was left out of a read that did not ask for pictures. */
+    const val IMAGES_LEFT_OUT = "pictures are left out unless you pass include_images: true"
 
-    /** [forMessages] for cards of [kind] (`message` or `update`), sharing one budget across them all. */
-    fun forCards(app: App, kind: String, cardIds: List<String>, budgetLeft: Long = MAX_INLINE_BYTES, imagesSent: Int = 0): Result {
+    fun forMessages(app: App, messageIds: List<String>, images: Boolean = false): Result = forCards(app, "message", messageIds, images)
+
+    /**
+     * [forMessages] for cards of [kind] (`message` or `update`), sharing one budget across them all.
+     * Pictures go inline only with [images]; otherwise each is listed with its `download_url`.
+     */
+    fun forCards(
+        app: App, kind: String, cardIds: List<String>, images: Boolean = false,
+        budgetLeft: Long = MAX_INLINE_BYTES, imagesSent: Int = 0,
+    ): Result {
         val blocks = mutableListOf<JsonElement>()
         val notes = mutableListOf<String>()
         val views = LinkedHashMap<String, List<JsonObject>>()
-        var images = imagesSent
+        var sentImages = imagesSent
         var budget = budgetLeft
         for (cardId in cardIds) {
             val attached = app.reads.mediaFor("${kind}_id", cardId).map { m ->
@@ -110,7 +119,12 @@ object Attachments {
                     seen += view(app, item, true)
                     continue
                 }
-                if (images >= MAX_INLINE_IMAGES) {
+                if (!images) {
+                    skipped += "${item.id} (picture: pass include_images true to see it$hint)"
+                    seen += view(app, item, false, IMAGES_LEFT_OUT)
+                    continue
+                }
+                if (sentImages >= MAX_INLINE_IMAGES) {
                     skipped += "${item.id} (over the $MAX_INLINE_IMAGES-image limit for one read$hint)"
                     seen += view(app, item, false, "over the $MAX_INLINE_IMAGES-image limit for one read")
                     continue
@@ -122,7 +136,7 @@ object Attachments {
                     continue
                 }
                 budget -= read.second.size
-                images += 1
+                sentImages += 1
                 blocks += buildJsonObject {
                     put("type", JsonPrimitive("image"))
                     put("data", JsonPrimitive(Base64.getEncoder().encodeToString(read.second)))
@@ -139,7 +153,7 @@ object Attachments {
             if (skipped.isNotEmpty()) parts += "not shown: ${skipped.joinToString("; ")}"
             notes += "$kind $cardId: ${parts.joinToString("; ")}."
         }
-        return Result(blocks, notes, views, budget, images)
+        return Result(blocks, notes, views, budget, sentImages)
     }
 
     private fun hint(app: App, id: String) = downloadUrl(app, id)?.let { " — fetch it with your bearer token at $it" } ?: ""

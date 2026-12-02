@@ -727,9 +727,15 @@ class McpEdgeTest : ParityTest() {
         b.ok("post_message", obj("body" to "email me@${a.name} ok", "update_id" to u))
         assertEquals(2, a.ok("get_messages")["count"].int)
 
-        // Fifty to a page.
+        // Fifty to a page at most. The Kotlin server hands over ten unless told (limit).
         repeat(51) { ownerMessage(u, "bulk $it") }
-        val page = a.tool("get_messages")
+        if (Parity.kotlin) {
+            val few = a.tool("get_messages", obj("mark_read" to false))
+            assertEquals("10 new messages, oldest first. 51 still unread; call again for the rest.", few.text.substringBefore('\n'))
+            assertEquals((0 until 10).map { "bulk $it" }, few.structured["messages"].arr.map { it["body"].s })
+            a.sdk("get_messages", obj("limit" to 51), "Too big: expected number to be <=50 at limit")
+        }
+        val page = a.tool("get_messages", if (Parity.kotlin) obj("limit" to 50) else obj())
         assertEquals("50 new messages, oldest first. 1 still unread; call again for the rest.", page.text.substringBefore('\n'))
         assertEquals((0 until 50).map { "bulk $it" }, page.structured["messages"].arr.map { it["body"].s })
         assertEquals("1 new message, oldest first.", a.summary("get_messages", obj()))

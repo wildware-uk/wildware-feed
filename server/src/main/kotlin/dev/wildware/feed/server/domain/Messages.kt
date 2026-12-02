@@ -392,14 +392,15 @@ class Messages(private val feed: Feed) {
     }
 
     /**
-     * `readMessages`: unread messages (or everything after [since]), oldest first, 50 at a time; with
+     * `readMessages`: unread messages (or everything after [since]), oldest first, [limit] at a time
+     * (at most [PAGE]); with
      * [markRead] the per-project read cursors move forward and `messages.read` is published. Without
      * [project] that is what the agent follows (projects and threads) and mentions of it anywhere.
      */
-    fun read(agentId: String, since: String?, project: String?, markRead: Boolean?): Page = feed.op {
+    fun read(agentId: String, since: String?, project: String?, markRead: Boolean?, limit: Int = PAGE): Page = feed.op {
         if (!agentExists(agentId)) throw notFound("no such agent: $agentId")
         val mine = AGENT_PREFIX + agentId
-        val limit = PAGE
+        val limit = limit.coerceIn(1, PAGE)
         val projectId = if (!project.isNullOrEmpty()) feed.projects.resolve(project).id else null
         val sinceSeq = decodeCursor(since)
         // One channel named: what reaches the agent there, never a channel it does not hear.

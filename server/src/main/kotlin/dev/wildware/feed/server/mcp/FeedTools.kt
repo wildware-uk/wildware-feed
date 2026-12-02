@@ -312,11 +312,13 @@ fun ToolRegistry.registerFeedTools(app: App) {
         val messages = app.feed.messages
         // A thread named: the whole of it, from the post that started it (spec/04 §4.9).
         if (listOf("message_id", "update_id", "request_id").any { !call.text(it).isNullOrBlank() }) return@register readThread(app, call)
-        val page = messages.read(call.agent.id, call.text("since"), call.channel(), call.args["mark_read"].jsBoolean)
+        // A few at a time by default: every agent reads its channel often, and each line costs it context.
+        val limit = call.args["limit"].jsNumber?.toInt() ?: GET_MESSAGES_LIMIT
+        val page = messages.read(call.agent.id, call.text("since"), call.channel(), call.args["mark_read"].jsBoolean, limit)
         // Read is handed over: the owner's app shows a line nobody was handed as "Not delivered".
         app.work.markDelivered(call.agent.id, null, page.messages.map { it.id })
         val count = page.messages.size
-        val attachments = Attachments.forMessages(app, page.messages.map { it.id })
+        val attachments = Attachments.forMessages(app, page.messages.map { it.id }, call.includeImages())
         val refs = CardRefs(app.db, app.clock).summaries("message", page.messages.map { it.id }, reader = call.author)
         // Secrets attached to a message reach agents by name only: the value is for people to open.
         val shared = CardSecrets(app.db, app.clock).on("message", page.messages.map { it.id })
@@ -466,6 +468,12 @@ private fun messageView(
  * card it hangs on, then the post that started it and every reply, oldest first, with their files.
  * It moves no read cursor: what is unread stays unread.
  */
+/** How many messages a get_messages read hands over when it is not told; at most [Messages.PAGE]. */
+const val GET_MESSAGES_LIMIT = 10
+
+/** Pictures ride inline only when asked for: each one is most of a read's size. */
+private fun ToolCall.includeImages() = args["include_images"].jsBoolean == true
+
 private fun readThread(app: App, call: ToolCall): ToolResult {
     val card = Cards.oneCard(update = call.text("update_id"), message = call.text("message_id"), request = call.text("request_id"))
     val read = app.feed.threads.read(call.agent.id, card)
@@ -473,9 +481,10 @@ private fun readThread(app: App, call: ToolCall): ToolResult {
     // Read is handed over, as for any get_messages: the owner's app shows a line nobody was handed as "Not delivered".
     app.work.markDelivered(call.agent.id, null, ids.filter { id -> read.messages.first { it.id == id }.author != call.author })
     // The update's own files first, then the lines', in one budget.
-    val onCard = if (read.card.kind == "update") Attachments.forCards(app, "update", listOf(read.card.id)) else null
-    val attachments = if (onCard == null) Attachments.forMessages(app, ids)
-    else Attachments.forCards(app, "message", ids, onCard.budgetLeft, onCard.imagesSent)
+    val images = call.includeImages()
+    val onCard = if (read.card.kind == "update") Attachments.forCards(app, "update", listOf(read.card.id), images) else null
+    val attachments = if (onCard == null) Attachments.forMessages(app, ids, images)
+    else Attachments.forCards(app, "message", ids, images, onCard.budgetLeft, onCard.imagesSent)
     val refs = CardRefs(app.db, app.clock).summaries("message", ids, reader = call.author)
     val shared = CardSecrets(app.db, app.clock).on("message", ids)
     val c = read.card

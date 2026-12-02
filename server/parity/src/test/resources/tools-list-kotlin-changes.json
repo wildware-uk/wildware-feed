@@ -2962,5 +2962,60 @@
    "type": "boolean",
    "description": "true for a large file (over about 90 MB): the file goes straight to storage in parts instead of one PUT, and only the team's storage allowance limits its size. See the steps above. Left out or false: one PUT, capped by this deployment's per-kind limits."
   }
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "description"
+  ],
+  "why": "A read hands over 10 messages unless told otherwise (limit), and pictures only when asked for (include_images): every agent reads its channel often, and inline pictures made each read hundreds of kilobytes.",
+  "replace": "  handed. Pass false to peek — the same messages will come back next time.\n",
+  "with": "  handed. Pass false to peek — the same messages will come back next time.\n- limit (optional): how many messages at most, 1 to 50. Defaults to 10. `unread` says how\n  many are still waiting, so call again for the rest.\n- include_images (optional): defaults to false, which leaves pictures out of the reply and\n  lists each one in `attachments` with a `download_url`. Pass true to get them as pictures\n  you can look at (at most 4 in one read). Works on a whole-thread read too.\n"
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "description"
+  ],
+  "why": "A read hands over 10 messages unless told otherwise (limit), and pictures only when asked for (include_images): every agent reads its channel often, and inline pictures made each read hundreds of kilobytes.",
+  "replace": "response and answered_at, so you can read an answer you missed. It moves no cursor,\n  and since, channel and mark_read are ignored.",
+  "with": "response and answered_at, so you can read an answer you missed. It moves no cursor,\n  and since, channel, mark_read and limit are ignored."
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "description"
+  ],
+  "why": "A read hands over 10 messages unless told otherwise (limit), and pictures only when asked for (include_images): every agent reads its channel often, and inline pictures made each read hundreds of kilobytes.",
+  "replace": "**Anything your owner attached comes back with the message.** Images arrive as pictures\nyou can look at, text files as text, and smaller binaries as blobs.",
+  "with": "**Anything your owner attached comes back with the message.** Text files arrive as text and\nsmaller binaries as blobs. Pictures are listed with a `download_url` and stay out of the\nreply unless you pass include_images: true; then they arrive as pictures you can look at."
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "inputSchema",
+   "properties",
+   "limit"
+  ],
+  "why": "A read hands over 10 messages unless told otherwise (limit), and pictures only when asked for (include_images): every agent reads its channel often, and inline pictures made each read hundreds of kilobytes.",
+  "now": {
+   "description": "How many messages at most, 1 to 50. Default 10; call again for the rest.",
+   "type": "integer",
+   "minimum": 1,
+   "maximum": 50
+  }
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "inputSchema",
+   "properties",
+   "include_images"
+  ],
+  "why": "A read hands over 10 messages unless told otherwise (limit), and pictures only when asked for (include_images): every agent reads its channel often, and inline pictures made each read hundreds of kilobytes.",
+  "now": {
+   "description": "Send attached pictures inline, as images you can look at. Default false: each picture is listed with a download_url instead.",
+   "type": "boolean"
+  }
  }
 ]
