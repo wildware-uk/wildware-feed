@@ -14,7 +14,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * `list_members` and `set_profile` (migration 077, spec/13 "Profiles"): who is on the team and what
+ * `list_groups` (migration 086), `list_members` and `set_profile` (migration 077, spec/13 "Profiles"): who is on the team and what
  * each says they do, so an agent @mentions whoever fits, an agent before a person.
  */
 fun ToolRegistry.registerMemberTools(app: App) {
@@ -70,6 +70,32 @@ fun ToolRegistry.registerMemberTools(app: App) {
             put("members", JsonArray(people + agents))
             put("people", people.size)
             put("agents", agents.size)
+        })
+    }
+
+    register("list_groups") { _ ->
+        val groups = app.memberGroups.list()
+        val text = if (groups.isEmpty()) {
+            "No groups yet. Your owner or an admin makes them in the app."
+        } else {
+            "${groups.size} group${if (groups.size == 1) "" else "s"}. Write @name to mention everyone in one."
+        }
+        ToolResult.ok(text, buildJsonObject {
+            put("groups", JsonArray(groups.map { g ->
+                buildJsonObject {
+                    put("name", g.name)
+                    put("handle", "@${g.name}")
+                    put("members", JsonArray(g.members.map { m ->
+                        buildJsonObject {
+                            put("kind", m.kind)
+                            put("id", m.id)
+                            put("name", m.name)
+                            put("handle", "@${m.handle}")
+                        }
+                    }))
+                }
+            }))
+            put("count", groups.size)
         })
     }
 

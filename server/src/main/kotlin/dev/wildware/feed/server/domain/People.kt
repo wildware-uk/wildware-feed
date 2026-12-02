@@ -324,6 +324,7 @@ class People(
         db.update("UPDATE memberships SET removed_at = ? WHERE team_id = :team AND id = ? AND removed_at IS NULL", clock(), target.id)
         revokeInvitesBeyond(target.id, null)
         revokeWhatTheyLetIn(Tenant.id, target.id)
+        MemberGroups.forget(db, Tenant.id, MemberGroups.PERSON, target.id)
         val devices = db.query("SELECT id FROM owner_devices WHERE team_id = :team AND user_id = ?", target.id) { it.getString(1) }
         db.update("DELETE FROM owner_devices WHERE team_id = :team AND user_id = ?", target.id)
         find(target.id)!! to devices
@@ -360,6 +361,7 @@ class People(
     private fun revokeWhatTheyLetIn(team: String, membershipId: String): List<String> {
         val now = clock()
         val agents = db.query("SELECT id FROM agents WHERE team_id = ? AND created_by = ? AND revoked_at IS NULL", team, membershipId) { it.getString(1) }
+        for (id in agents) MemberGroups.forget(db, team, MemberGroups.AGENT, id)
         db.update("UPDATE agents SET revoked_at = ? WHERE team_id = ? AND created_by = ? AND revoked_at IS NULL", now, team, membershipId)
         db.update("UPDATE oauth_grants SET revoked_at = ? WHERE team_id = ? AND created_by = ? AND revoked_at IS NULL", now, team, membershipId)
         return agents
@@ -412,6 +414,7 @@ class People(
             )
             db.update("DELETE FROM auth_codes WHERE team_id = ? AND membership_id = ?", m.team, m.id)
             agents[m.team] = revokeWhatTheyLetIn(m.team, m.id)
+            MemberGroups.forget(db, m.team, MemberGroups.PERSON, m.id)
             devices[m.team] = db.query("SELECT id FROM owner_devices WHERE team_id = ? AND user_id = ?", m.team, m.id) { it.getString(1) }
             db.update("DELETE FROM owner_devices WHERE team_id = ? AND user_id = ?", m.team, m.id)
         }
@@ -619,7 +622,8 @@ class People(
     private fun freeHandle(name: String, self: String?): String {
         val base = name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(HANDLE_MAX).trim('-').ifEmpty { "person" }
         val taken = db.query("SELECT handle FROM memberships WHERE team_id = :team AND removed_at IS NULL AND id <> ?", self ?: "") { it.getString(1) }.toSet()
-        fun free(h: String) = h !in taken && h !in RESERVED_HANDLES
+        val groups = MemberGroups.names(db)
+        fun free(h: String) = h !in taken && h !in RESERVED_HANDLES && h !in groups
         if (free(base)) return base
         return (2..Int.MAX_VALUE).asSequence().map { "$base-$it" }.first(::free)
     }
@@ -717,7 +721,7 @@ class People(
         private val EMAIL = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
 
         /** Words `@` already means something by: groups of agents, and the owner. */
-        private val RESERVED_HANDLES = setOf("here", "everyone", "you", "owner", "all")
+        internal val RESERVED_HANDLES = setOf("here", "everyone", "you", "owner", "all")
 
         private const val SELECT = "SELECT m.id, m.user_id, u.name, u.email, m.role, m.handle, m.founder, m.created_at, m.removed_at, u.password_hash, m.profile_role, m.profile_description, m.avatar_media_id " +
             "FROM memberships AS m JOIN users AS u ON u.id = m.user_id WHERE m.team_id = :team"

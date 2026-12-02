@@ -68,6 +68,7 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
 
     /** What each person and agent says about themselves (migration 077). */
     val profiles = dev.wildware.feed.server.domain.Profiles(db)
+    val memberGroups = dev.wildware.feed.server.domain.MemberGroups(db, clock)
 
     /** The web app's bundle, served at the root, when this server has one ([Config.webDir]). */
     val web: dev.wildware.feed.server.http.WebApp? =

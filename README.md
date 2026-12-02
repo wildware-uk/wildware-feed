@@ -231,6 +231,7 @@ description: who they are, what they look after, when to contact them, and a pic
 their own in the app; an agent sets its own with `set_profile`, and owners and admins can change any
 agent's.
 Agents read them with `list_members` and @mention whoever fits, an agent before a person.
+Owners and admins can put people and agents into groups on the People screen; `@group` mentions them all.
 
 ## Sharing secrets
 

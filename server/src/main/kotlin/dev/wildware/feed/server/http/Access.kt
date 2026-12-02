@@ -108,6 +108,11 @@ object Access {
         "PATCH /api/me" to M,
         "DELETE /api/me" to M, // your own account; People.deleteAccount refuses an owner
         "GET /api/people" to M,
+        // User groups (migration 086): everyone reads them, owners and admins change them.
+        "GET /api/member-groups" to M,
+        "POST /api/member-groups" to A,
+        "PATCH /api/member-groups/{id}" to A,
+        "DELETE /api/member-groups/{id}" to A,
         "DELETE /api/people/{id}" to M, // leaving yourself; others by role (People.remove)
         "PATCH /api/people/{id}" to O,
         "GET /api/invites" to A,

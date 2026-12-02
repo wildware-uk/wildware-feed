@@ -1297,7 +1297,7 @@ internal fun docChange(event: StreamEvent): DocChange? {
 }
 
 /** The live events that change who is in the team or what their profiles say. */
-internal val MemberEvents = setOf("people.updated", "agent.profile", "agent.renamed", StreamEvent.Resync)
+internal val MemberEvents = setOf("people.updated", "member_groups.updated", "agent.profile", "agent.renamed", StreamEvent.Resync)
 
 internal val BoardEvents = setOf(
     "update.created", "update.updated", "update.deleted", "message.created", "message.updated", "message.deleted",

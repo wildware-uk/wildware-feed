@@ -593,5 +593,12 @@
   "file": "085-multipart-uploads.sql",
   "rebuildsTables": false,
   "checksum": "ba6c2ee7654b4f0893e300ea34b84ef2bfc0324e7782ff749bcac50bc540c28d"
+ },
+ {
+  "version": 86,
+  "name": "member-groups",
+  "file": "086-member-groups.sql",
+  "rebuildsTables": false,
+  "checksum": "4cdd6c8a7fa09c62032abc7e250d8ccb4b63384cdfaa6a4ec5ac4d233b6de634"
  }
 ]

@@ -38,7 +38,13 @@ import dev.wildware.agents.app.signin.SignInChoice
 import dev.wildware.agents.app.signin.SignInScreen
 import java.io.File
 import javax.imageio.ImageIO
+import androidx.compose.ui.test.hasContentDescription
 import kotlin.test.Test
+import dev.wildware.agents.app.feed.GroupMemberRow
+import dev.wildware.agents.app.feed.GroupRow
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.hasSetTextAction
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -121,6 +127,40 @@ class PeopleTest {
         onNodeWithText("Ask an owner or an admin to invite someone.").assertExists()
     }
 
+    private val crew = listOf(GroupRow("g1", "crew", listOf(GroupMemberRow("p3", agent = false))))
+
+    @Test
+    fun anOwnerMakesAGroupAndDeletesOneOnlyWhenSure() = runDesktopComposeUiTest(width = 1440, height = 1600) {
+        sheet(owner.copy(invites = emptyList(), groups = crew))
+        onNodeWithText("@crew").assertExists()
+        onNodeWithText("1 member · Priya").assertExists()
+
+        onNodeWithText("Edit").performScrollTo().performClick()
+        onNodeWithText("Delete group").performScrollTo().performClick()
+        assertTrue(events.none { it is FeedEvent.DeleteMemberGroup }, "nothing is deleted before the owner says so")
+        onNodeWithText("Delete").performScrollTo().performClick()
+        waitForIdle()
+        assertEquals(listOf(FeedEvent.DeleteMemberGroup("g1")), events.filterIsInstance<FeedEvent.DeleteMemberGroup>())
+
+        onNodeWithText("New group").performScrollTo().performClick()
+        onNode(hasSetTextAction() and hasContentDescription("Group name")).performTextInput("design")
+        onNode(isToggleable() and hasText("Priya")).performScrollTo().performClick()
+        onNodeWithText("Save group").performScrollTo().performClick()
+        waitForIdle()
+        assertEquals(
+            listOf(FeedEvent.SaveMemberGroup(null, "design", listOf(GroupMemberRow("p3", agent = false)))),
+            events.filterIsInstance<FeedEvent.SaveMemberGroup>(),
+        )
+    }
+
+    @Test
+    fun aMemberSeesGroupsButCannotChangeThem() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        sheet(member.copy(groups = crew))
+        onNodeWithText("@crew").assertExists()
+        assertTrue(onAllNodesWithText("New group").fetchSemanticsNodes().isEmpty())
+        assertTrue(onAllNodesWithText("Edit").fetchSemanticsNodes().isEmpty())
+    }
+
     @Test
     fun joiningWithAnInviteLink() = runDesktopComposeUiTest(width = 1440, height = 900) {
         val joined = mutableListOf<List<String>>()
@@ -134,11 +174,11 @@ class PeopleTest {
         }
         onNodeWithText("I have an invite").performClick()
         val code = "A".repeat(43)
-        onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0].performTextInput("https://feed.example.com/join/$code")
+        onAllNodes(hasSetTextAction())[0].performTextInput("https://feed.example.com/join/$code")
         onNodeWithText("YOUR NAME").assertExists()
-        onAllNodes(androidx.compose.ui.test.hasSetTextAction())[1].performTextInput("Priya")
-        onAllNodes(androidx.compose.ui.test.hasSetTextAction())[2].performTextInput("priya@example.com")
-        onAllNodes(androidx.compose.ui.test.hasSetTextAction())[3].performTextInput("a long password")
+        onAllNodes(hasSetTextAction())[1].performTextInput("Priya")
+        onAllNodes(hasSetTextAction())[2].performTextInput("priya@example.com")
+        onAllNodes(hasSetTextAction())[3].performTextInput("a long password")
         onNodeWithText("Join the team").performClick()
         waitUntil(timeoutMillis = 5_000) { joined.isNotEmpty() }
         assertEquals("https://feed.example.com", joined.single()[0])
@@ -160,9 +200,9 @@ class PeopleTest {
                 )
             }
         }
-        onAllNodes(androidx.compose.ui.test.hasSetTextAction())[1].performTextInput("Priya")
-        onAllNodes(androidx.compose.ui.test.hasSetTextAction())[2].performTextInput("priya@example.com")
-        onAllNodes(androidx.compose.ui.test.hasSetTextAction())[3].performTextInput("a long password")
+        onAllNodes(hasSetTextAction())[1].performTextInput("Priya")
+        onAllNodes(hasSetTextAction())[2].performTextInput("priya@example.com")
+        onAllNodes(hasSetTextAction())[3].performTextInput("a long password")
         onNodeWithText("Join the team").performClick()
         waitForIdle()
         onNodeWithText("That invite is for https://elsewhere.example, not https://feed.example.com.").assertExists()

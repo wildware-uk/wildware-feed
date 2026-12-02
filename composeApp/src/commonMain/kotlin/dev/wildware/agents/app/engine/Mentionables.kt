@@ -1,6 +1,7 @@
 package dev.wildware.agents.app.engine
 
 import dev.wildware.agents.LiveAgentView
+import dev.wildware.agents.app.feed.GroupRow
 import dev.wildware.agents.app.feed.MentionKind
 import dev.wildware.agents.app.feed.Mentionable
 import dev.wildware.agents.app.feed.Presence
@@ -21,6 +22,10 @@ object Mentionables {
             Mentionable(MentionKind.Agent, name, id, if (id in live) Presence.Online else Presence.Offline, hue(id))
         }
     }
+
+    /** The team's own groups, each saying how many it reaches. */
+    fun groups(groups: List<GroupRow>): List<Mentionable> =
+        groups.map { Mentionable(MentionKind.Group, it.name, it.id, hint = it.size) }
 
     /** @here and @everyone, which the dashboard expands itself. Other people join here with team accounts. */
     val Groups = listOf(

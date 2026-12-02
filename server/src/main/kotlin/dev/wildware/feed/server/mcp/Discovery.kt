@@ -43,7 +43,7 @@ object Discovery {
         "work" to listOf("set_status", "set_thread_status", "list_work", "assign_work", "link_pr", "list_tags", "tag_card", "set_card_field", "get_card_fields"),
         "requests" to listOf("request_input", "edit_request", "withdraw_request"),
         "docs" to listOf("list_docs", "read_doc", "search_docs", "create_doc", "edit_doc"),
-        "people" to listOf("list_members", "set_profile"),
+        "people" to listOf("list_members", "set_profile", "list_groups"),
         "channels" to listOf("create_project", "list_projects", "set_project_theme", "subscribe", "unsubscribe", "list_subscriptions"),
         "sessions" to listOf("register_session", "heartbeat", "end_session", "start_pairing", "await_pairing"),
         "secrets" to listOf("list_secrets", "secret_url", "create_secret_upload", "request_secret", "request_secret_access", "share_secret"),

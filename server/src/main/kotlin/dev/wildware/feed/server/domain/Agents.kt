@@ -2,6 +2,7 @@ package dev.wildware.feed.server.domain
 
 import dev.wildware.feed.server.auth.Tokens
 import dev.wildware.feed.server.db.Database
+import dev.wildware.feed.server.db.Tenant
 import dev.wildware.feed.server.db.Ulid
 import dev.wildware.feed.server.db.longOrNull
 
@@ -24,6 +25,7 @@ class Agents(private val db: Database, private val tokenSecret: String, private 
     /** A new agent and its token. [createdBy] is the membership id of the person letting it in, if a person is. */
     fun mint(name: String, createdBy: String? = null): Pair<Agent, String> {
         val clean = checkName(name)
+        MemberGroups.refuseTaken(db, clean)
         checkAgent()
         val token = Tokens.random()
         val agent = Agent(Ulid.next(), clean, clock(), null, null)
@@ -47,12 +49,14 @@ class Agents(private val db: Database, private val tokenSecret: String, private 
     /** True when this call revoked it, false when it already was. */
     fun revoke(id: String): Boolean {
         find(id) ?: throw notFound("no such agent: $id")
+        MemberGroups.forget(db, Tenant.id, MemberGroups.AGENT, id)
         return db.update("UPDATE agents SET revoked_at = ? WHERE team_id = :team AND id = ? AND revoked_at IS NULL", clock(), id) == 1
     }
 
     fun rename(id: String, name: String): Agent {
         find(id) ?: throw notFound("no such agent: $id")
         val clean = checkName(name)
+        MemberGroups.refuseTaken(db, clean)
         db.update("UPDATE agents SET name = ? WHERE team_id = :team AND id = ?", clean, id)
         return find(id)!!
     }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -26,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.wildware.agents.app.design.AgentTheme
+import dev.wildware.agents.app.design.Icons
 import dev.wildware.agents.app.design.pressable
 
 /**
@@ -120,6 +122,8 @@ fun MentionList(choices: List<Mentionable>, selected: Int, onPick: (Mentionable)
             // An agent with a picture shows it, with its dot on it.
             val agent = Agent(choice.id, choice.name, "Agent", choice.presence ?: Presence.Offline, choice.hue, avatarMediaId = picture)
             Avatar(Author.AgentAuthor(agent), 20.dp, showPresence = choice.presence != null)
+        } else if (choice.kind == MentionKind.Group && choice.id != null) {
+            Icon(Icons.People, null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
         } else {
             Box(Modifier.size(8.dp).clip(CircleShape).background(dotColour(choice)))
         }

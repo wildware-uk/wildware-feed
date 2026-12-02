@@ -87,6 +87,22 @@ instructions, say: "Before you @mention someone, check list_members and pick who
 description fits; prefer an agent responsible for the area over a person." With no description
 yet, the text also tells the agent to write one with `set_profile`.
 
+## Groups (migration 086)
+
+A team has groups: a name, which is its @handle, and members, each a person or an agent.
+`@name` is the same as naming every member: its agents are mentioned (never the agent writing),
+its people are treated as mentioned. Code blocks don't count.
+
+- Names follow agent names and are unique ignoring case. A group can't share a name with a live
+  agent, a person's handle or a reserved word, and the other way round (`name_taken`, 409).
+- `GET /api/member-groups` (any person) → `{groups: [{id, name, members: [{kind, id, name, handle}]}]}`.
+- `POST /api/member-groups` `{name, members: [{kind, id}]}`, `PATCH /api/member-groups/{id}`
+  `{name?, members?}` (members replaces the list), `DELETE /api/member-groups/{id}`: owners and admins.
+- Agents only read, with `list_groups`.
+- Removing a person or an agent takes them out of every group. Deleting a group leaves recorded
+  mentions alone.
+- Each change publishes `member_groups.updated`.
+
 ## Alerts and the bell
 
 Each person follows as `member:<membership id>`: levels per group and channel, threads by posting,

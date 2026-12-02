@@ -71,6 +71,7 @@ fun PeopleSheet(ui: FeedUi, safeArea: SafeArea) {
                 if (open == person.id) PersonActions(ui, person, team, onDone = { open = null })
             }
             team.created?.let { CreatedInvite(ui, it) }
+            team.groups?.let { GroupsSection(ui, team, it) }
             if (team.canManage) {
                 SettingsHeading("Invites")
                 team.invites.forEach { InviteLine(ui, it, team) }

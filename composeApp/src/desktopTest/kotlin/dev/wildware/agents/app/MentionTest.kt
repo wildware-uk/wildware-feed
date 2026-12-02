@@ -27,6 +27,8 @@ import dev.wildware.agents.app.feed.FeedScreen
 import dev.wildware.agents.app.feed.MentionKind
 import dev.wildware.agents.app.feed.MentionText
 import dev.wildware.agents.app.feed.Presence
+import dev.wildware.agents.app.feed.GroupMemberRow
+import dev.wildware.agents.app.feed.GroupRow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -69,6 +71,15 @@ class MentionTest {
         assertEquals(listOf("every agent online now", "every agent"), list.take(2).map { it.hint })
         assertEquals(Presence.Online, list[2].presence)
         assertEquals(Presence.Offline, list.last().presence)
+    }
+
+    @Test
+    fun aTeamsGroupsAreListedWithHowManyTheyReach() {
+        val groups = Mentionables.groups(listOf(GroupRow("g1", "crew", listOf(GroupMemberRow("a1", agent = true), GroupMemberRow("p1", agent = false)))))
+        assertEquals(listOf("crew"), groups.map { it.name })
+        assertEquals(MentionKind.Group, groups.single().kind)
+        assertEquals("2 members", groups.single().hint)
+        assertEquals("crew", MentionText.matches(groups + Mentionables.Groups, "cr").single().name)
     }
 
     // --- The popup --------------------------------------------------------------------------

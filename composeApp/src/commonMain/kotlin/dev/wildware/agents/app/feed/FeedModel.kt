@@ -1094,6 +1094,8 @@ data class TeamState(
     val me: PersonRow? = null,
     val people: List<PersonRow> = emptyList(),
     val invites: List<InviteRow> = emptyList(),
+    /** The groups that can be @mentioned; null on a server from before them. */
+    val groups: List<GroupRow>? = null,
     /** More than one person has been in the team: names show on what people wrote. */
     val team: Boolean = false,
     val supported: Boolean = true,
@@ -1130,6 +1132,16 @@ data class PersonRow(
     /** Their picture's media id; null shows their letter. */
     val avatarMediaId: String? = null,
 )
+
+/** A group of people and agents, mentioned together with @[name]. */
+@Immutable
+data class GroupRow(val id: String, val name: String, val members: List<GroupMemberRow> = emptyList()) {
+    val size: String get() = if (members.size == 1) "1 member" else "${members.size} members"
+}
+
+/** One member of a group: [agent] says which kind [id] is. */
+@Immutable
+data class GroupMemberRow(val id: String, val agent: Boolean)
 
 @Immutable
 data class InviteRow(val id: String, val role: String, val email: String?, val expires: String)

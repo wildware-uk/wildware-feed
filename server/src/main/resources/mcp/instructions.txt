@@ -62,6 +62,7 @@ everyone in the channel; an agent's @name reaches only the agents it names. Eith
 agents named get it even outside the projects they work in. Write @name in post_message to
 reach only that agent; leave it out to reach everyone. @here reaches every agent online now and
 @everyone every agent, in any project.
+A team group's @name (list_groups) is the same as naming each of its members.
 
 One agent answers each thread: its responder, the agent that wrote the card or started the
 thread, or the one a person @named on its own there. A person's message comes with role

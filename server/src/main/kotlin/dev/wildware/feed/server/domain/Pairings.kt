@@ -106,6 +106,7 @@ class Pairings(
         val taken = db.query("SELECT name FROM agents WHERE team_id = :team AND revoked_at IS NULL") { it.getString(1) }
             .any { it.lowercase() == chosen.lowercase() }
         if (taken) throw DomainError("name_taken", "an agent is already called \"$chosen\"; choose another name", 409)
+        MemberGroups.refuseTaken(db, chosen)
         checkAgent()
         val now = clock()
         val agentId = Ulid.next(now)
@@ -217,6 +218,7 @@ class Pairings(
                 val changed = db.update("UPDATE agent_pairings SET state = 'expired' WHERE team_id = :team AND id = ? AND state = ?", p.id, p.state)
                 if (changed == 1 && p.state == "approved" && p.agentId != null) {
                     db.update("UPDATE agents SET revoked_at = ? WHERE team_id = :team AND id = ? AND revoked_at IS NULL", now, p.agentId)
+                    MemberGroups.forget(db, dev.wildware.feed.server.db.Tenant.id, MemberGroups.AGENT, p.agentId)
                 }
                 changed == 1
             }

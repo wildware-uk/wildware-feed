@@ -321,6 +321,11 @@ sealed interface FeedEvent {
     data class SetRole(val personId: String, val role: String) : FeedEvent
     /** Remove someone from the team; with your own id, leave it. The sheet has already asked. */
     data class RemovePerson(val personId: String) : FeedEvent
+
+    /** Makes a group of people and agents, or with [groupId] changes it. */
+    data class SaveMemberGroup(val groupId: String?, val name: String, val members: List<GroupMemberRow>) : FeedEvent
+
+    data class DeleteMemberGroup(val groupId: String) : FeedEvent
     /** Change your own name, as the team sees it. */
     data class Rename(val name: String) : FeedEvent
     /** Set your own role line and description; empty takes one off. [done] hears null once saved, or why not. */

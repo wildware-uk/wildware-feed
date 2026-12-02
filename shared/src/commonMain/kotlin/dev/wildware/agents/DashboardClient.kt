@@ -31,6 +31,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.contentOrNull
@@ -890,6 +892,38 @@ class DashboardClient(
         }.requireSuccess()
     }
 
+    // ---- groups of people and agents, mentioned together (migration 086) -------------------------
+
+    /** The team's groups. Null on a server from before groups. */
+    @Throws(Exception::class)
+    suspend fun memberGroups(): List<MemberGroup>? {
+        val response = http.get("api/member-groups") { authorise() }
+        if (response.status.value == 404) return null
+        return response.decoded<MemberGroupsBody>().groups
+    }
+
+    /** Makes a group, or with [id] changes it; [members] replaces who is in it. Owners and admins only. */
+    @Throws(Exception::class)
+    suspend fun saveMemberGroup(id: String?, name: String, members: List<GroupMember>) {
+        val body = buildJsonObject {
+            put("name", name)
+            put("members", buildJsonArray {
+                members.forEach { add(buildJsonObject { put("kind", it.kind); put("id", it.id) }) }
+            })
+        }
+        val response = if (id == null) {
+            http.post("api/member-groups") { authorise(); jsonBody(body) }
+        } else {
+            http.patch("api/member-groups/${id.encodeURLPathPart()}") { authorise(); jsonBody(body) }
+        }
+        response.requireSuccess()
+    }
+
+    @Throws(Exception::class)
+    suspend fun deleteMemberGroup(id: String) {
+        http.delete("api/member-groups/${id.encodeURLPathPart()}") { authorise() }.requireSuccess()
+    }
+
     // ---- people (a team, on a server with migration 055) ---------------------------------------
 
     /** Who this device belongs to, and whether the team has more than one person. Null on a server from before teams. */
@@ -1463,6 +1497,17 @@ data class Invite(
 /** A new invite: [link] opens the join page; [token] is the code to paste. Shown once. */
 @Serializable
 data class CreatedInvite(val invite: Invite, val token: String, val link: String)
+
+/** A person (by membership id) or an agent in a group; [kind] is "person" or "agent". */
+@Serializable
+data class GroupMember(val kind: String, val id: String, val name: String = "", val handle: String? = null)
+
+/** People and agents who are mentioned together with @[name]. */
+@Serializable
+data class MemberGroup(val id: String, val name: String, val members: List<GroupMember> = emptyList())
+
+@Serializable
+internal data class MemberGroupsBody(val groups: List<MemberGroup> = emptyList())
 
 @Serializable
 internal data class PeopleBody(val people: List<Person> = emptyList())

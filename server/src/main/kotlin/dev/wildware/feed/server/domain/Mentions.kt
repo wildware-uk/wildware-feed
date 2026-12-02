@@ -8,7 +8,8 @@ import java.util.regex.Pattern
  * `@name` in a message (spec/02 §7.7; TS `src/domain/mentions.ts`): code is ignored, names match
  * case-insensitively, and every live agent with a named name is mentioned. Two groups on top:
  * `@everyone` mentions every agent, and `@here` every agent online now ([Sessions.PRESENCE_WINDOW_MS]).
- * A group never mentions the agent that wrote the message.
+ * A group never mentions the agent that wrote the message. A user group ([MemberGroups]) works the
+ * same way: naming it names each of its agents and people.
  */
 object Mentions {
     const val EVERYONE = "everyone"
@@ -59,7 +60,8 @@ object Mentions {
     fun mentionedAgentIds(db: Database, body: String, author: String? = null, now: Long = System.currentTimeMillis()): List<String> {
         if ('@' !in body) return emptyList()
         val agents = db.query("SELECT id, name FROM agents WHERE team_id = :team AND revoked_at IS NULL ORDER BY seq") { it.getString(1) to it.getString(2) }
-        val names = mentionedNames(body, agents.map { it.second }.distinct() + listOf(EVERYONE, HERE))
+        val groups = MemberGroups.names(db)
+        val names = mentionedNames(body, agents.map { it.second }.distinct() + groups + listOf(EVERYONE, HERE))
         val named = agents.filter { it.second.lowercase() in names }.map { it.first }
         val sender = author?.takeIf { it.startsWith("agent:") }?.removePrefix("agent:")
         val group = when {
@@ -69,7 +71,9 @@ object Mentions {
             ) { it.getString(1) }.toSet().let { live -> agents.map { it.first }.filter { it in live } }
             else -> emptyList()
         }
-        return (named + group.filter { it != sender }).distinct()
+        val members = MemberGroups.membersOf(db, names.intersect(groups), MemberGroups.AGENT)
+        val theirs = agents.map { it.first }.filter { it in members }
+        return (named + (group + theirs).filter { it != sender }).distinct()
     }
 
     /** Replace the message's mentions with what its body says now, and answer who they are. [author] is never mentioned by a group. */
@@ -95,7 +99,9 @@ object Mentions {
         if ('@' !in body) return emptyList()
         if ((db.one("SELECT count(*) FROM memberships WHERE team_id = :team") { it.getLong(1) } ?: 0) < 2) return emptyList()
         val people = db.query("SELECT id, handle FROM memberships WHERE team_id = :team AND removed_at IS NULL ORDER BY seq") { it.getString(1) to it.getString(2) }
-        val names = mentionedNames(body, people.map { it.second })
-        return people.filter { it.second.lowercase() in names }.map { it.first }
+        val groups = MemberGroups.names(db)
+        val names = mentionedNames(body, people.map { it.second } + groups)
+        val members = MemberGroups.membersOf(db, names.intersect(groups), MemberGroups.PERSON)
+        return people.filter { it.second.lowercase() in names || it.first in members }.map { it.first }
     }
 }

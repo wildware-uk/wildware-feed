@@ -407,7 +407,7 @@ class DashboardSession(
     private val latest: EngineFeed get() = feed.state.value
 
     /** Who the @ list offers, worked out only when the agents or their activity change. */
-    private val mentionables = combine(dashboard.agentNames, dashboard.online, dashboard.everything.state, removedAgents, agentAvatars) { allNames, online, everything, removed, avatars ->
+    private val namedAgents = combine(dashboard.agentNames, dashboard.online, dashboard.everything.state, removedAgents, agentAvatars) { allNames, online, everything, removed, avatars ->
         val names = allNames.filterKeys { it !in removed }
         val lastActive = HashMap<String, Long>()
         fun saw(agentId: String?, at: Long) {
@@ -418,7 +418,11 @@ class DashboardSession(
             card.replies.forEach { saw(it.message.agentId, it.message.createdAt) }
         }
         Mentionables.of(names, online, lastActive).map { m -> m.id?.let(avatars::get)?.let { m.copy(avatarMediaId = it) } ?: m }
-    }.distinctUntilChanged()
+    }
+
+    /** The @ list: the team's groups, then @here, @everyone and the agents. */
+    private val mentionables = combine(namedAgents, mutableTeam) { agents, team -> Mentionables.groups(team.groups.orEmpty()) + agents }
+        .distinctUntilChanged()
 
     /** The project last posted to from "All projects", or last opened: where the next one from there goes. */
     private val lastProject = MutableStateFlow(runCatching { postTarget.read()?.trim() }.getOrNull()?.ifEmpty { null })
@@ -521,7 +525,11 @@ class DashboardSession(
                     expires = isoMillis(i.expiresAt)?.let { "Expires ${mapper.shortDay(it)}" } ?: "",
                 )
             }
+            val groups = client.memberGroups()?.map { g ->
+                dev.wildware.agents.app.feed.GroupRow(g.id, g.name, g.members.map { dev.wildware.agents.app.feed.GroupMemberRow(it.id, it.kind == "agent") })
+            }
             mutableTeam.value.copy(
+                groups = groups,
                 me = people.firstOrNull { it.you }, people = people, invites = invites, team = me.team || people.size > 1,
                 supported = true, loaded = true, problem = null,
             )
@@ -572,6 +580,11 @@ class DashboardSession(
                 // Leaving signs this device out with the rest.
                 if (event.personId == mutableTeam.value.me?.id) revokedHere.value = true
             }
+            is FeedEvent.SaveMemberGroup -> changeTeam(event.groupId ?: "group", "save the group") {
+                val members = event.members.map { dev.wildware.agents.GroupMember(if (it.agent) "agent" else "person", it.id) }
+                client.saveMemberGroup(event.groupId, event.name.trim(), members)
+            }
+            is FeedEvent.DeleteMemberGroup -> changeTeam(event.groupId, "delete the group") { client.deleteMemberGroup(event.groupId) }
             is FeedEvent.Rename -> changeTeam("me", "rename you") { client.rename(event.name.trim()) }
             is FeedEvent.SetMyProfile -> changeNow(event.done) {
                 client.setProfile(event.profileRole, event.description)
@@ -1160,8 +1173,8 @@ class DashboardSession(
         // A profile or name changed, here or elsewhere: read the agents or the people again.
         scope.launch {
             dashboard.memberChanges.collect { type ->
-                if (type != "people.updated") loadAgents()
-                if (type == "people.updated" || type == dev.wildware.agents.StreamEvent.Resync) {
+                if (type != "people.updated" && type != "member_groups.updated") loadAgents()
+                if (type == "people.updated" || type == "member_groups.updated" || type == dev.wildware.agents.StreamEvent.Resync) {
                     val known = mutableTeam.value
                     if (known.supported && known.loaded) loadTeam()
                 }
@@ -1366,7 +1379,7 @@ class DashboardSession(
             is FeedEvent.ProvideSecret -> changeNow(event.done) { client.provideSecret(event.questionId, event.value) }
             is FeedEvent.ProvideSecrets -> changeNow(event.done) { client.provideSecrets(event.questionId, event.values) }
             is FeedEvent.ReadPeople, is FeedEvent.InvitePerson, is FeedEvent.DismissInvite, is FeedEvent.RevokeInvite,
-            is FeedEvent.SetRole, is FeedEvent.RemovePerson, is FeedEvent.Rename, is FeedEvent.SetMyProfile, is FeedEvent.SetMyAvatar,
+            is FeedEvent.SetRole, is FeedEvent.RemovePerson, is FeedEvent.SaveMemberGroup, is FeedEvent.DeleteMemberGroup, is FeedEvent.Rename, is FeedEvent.SetMyProfile, is FeedEvent.SetMyAvatar,
             is FeedEvent.DeleteAccount -> handleTeam(event)
             is FeedEvent.RevokeDevice -> revokeDevice(event.deviceId)
             is FeedEvent.ReadConnections -> scope.launch { loadConnections(event.agentId) }

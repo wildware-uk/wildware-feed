@@ -232,5 +232,11 @@
   "name": "multipart-uploads",
   "file": "085-multipart-uploads.sql",
   "checksum": "2c833e2c9108649e1838e58b3de960c94b442b9647378d4e94420ee12a18cb8f"
+ },
+ {
+  "version": 86,
+  "name": "member-groups",
+  "file": "086-member-groups.sql",
+  "checksum": "773e908a75fef5fb910c0285ec1bcc71d58ba07f9cd863c03ba7002ad5c6d3fd"
  }
 ]

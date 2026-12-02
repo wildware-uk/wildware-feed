@@ -3,6 +3,7 @@ package dev.wildware.feed.server.http
 import dev.wildware.feed.server.App
 import dev.wildware.feed.server.auth.Passwords
 import dev.wildware.feed.server.domain.Given
+import dev.wildware.feed.server.domain.MemberGroups
 import dev.wildware.feed.server.domain.People
 import dev.wildware.feed.server.domain.Profiles
 import dev.wildware.feed.server.domain.invalid
@@ -151,6 +152,56 @@ fun Route.peopleRoutes(app: App) {
         },
     )
 
+    /** User groups (migration 086). The event carries nothing: the apps read the list again. */
+    fun groupsChanged() = app.bus.publish(MemberGroups.EVENT, buildJsonObject { })
+
+    fun groupFields(body: JsonObject): Pair<String?, List<MemberGroups.Ref>?> {
+        val unknown = body.keys - setOf("name", "members")
+        if (unknown.isNotEmpty()) throw invalid("a group takes name and members, not ${unknown.joinToString(", ")}")
+        val name = if ("name" in body) body["name"].jsString ?: throw invalid("name must be a string") else null
+        val members = if ("members" in body) {
+            val list = body["members"] as? JsonArray ?: throw invalid("members must be a list")
+            list.map { entry ->
+                val member = entry as? JsonObject ?: throw invalid("each member takes kind and id")
+                MemberGroups.Ref(
+                    member["kind"].jsString ?: throw invalid("each member takes kind and id"),
+                    member["id"].jsString ?: throw invalid("each member takes kind and id"),
+                )
+            }
+        } else {
+            null
+        }
+        return name to members
+    }
+
+    endpoint(
+        "/api/member-groups",
+        HttpMethod.Get to {
+            call.respondOwner(200, buildJsonObject { put("groups", JsonArray(app.memberGroups.list().map(::memberGroupView))) })
+        },
+        HttpMethod.Post to {
+            val (name, members) = groupFields(call.jsonObjectBody())
+            val group = app.memberGroups.create(name ?: throw invalid("a group needs a name"), members.orEmpty(), call.person.id)
+            groupsChanged()
+            call.respondOwner(201, buildJsonObject { put("group", memberGroupView(group)) })
+        },
+    )
+
+    endpoint(
+        "/api/member-groups/{id}",
+        HttpMethod.Patch to {
+            val (name, members) = groupFields(call.jsonObjectBody())
+            val group = app.memberGroups.change(call.parameters["id"] ?: "", name, members)
+            groupsChanged()
+            call.respondOwner(200, buildJsonObject { put("group", memberGroupView(group)) })
+        },
+        HttpMethod.Delete to {
+            app.memberGroups.delete(call.parameters["id"] ?: "")
+            groupsChanged()
+            call.respondOwner(200, buildJsonObject { put("deleted", true) })
+        },
+    )
+
     endpoint(
         "/api/invites",
         HttpMethod.Get to {
@@ -269,6 +320,19 @@ internal fun inviteToken(pasted: String): String? {
     Regex("/join/([A-Za-z0-9_-]{43})(?:[/?#]|$)").find(text)?.let { return it.groupValues[1] }
     Regex("[?&]token=([A-Za-z0-9_-]{43})(?:&|$)").find(text)?.let { return it.groupValues[1] }
     return null
+}
+
+fun memberGroupView(g: MemberGroups.Group): JsonObject = buildJsonObject {
+    put("id", g.id)
+    put("name", g.name)
+    put("members", JsonArray(g.members.map { m ->
+        buildJsonObject {
+            put("kind", m.kind)
+            put("id", m.id)
+            put("name", m.name)
+            put("handle", m.handle)
+        }
+    }))
 }
 
 /** A person as the apps see them; [email] only for yourself, and for owners and admins. */
