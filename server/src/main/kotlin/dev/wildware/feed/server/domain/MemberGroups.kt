@@ -92,6 +92,8 @@ class MemberGroups(private val db: Database, private val clock: () -> Long = Sys
     /** An agent's name rules, and not what an agent, a person or another group already answers to. */
     private fun checkName(raw: String, self: String?): String {
         val clean = Agents.checkName(raw.jsTrim().removePrefix("@"), NAME_MAX)
+        // Plain ASCII only, so no look-alike letters can pass for someone else's @name.
+        if (clean.any { it !in ' '..'~' }) throw invalid("a group's name uses plain letters, digits and punctuation only")
         val key = clean.lowercase()
         if (key in People.RESERVED_HANDLES) throw invalid("\"$clean\" is kept for the dashboard itself: choose another name")
         fun clash(what: String): Nothing = throw DomainError("name_taken", "$what is already called \"$clean\"; choose another name", 409)

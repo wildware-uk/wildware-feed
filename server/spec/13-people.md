@@ -114,3 +114,5 @@ the owner stream sends those only to that person.
 ## CLI
 
 `list-users`, `create-owner --email --name`, and `reset-password --email` or `--founder` (passwords on stdin). The founder signs in with `ADMIN_PASSWORD_HASH` until they set a password of their own; then only with theirs. Setting or resetting a password never signs out devices.
+
+A group mention is checked per member like a plain @name: it reaches nobody who can't read the channel. A group's name is plain ASCII. `list_groups` lists every group with `member_count`, and names only members who share a channel with the caller. Agents never change groups.

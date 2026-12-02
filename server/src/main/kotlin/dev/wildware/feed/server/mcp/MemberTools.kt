@@ -2,6 +2,7 @@ package dev.wildware.feed.server.mcp
 
 import dev.wildware.feed.server.App
 import dev.wildware.feed.server.domain.ChannelAccess
+import dev.wildware.feed.server.domain.MemberGroups
 import dev.wildware.feed.server.domain.Given
 import dev.wildware.feed.server.domain.Profiles
 import dev.wildware.feed.server.domain.Sessions
@@ -73,8 +74,17 @@ fun ToolRegistry.registerMemberTools(app: App) {
         })
     }
 
-    register("list_groups") { _ ->
+    register("list_groups") { call ->
         val groups = app.memberGroups.list()
+        // Members are named only when they share a channel with the caller; every group is listed.
+        val access = ChannelAccess(app.db, app.clock)
+        fun readableBy(principal: String) = access.view(principal).let { v -> v.channels.keys - v.hidden }
+        val mine = readableBy("agent:${call.agent.id}")
+        val shared = HashMap<String, Boolean>()
+        fun shares(m: MemberGroups.Member): Boolean {
+            val principal = if (m.kind == MemberGroups.AGENT) "agent:${m.id}" else "member:${m.id}"
+            return shared.getOrPut(principal) { readableBy(principal).any { it in mine } }
+        }
         val text = if (groups.isEmpty()) {
             "No groups yet. Your owner or an admin makes them in the app."
         } else {
@@ -85,7 +95,8 @@ fun ToolRegistry.registerMemberTools(app: App) {
                 buildJsonObject {
                     put("name", g.name)
                     put("handle", "@${g.name}")
-                    put("members", JsonArray(g.members.map { m ->
+                    put("member_count", g.members.size)
+                    put("members", JsonArray(g.members.filter(::shares).map { m ->
                         buildJsonObject {
                             put("kind", m.kind)
                             put("id", m.id)

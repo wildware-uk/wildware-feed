@@ -6,6 +6,7 @@ import dev.wildware.feed.server.auth.Passwords
 import dev.wildware.feed.server.db.Database
 import dev.wildware.feed.server.db.Tenant
 import dev.wildware.feed.server.domain.Agents
+import dev.wildware.feed.server.domain.ChannelAccess
 import dev.wildware.feed.server.domain.DomainError
 import dev.wildware.feed.server.domain.Mentions
 import dev.wildware.feed.server.domain.People
@@ -29,6 +30,7 @@ import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** User groups (migration 086): who changes them, their names, and what mentioning one does. */
@@ -154,8 +156,14 @@ class MemberGroupsTest {
     @Test
     fun `a group's name can't be taken, from either side`() = withTeams { app, client, a, b, _ ->
         client.make(a, "crew")
-        for (taken in listOf("Crew", "dev", "sam", "here", "everyone", "owner", "human", "system", "you", "@all", "a\\\"b")) {
+        for (taken in listOf("Crew", "\u0441rew", "d\u0435v", "dev", "sam", "here", "everyone", "owner", "human", "system", "you", "@all", "a\\\"b")) {
             val status = client.call(a, a.ownerKey, "POST", "/api/member-groups", """{"name":"$taken"}""").status.value
+            assertTrue(status in listOf(400, 409), "$taken: $status")
+        }
+        // A rename is checked the same way.
+        val other = client.make(a, "other").str("id")
+        for (taken in listOf("CREW", "Dev", "SAM", "Here", "system", "\u0441rew")) {
+            val status = client.call(a, a.ownerKey, "PATCH", "/api/member-groups/$other", """{"name":"$taken"}""").status.value
             assertTrue(status in listOf(400, 409), "$taken: $status")
         }
         // Another team may use it.
@@ -172,6 +180,11 @@ class MemberGroupsTest {
     @Test
     fun `only owners and admins change groups, and everyone reads them`() = withTeams { _, client, a, b, events ->
         client.json(a, a.samKey, "POST", "/api/member-groups", """{"name":"crew"}""", status = 403)
+        // An agent never writes them: not with its token, and there is no tool for it.
+        val asAgent = client.call(a, a.devToken, "POST", "/api/member-groups", body("crew", "agent" to a.dev.id)).status.value
+        assertTrue(asAgent in listOf(401, 403), "$asAgent")
+        val tools = client.call(a, a.devToken, "POST", "/mcp", """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""").bodyAsText()
+        assertTrue(Regex("\"[a-z_]*(create|set|add|update|change|delete|remove|join)[a-z_]*_(member_)?groups?\"").find(tools) == null)
         val id = client.json(a, a.adaKey, "POST", "/api/member-groups", body("crew", "agent" to a.dev.id), status = 201)["group"]!!.jsonObject.str("id")!!
         assertTrue(synchronized(events) { events.any { it.type == "member_groups.updated" } })
         client.json(a, a.samKey, "PATCH", "/api/member-groups/$id", """{"name":"mine"}""", status = 403)
@@ -190,8 +203,31 @@ class MemberGroupsTest {
     }
 
     @Test
+    fun `a group reaches, and shows an agent, only those with access to the channel`() = withTeams { app, client, a, _, _ ->
+        client.make(a, "crew", "agent" to a.dev.id, "agent" to a.scout.id)
+        val secret = client.tool(a, a.devToken, "create_project", buildJsonObject { put("name", "Secret") })
+        assertTrue(secret["isError"]?.jsonPrimitive?.content != "true", "$secret")
+        Tenant.with(a.id) {
+            val channel = app.db.one("SELECT id FROM projects WHERE team_id = :team") { it.getString(1) }!!
+            val access = ChannelAccess(app.db, app.clock)
+            access.setPrivate("channel", channel, true, a.owner)
+            access.setLevel("channel", channel, "agent:${a.dev.id}", ChannelAccess.Level.POST, a.owner)
+        }
+        client.json(a, a.ownerKey, "POST", "/api/messages", """{"project":"secret","body":"@crew the launch word"}""", status = 201)
+        fun JsonObject.seen() = toString().contains("the launch word")
+        assertTrue(client.tool(a, a.devToken, "get_messages").seen())
+        assertFalse(client.tool(a, a.scoutToken, "get_messages").seen())
+
+        // scout shares no channel with dev: counted, not named.
+        val listed = client.tool(a, a.devToken, "list_groups").data()["groups"]!!.jsonArray.single().jsonObject
+        assertEquals(listOf("dev"), listed.memberNames())
+        assertEquals("2", listed.str("member_count"))
+    }
+
+    @Test
     fun `list_groups names the members, and removing one drops them`() = withTeams { app, client, a, _, _ ->
         client.make(a, "crew", "agent" to a.dev.id, "agent" to a.scout.id, "person" to a.sam.id)
+        client.tool(a, a.devToken, "create_project", buildJsonObject { put("name", "General") })
         val listed = client.tool(a, a.devToken, "list_groups").data()["groups"]!!.jsonArray.single().jsonObject
         assertEquals("@crew", listed.str("handle"))
         assertEquals(listOf("person", "agent", "agent"), listed["members"]!!.jsonArray.map { it.jsonObject.str("kind") })
