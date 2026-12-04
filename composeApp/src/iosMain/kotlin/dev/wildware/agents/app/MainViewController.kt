@@ -31,6 +31,7 @@ fun MainViewController(
     documentPicker: FilePicker? = null,
     voiceInput: VoiceInput? = null,
 ): UIViewController {
+    renderRefreshNewScreen(navigator)
     val platform = iosPlatform(sessions, dataDir, outboxDir, photoPicker, documentPicker, voiceInput)
     return ComposeUIViewController(
         configure = {

@@ -93,8 +93,15 @@ fun AgentsApp(
     navigator: AppNavigator? = null,
 ) {
     val scope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
-    DisposableEffect(scope) { onDispose { scope.cancel() } }
     val model = remember { AppModel(platform, scope) }
+    // The iPhone can throw this screen away and build a new one (RenderRefreshPolicy): close the open
+    // team's session first, so the old one leaves no connection or network client behind.
+    DisposableEffect(scope) {
+        onDispose {
+            model.close()
+            scope.cancel()
+        }
+    }
     AgentsApp(platform, model, dark, accessibility, safeArea, navigator)
 }
 

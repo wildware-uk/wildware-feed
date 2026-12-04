@@ -387,6 +387,16 @@ class AppModel(
         mutableScreen.value = AppScreen.SigningIn()
     }
 
+    /** The screen that made this model is going: stops the open session. Nothing saved is touched. */
+    fun close() {
+        watcher?.cancel()
+        watcher = null
+        (current ?: (mutableScreen.value as? AppScreen.Signed)?.session)?.stop()
+        current = null
+        demoServer?.close()
+        demoServer = null
+    }
+
     /**
      * Signs out of the open team: tells its dashboard (unless [notice] says the dashboard ended it
      * already), forgets its key and files, and opens the most recently used team left, if any.

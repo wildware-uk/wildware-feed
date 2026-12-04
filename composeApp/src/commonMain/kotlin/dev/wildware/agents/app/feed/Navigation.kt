@@ -1,5 +1,6 @@
 package dev.wildware.agents.app.feed
 
+import dev.wildware.agents.app.RenderRefreshPolicy
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import kotlinx.coroutines.delay
@@ -88,7 +89,28 @@ class AppNavigator {
 
     /** Marks [request] as handled, unless a newer one has already replaced it. */
     internal fun handled(request: OpenCard) {
-        pending.compareAndSet(request, null)
+        if (pending.compareAndSet(request, null)) openedThisTrip = request
+    }
+
+    /** The card and invite the screen took since the app last went away, kept for [replayThisTrip]. */
+    private var openedThisTrip: OpenCard? = null
+    private var invitedThisTrip: InviteLink? = null
+
+    /** The app has gone to the background: what was opened before now is never opened again. */
+    fun newTrip() {
+        openedThisTrip = null
+        invitedThisTrip = null
+    }
+
+    /**
+     * The iPhone app is throwing its screen away and building a new one ([RenderRefreshPolicy]).
+     * A tap the old screen already took on the way back would be lost with it, so it is offered to
+     * the new screen. Once only, and never over one still waiting.
+     */
+    internal fun replayThisTrip() {
+        openedThisTrip?.let { pending.compareAndSet(null, it.copy(serial = ++serial)) }
+        invitedThisTrip?.let { pendingInvite.compareAndSet(null, it.copy(serial = ++serial)) }
+        newTrip()
     }
 
     private val pendingShare = MutableStateFlow<SharedDraft?>(null)
@@ -124,7 +146,7 @@ class AppNavigator {
     }
 
     internal fun handled(invite: InviteLink) {
-        pendingInvite.compareAndSet(invite, null)
+        if (pendingInvite.compareAndSet(invite, null)) invitedThisTrip = invite
     }
 }
 
