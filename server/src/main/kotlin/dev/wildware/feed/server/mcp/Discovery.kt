@@ -71,6 +71,12 @@ object Discovery {
         val started = System.nanoTime()
         var outcome = "ok"
         try {
+            // Schema.check drops keys it does not name without a word, so a stray key is refused here.
+            val stray = if (name == CALL) strayKeys(params) else emptyList()
+            if (stray.isNotEmpty()) {
+                outcome = "invalid"
+                return ToolResult.sdkError(strayMessage(params, stray), invalidArguments = true)
+            }
             val (args, issues) = Schema.check(schemas.getValue(name), params?.get("arguments"))
             if (issues.isNotEmpty()) {
                 outcome = "invalid"
@@ -85,6 +91,19 @@ object Discovery {
         } finally {
             if (outcome.isNotEmpty()) Telemetry.toolCall(name, outcome, System.nanoTime() - started)
         }
+    }
+
+    /** Keys call_tool's arguments carry beside `name` and `arguments`, e.g. `media_ids` left outside `arguments`. */
+    private fun strayKeys(params: JsonObject?): List<String> {
+        val args = params?.get("arguments") as? JsonObject ?: return emptyList()
+        return args.keys.filter { it != "name" && it != "arguments" }
+    }
+
+    private fun strayMessage(params: JsonObject?, stray: List<String>): String {
+        val tool = str((params?.get("arguments") as? JsonObject)?.get("name")) ?: "post_message"
+        val keys = stray.joinToString(", ")
+        val example = stray.joinToString(", ") { "$it: [...]" }
+        return "call_tool takes only name and arguments. Put $keys inside arguments: call_tool({name: \"$tool\", arguments: {..., $example}})."
     }
 
     private fun entries(app: App): List<JsonObject> =

@@ -322,6 +322,56 @@ class ToolDiscoveryTest {
     }
 
     @Test
+    fun `call_tool refuses a key outside arguments and runs nothing`() = withApp {
+        viaCall(scoutToken, "create_project", args("name" to "Web", "slug" to "web"))
+        val stray = buildJsonObject {
+            put("name", "post_message")
+            put("arguments", buildJsonObject { put("channel", "web"); put("body", "stray body") })
+            put("media_ids", buildJsonArray { add(JsonPrimitive("m1")) })
+        }
+        val refused = direct(scoutToken, "call_tool", stray)
+        assertEquals("true", refused["isError"]!!.jsonPrimitive.content)
+        assertEquals(
+            "MCP error -32602: call_tool takes only name and arguments. Put media_ids inside arguments: " +
+                "call_tool({name: \"post_message\", arguments: {..., media_ids: [...]}}).",
+            refused.text(),
+        )
+        // The inner tool never ran: a run would answer with its structuredContent.
+        assertNull(refused["structuredContent"], refused.toString())
+    }
+
+    @Test
+    fun `call_tool names every stray key`() = withApp {
+        val two = buildJsonObject {
+            put("name", "post_message")
+            put("arguments", buildJsonObject { put("body", "hi") })
+            put("media_ids", buildJsonArray { add(JsonPrimitive("m1")) })
+            put("buttons", buildJsonArray { add(JsonPrimitive("Yes")) })
+        }
+        val refused = direct(scoutToken, "call_tool", two)
+        assertEquals("true", refused["isError"]!!.jsonPrimitive.content)
+        assertContains(refused.text(), "Put media_ids, buttons inside arguments: call_tool({name: \"post_message\", arguments: {..., media_ids: [...], buttons: [...]}}).")
+    }
+
+    @Test
+    fun `call_tool with only name and arguments still runs`() = withApp {
+        viaCall(scoutToken, "create_project", args("name" to "Web", "slug" to "web"))
+        val ok = direct(scoutToken, "call_tool", buildJsonObject {
+            put("name", "post_message")
+            put("arguments", buildJsonObject { put("channel", "web"); put("body", "normal body") })
+        })
+        assertNull(ok["isError"], ok.toString())
+        assertTrue(ok["structuredContent"] != null, "the post ran: ${ok}")
+    }
+
+    @Test
+    fun `call_tool with only name still runs a tool with no arguments`() = withApp {
+        val ok = direct(scoutToken, "call_tool", args("name" to "list_projects"))
+        assertNull(ok["isError"], ok.toString())
+        assertEquals(direct(scoutToken, "list_projects"), ok)
+    }
+
+    @Test
     fun `an unknown tool is refused with a pointer to list_tools`() = withApp {
         val unknown = viaCall(scoutToken, "post_everything")
         assertEquals("true", unknown["isError"]!!.jsonPrimitive.content)
