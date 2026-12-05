@@ -1,6 +1,8 @@
 package dev.wildware.feed.server
 
 import dev.wildware.feed.server.http.ServerInfo
+import io.ktor.util.cio.ChannelWriteException
+import io.ktor.utils.io.ClosedWriteChannelException
 import io.sentry.Sentry
 import io.sentry.SentryAttributes
 import io.sentry.SentryEvent
@@ -9,6 +11,7 @@ import io.sentry.SentryLogLevel
 import io.sentry.SentryOptions
 import io.sentry.logger.SentryLogParameters
 import io.sentry.protocol.SentryTransaction
+import java.io.IOException
 
 /**
  * Crash reports for a server that is given somewhere to send them: `SENTRY_DSN`. Without it, the
@@ -70,10 +73,31 @@ object CrashReports {
         return true
     }
 
-    /** A request that failed with [error] (its answer is a 500): reported, if reports are on. */
+    /** A request that failed with [error] (its answer is a 500): reported, if reports are on. A client that hung up is not reported. */
     fun requestFailed(error: Throwable, method: String, route: String?) {
+        if (isClientHangUp(error)) return
         reporter?.let { report -> runCatching { report(error, method, route) } }
     }
+
+    /**
+     * True when the client went away while the server was still writing: a closed or broken channel,
+     * or a socket that says broken pipe or connection reset. The server did nothing wrong, so these are not errors.
+     */
+    internal fun isClientHangUp(error: Throwable): Boolean {
+        val seen = HashSet<Throwable>()
+        var link: Throwable? = error
+        var depth = 0
+        while (link != null && depth < MAX_CAUSE_DEPTH && seen.add(link)) {
+            if (link is ChannelWriteException || link is ClosedWriteChannelException) return true
+            if (link is IOException && HANG_UP_MESSAGES.any { link.message?.contains(it, ignoreCase = true) == true }) return true
+            link = link.cause
+            depth++
+        }
+        return false
+    }
+
+    private const val MAX_CAUSE_DEPTH = 10
+    private val HANG_UP_MESSAGES = listOf("Broken pipe", "Connection reset by peer")
 
     internal fun SentryOptions.forCrashReports(dsn: String, environment: String, tracesRate: Double = 0.0, logsOn: Boolean = false) {
         this.dsn = dsn

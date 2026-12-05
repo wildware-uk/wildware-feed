@@ -9,6 +9,8 @@ import io.ktor.client.request.header
 import io.ktor.http.HttpMethod
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.ktor.util.cio.ChannelWriteException
+import io.ktor.utils.io.ClosedWriteChannelException
 import io.sentry.Breadcrumb
 import io.sentry.JsonSerializer
 import io.sentry.SentryEvent
@@ -16,6 +18,7 @@ import io.sentry.SentryOptions
 import io.sentry.protocol.Message
 import io.sentry.protocol.Request
 import io.sentry.protocol.User
+import java.io.IOException
 import java.io.StringWriter
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -79,6 +82,41 @@ class CrashReportsTest {
         assertFalse(options.isTracingEnabled)
         assertNull(options.beforeBreadcrumb!!.execute(Breadcrumb("hello"), io.sentry.Hint()))
         assertTrue(options.release!!.startsWith("wildware-feed-server@"))
+    }
+
+    @Test
+    fun `a write that fails because the client hung up is a hang-up`() {
+        assertTrue(CrashReports.isClientHangUp(ChannelWriteException("write failed", IOException("Broken pipe"))))
+        assertTrue(CrashReports.isClientHangUp(ClosedWriteChannelException()))
+        assertTrue(CrashReports.isClientHangUp(IOException("outer", IOException("middle", IOException("Connection reset by peer")))))
+        assertTrue(CrashReports.isClientHangUp(IOException("CONNECTION RESET BY PEER")))
+    }
+
+    @Test
+    fun `other failures are not hang-ups`() {
+        assertFalse(CrashReports.isClientHangUp(IOException("disk full")))
+        assertFalse(CrashReports.isClientHangUp(IllegalStateException("no")))
+        assertFalse(CrashReports.isClientHangUp(IllegalStateException("outer", IOException("disk full"))))
+    }
+
+    @Test
+    fun `a cause chain that loops back on itself ends`() {
+        val first = IllegalStateException("first")
+        val second = IllegalStateException("second")
+        first.initCause(second)
+        second.initCause(first)
+        assertFalse(CrashReports.isClientHangUp(first))
+    }
+
+    @Test
+    fun `a client hang-up is not reported and a real error is`() {
+        val reported = mutableListOf<Throwable>()
+        CrashReports.reporter = { error, _, _ -> reported += error }
+        CrashReports.requestFailed(ChannelWriteException("write failed", IOException("Broken pipe")), "GET", "/api/x")
+        assertTrue(reported.isEmpty())
+        val real = IllegalStateException("boom")
+        CrashReports.requestFailed(real, "GET", "/api/x")
+        assertEquals(listOf<Throwable>(real), reported)
     }
 
     @Test

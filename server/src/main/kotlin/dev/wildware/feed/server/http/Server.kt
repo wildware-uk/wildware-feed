@@ -91,7 +91,9 @@ fun Application.feed(app: App, placeOf: (ApplicationCall) -> Place = { Hosts.pla
                 "http.request.method" to method, "http.route" to (call.attributes.getOrNull(RoutePattern) ?: "other"), "error.type" to Telemetry.errorType(e),
             )
             if (call.response.isCommitted) throw e
-            call.application.environment.log.error("Unhandled: $method ${call.attributes.getOrNull(RoutePattern) ?: "(no route)"}", e)
+            val route = call.attributes.getOrNull(RoutePattern) ?: "(no route)"
+            if (CrashReports.isClientHangUp(e)) call.application.environment.log.debug("Client hung up: $method $route")
+            else call.application.environment.log.error("Unhandled: $method $route", e)
             call.respondRaw(500, INTERNAL_ERROR, Wire.JSON)
         } finally {
             val route = call.attributes.getOrNull(RoutePattern)
