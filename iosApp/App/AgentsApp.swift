@@ -73,9 +73,10 @@ struct RootView: View {
                 // Always ask, so the trip is used up even when the rebuild is skipped.
                 let rebuild = IosRenderRefreshKt.renderRefreshOnReturn()
                 // A system screen (photo or file picker, share sheet) would outlive the rebuild and hand
-                // its result to a screen that is gone. Keep the old screen then.
-                if rebuild && !isPresentingSystemScreen() {
-                    IosRenderRefreshKt.renderRefreshRebuilding()
+                // its result to a screen that is gone. A voice note still recording (the app can record
+                // in the background) would have no screen left to stop it. Keep the old screen then.
+                if rebuild && !isPresentingSystemScreen() && !VoiceNotes.shared.isRecording {
+                    IosRenderRefreshKt.renderRefreshRebuilding(navigator: model.navigator)
                     composeGeneration += 1
                 }
             }

@@ -27,7 +27,7 @@ import kotlinx.serialization.json.put
  * A dashboard server in memory: the snapshot reads answer from the fields below, and every
  * `GET /api/stream` opens a [Connection] the test writes events into and drops at will.
  */
-class FakeDashboard(scheduler: TestCoroutineScheduler) {
+class FakeDashboard(private val scheduler: TestCoroutineScheduler) {
     private val json = Json { encodeDefaults = true; explicitNulls = true }
 
     var projects = listOf(project("p1", "mega", "Mega"), project("p2", "other", "Other"))
@@ -106,13 +106,14 @@ class FakeDashboard(scheduler: TestCoroutineScheduler) {
         }
     }
 
-    val engine = MockEngine(MockEngineConfig().apply {
+    /** A new engine onto this dashboard: each client gets its own, as a client closes its engine. */
+    private fun engine() = MockEngine(MockEngineConfig().apply {
         dispatcher = StandardTestDispatcher(scheduler)
         reuseHandlers = true
         addHandler { request -> route(request) }
     })
 
-    fun client(token: String? = "device-key") = DashboardClient("https://dash.test/", token, engine)
+    fun client(token: String? = "device-key") = DashboardClient("https://dash.test/", token, engine())
 
     fun count(pathPrefix: String) = calls.count { it.startsWith(pathPrefix) }
 

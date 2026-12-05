@@ -32,6 +32,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.sync.withLock
 
 /** Where the demo's sessions think they are. Nothing is ever sent there: the demo answers itself. */
@@ -105,11 +108,11 @@ class AppModel(
 
     private val savedTeams = MutableStateFlow(SavedTeams())
 
-    /** One change of open team at a time: each waits for the last to finish closing its team. */
-    private val changing = Mutex()
+    /** Set once by [close]: from then on this model opens nothing and changes no team. */
+    private val closed = MutableStateFlow(false)
 
-    /** Runs [change] after any change of team already under way. */
-    private fun changeTeams(change: suspend () -> Unit): Job = scope.launch { changing.withLock { change() } }
+    /** Runs [change] after any change of team already under way, in this model or a closing one. */
+    private fun changeTeams(change: suspend () -> Unit): Job = scope.launch { teamChanges.withLock { if (!closed.value) change() } }
 
     /** Every team this device is signed in to, the open one marked, in the order they were added. */
     val teams: StateFlow<List<TeamEntry>> = combine(savedTeams, watch.waiting) { saved, waiting ->
@@ -147,11 +150,13 @@ class AppModel(
     val webApp: Boolean get() = platform.homeServer != null
 
     init {
-        val saved = teamList.load()
         val home = platform.homeServer
-        val first = saved.activeTeam ?: saved.teams.maxByOrNull { it.lastUsed }
         when {
-            first != null -> changeTeams { openTeam(first) }
+            // Read again once it is this model's turn: a model closing before it may have changed the open team.
+            teamList.load().teams.isNotEmpty() -> changeTeams {
+                val saved = teamList.load()
+                (saved.activeTeam ?: saved.teams.maxByOrNull { it.lastUsed })?.let { openTeam(it) }
+            }
             home != null -> scope.launch { adoptCookie(home) }
         }
         scope.launch { watch.signedOut.collect { key -> changeTeams { forgetTeam(key, endDevice = false) } } }
@@ -243,7 +248,7 @@ class AppModel(
         val flow = hostedLogin ?: error("this app has no hosted Log in")
         teamList.find(team.address)?.let { known ->
             flow.startOver()
-            changing.withLock { openTeam(known) }
+            teamChanges.withLock { if (!closed.value) openTeam(known) }
             return
         }
         val signed = flow.join(team, deviceName)
@@ -275,7 +280,8 @@ class AppModel(
      * A new sign-in: added to the teams and opened. Signed in again to a team already here, it
      * takes that team's place, and the device it replaces is ended on the dashboard.
      */
-    private suspend fun addTeam(saved: SavedSession, name: String? = null) = changing.withLock {
+    private suspend fun addTeam(saved: SavedSession, name: String? = null) = teamChanges.withLock {
+        if (closed.value) return@withLock
         closeCurrent()
         val (team, replaced) = teamList.add(saved, name)
         if (replaced != null && replaced.token != SignIn.CookieSession && replaced.token != saved.token) endDevice(replaced)
@@ -387,14 +393,33 @@ class AppModel(
         mutableScreen.value = AppScreen.SigningIn()
     }
 
-    /** The screen that made this model is going: stops the open session. Nothing saved is touched. */
-    fun close() {
-        watcher?.cancel()
-        watcher = null
-        (current ?: (mutableScreen.value as? AppScreen.Signed)?.session)?.stop()
-        current = null
-        demoServer?.close()
-        demoServer = null
+    /**
+     * The screen that made this model is going (the iPhone rebuilds it: RenderRefreshPolicy). Nothing
+     * saved is touched. Once any change of team under way has finished, the open session stops and its
+     * outbox settles: nothing it started is still sending or writing. Then [then] runs (the screen
+     * cancels the model's scope there), still before any other change of team. A model made after this opens its team only after that, as it
+     * waits for the same lock; nothing here blocks the calling thread. Only the first call does anything.
+     */
+    fun close(then: () -> Unit = {}) {
+        if (!closed.compareAndSet(false, true)) return
+        // Started at once, so it is in the queue for the lock before a new model can be.
+        closing.launch(start = CoroutineStart.UNDISPATCHED) {
+            teamChanges.withLock {
+                try {
+                    watcher?.cancel()
+                    watcher = null
+                    watch.stop()
+                    val session = current ?: (mutableScreen.value as? AppScreen.Signed)?.session
+                    current = null
+                    session?.stopAndSettle()
+                    demoServer?.close()
+                    demoServer = null
+                } finally {
+                    // Still holding the lock: the next model opens its team only after this.
+                    then()
+                }
+            }
+        }
     }
 
     /**
@@ -469,6 +494,8 @@ class AppModel(
     }
 
     private fun start(team: SavedTeam) {
+        // A closed model starts nothing: a change under way when it closed ends here.
+        if (closed.value) return
         // Signed in, however it happened: a hosted "Log in" half done is over, and its account sign-in ends.
         hostedLogin?.startOver()
         val session = DashboardSession(team.session, platform, scope, teamFiles = platform.teamFiles(team.key))
@@ -489,7 +516,17 @@ class AppModel(
         watch.watch(saved.teams.filter { it.key != saved.active })
     }
 
-    private companion object {
-        const val LinkPrefix = "link:"
+    internal companion object {
+        private const val LinkPrefix = "link:"
+
+        /**
+         * One change of open team at a time, across every model in the app: each waits for the last
+         * to finish closing its team. Shared because the iPhone can make a new model while the old
+         * one is still closing, and both use the same saved teams and outbox files.
+         */
+        internal val teamChanges = Mutex()
+
+        /** Where a closing model settles: not its own scope, which is cancelled once it has. */
+        private val closing = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     }
 }

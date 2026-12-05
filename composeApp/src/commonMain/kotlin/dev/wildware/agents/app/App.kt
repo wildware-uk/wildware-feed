@@ -91,16 +91,21 @@ fun AgentsApp(
     safeArea: SafeArea = SafeArea(),
     /** Where notifications, widgets and search ask the feed to go. */
     navigator: AppNavigator? = null,
+    /**
+     * Handed this screen's way to close its model, once it has one. The iPhone keeps it, to close the
+     * old model itself when it builds a new screen, in case the old screen is never disposed.
+     */
+    onClose: (close: () -> Unit) -> Unit = {},
 ) {
     val scope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     val model = remember { AppModel(platform, scope) }
-    // The iPhone can throw this screen away and build a new one (RenderRefreshPolicy): close the open
-    // team's session first, so the old one leaves no connection or network client behind.
-    DisposableEffect(scope) {
-        onDispose {
-            model.close()
-            scope.cancel()
-        }
+    // The iPhone can throw this screen away and build a new one (RenderRefreshPolicy): its model closes
+    // the open team's session, lets its outbox settle, then its scope ends, so it leaves no connection,
+    // network client or half-written file behind. Safe to call twice: only the first does anything.
+    val close = remember(model) { { model.close { scope.cancel() } } }
+    DisposableEffect(model) {
+        onClose(close)
+        onDispose { close() }
     }
     AgentsApp(platform, model, dark, accessibility, safeArea, navigator)
 }
@@ -136,8 +141,11 @@ fun AgentsApp(
     // since joining makes a new person and this device signs out to be them.
     var joinWith by remember { mutableStateOf<InviteLink?>(null) }
     var confirmJoin by remember { mutableStateOf<InviteLink?>(null) }
+    // Which screen this is: once the iPhone has built a new one in its place, this one takes nothing more.
+    val generation = remember(navigator) { navigator?.generation ?: 0 }
     LaunchedEffect(navigator) {
         navigator?.invites?.filterNotNull()?.collect { invite ->
+            if (!navigator.isLive(generation)) return@collect
             navigator.handled(invite)
             if (model.screen.value is AppScreen.SigningIn) joinWith = invite else confirmJoin = invite
         }
@@ -146,6 +154,7 @@ fun AgentsApp(
     // A notification from a team that isn't open opens that team first; its feed then takes the request.
     LaunchedEffect(navigator) {
         navigator?.requests?.filterNotNull()?.collect { request ->
+            if (!navigator.isLive(generation)) return@collect
             val server = request.server ?: return@collect
             when {
                 model.isOpen(server) -> Unit

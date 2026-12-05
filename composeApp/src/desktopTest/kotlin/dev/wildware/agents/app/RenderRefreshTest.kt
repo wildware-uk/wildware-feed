@@ -72,4 +72,32 @@ class RenderRefreshTest {
 
         assertEquals("new", navigator.requests.value?.cardId)
     }
+
+    @Test
+    fun aReplacedScreenTakesNoMoreRequests() {
+        val navigator = AppNavigator()
+        val old = navigator.generation
+        assertTrue(navigator.isLive(old))
+
+        navigator.nextGeneration()
+
+        assertFalse(navigator.isLive(old), "the old screen leaves requests to the new one")
+        assertTrue(navigator.isLive(navigator.generation))
+    }
+
+    @Test
+    fun draftsStayWithTheScreenUnlessKept() {
+        assertNull(AppNavigator().drafts("https://a.test"), "Android, desktop and web keep drafts on the screen, as before")
+    }
+
+    @Test
+    fun keptDraftsOutliveTheScreenAndNeverCrossTeams() {
+        val navigator = AppNavigator().apply { keepsDrafts = true }
+        navigator.drafts("https://a.test")!!["project:p1"] = "half a thought"
+
+        // A new screen on the same team finds it, whichever way the address is written.
+        assertEquals("half a thought", navigator.drafts("https://a.test/")!!["project:p1"])
+        // Another team's box with the same key does not.
+        assertNull(navigator.drafts("https://b.test")!!["project:p1"])
+    }
 }

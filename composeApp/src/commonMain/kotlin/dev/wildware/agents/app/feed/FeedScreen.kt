@@ -213,7 +213,9 @@ fun FeedScreen(
     onAwayFromTop: (Boolean) -> Unit = {},
     onEvent: (FeedEvent) -> Unit = {},
 ) {
-    val ui = remember(state) { FeedUi(preview, state, onEvent) }
+    // On the iPhone the unsent words outlive the screen, which can be rebuilt (RenderRefreshPolicy).
+    val here = LocalDashboardAddress.current
+    val ui = remember(state, here) { FeedUi(preview, state, navigator?.drafts(here) ?: mutableMapOf(), onEvent) }
     ui.onEvent = onEvent
     ui.onAwayFromTop = onAwayFromTop
     // One watcher for the whole feed, rather than one per card: marks cards that just moved on.

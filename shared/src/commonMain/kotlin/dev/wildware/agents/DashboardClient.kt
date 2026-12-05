@@ -77,7 +77,8 @@ enum class ApnsEnvironment(val wireName: String) { Sandbox("sandbox"), Productio
 class DashboardClient(
     server: String,
     private val deviceToken: String?,
-    engine: HttpClientEngine,
+    /** This client's own: [close] closes it. Never hand one engine to two clients. */
+    private val engine: HttpClientEngine,
 ) {
     /** The dashboard's address, ending in a slash. Media paths go after it. */
     val serverUrl: String = server.trimEnd('/') + "/"
@@ -1203,7 +1204,14 @@ class DashboardClient(
         return uploadMedia(file, sent).id
     }
 
-    fun close() = http.close()
+    /**
+     * Ends the client and its engine. An [HttpClient] made from an engine leaves the engine open, and
+     * on the iPhone each engine holds its own network session.
+     */
+    fun close() {
+        http.close()
+        engine.close()
+    }
 
     /**
      * Signs this device out on the dashboard: its key stops working, it leaves the device list, and

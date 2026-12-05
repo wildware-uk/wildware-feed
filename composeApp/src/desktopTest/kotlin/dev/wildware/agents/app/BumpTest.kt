@@ -28,7 +28,7 @@ import org.jetbrains.skia.Bitmap
 class BumpTest {
     private val update = FakeFeed.state.sections.flatMap { it.items }.filterIsInstance<FeedItem.Update>().first()
     private fun sections(at: Long) = listOf(FeedSection("Today", listOf(update.copy(activityAt = at))))
-    private fun ui() = FeedUi(ScreenPreview(), mutableStateOf(FakeFeed.state), {})
+    private fun ui() = FeedUi(ScreenPreview(), mutableStateOf(FakeFeed.state)) {}
 
     @Test
     fun onlyActivityMovingOnIsABump() {

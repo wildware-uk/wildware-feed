@@ -30,6 +30,14 @@ class DashboardClientTest {
         respond(body, status, headersOf(HttpHeaders.ContentType, "application/json"))
 
     @Test
+    fun `closing a client closes the engine it was given`() {
+        val engine = MockEngine { respond("") }
+        DashboardClient("https://dash.test/", "device-key", engine).close()
+
+        assertFalse(engine.coroutineContext[kotlinx.coroutines.Job]!!.isActive, "no idle network session is left behind")
+    }
+
+    @Test
     fun `summary is read with the device key`() = runTest {
         val summary = client { json(SUMMARY) }.summary()
 

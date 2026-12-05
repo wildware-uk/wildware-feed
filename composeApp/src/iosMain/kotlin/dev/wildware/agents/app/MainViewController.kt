@@ -32,6 +32,8 @@ fun MainViewController(
     voiceInput: VoiceInput? = null,
 ): UIViewController {
     renderRefreshNewScreen(navigator)
+    // The screen can be rebuilt while the app runs: unsent words are kept past it.
+    navigator.keepsDrafts = true
     val platform = iosPlatform(sessions, dataDir, outboxDir, photoPicker, documentPicker, voiceInput)
     return ComposeUIViewController(
         configure = {
@@ -45,6 +47,6 @@ fun MainViewController(
         // One safe area for the app's life. The keyboard moves its bottom every frame while it
         // slides; only the padding that reads it moves, nothing redraws.
         val safeArea = rememberSystemSafeArea()
-        if (sample) AgentsPreview(safeArea = safeArea) else AgentsApp(platform, safeArea = safeArea, navigator = navigator)
+        if (sample) AgentsPreview(safeArea = safeArea) else AgentsApp(platform, safeArea = safeArea, navigator = navigator, onClose = ::renderRefreshScreenOpened)
     }
 }

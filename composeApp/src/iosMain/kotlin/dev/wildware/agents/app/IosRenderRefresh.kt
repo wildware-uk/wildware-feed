@@ -27,8 +27,24 @@ fun renderRefreshLeft(navigator: AppNavigator) {
 /** The app is active again. True means the shell should rebuild the screen now. */
 fun renderRefreshOnReturn(): Boolean = renderRefresh.returned(nowMs())
 
-/** The shell is about to rebuild the screen: empty Skia's shared cache of drawn letters too. */
-fun renderRefreshRebuilding() {
+/** Closes the live screen's model; set by each new screen ([renderRefreshScreenOpened]). */
+private var closeLiveScreen: (() -> Unit)? = null
+
+/** A screen has its model: [close] is how [renderRefreshRebuilding] ends it. */
+internal fun renderRefreshScreenOpened(close: () -> Unit) {
+    closeLiveScreen = close
+}
+
+/**
+ * The shell is about to rebuild the screen. The old screen stops taking notification taps and
+ * invites, and its model closes here rather than waiting for the screen to be disposed, which may
+ * never happen; the new model opens its team only once the old one has settled. Skia's shared cache
+ * of drawn letters is emptied too.
+ */
+fun renderRefreshRebuilding(navigator: AppNavigator) {
+    navigator.nextGeneration()
+    closeLiveScreen?.invoke()
+    closeLiveScreen = null
     Graphics.purgeFontCache()
     replayOnNewScreen = true
 }

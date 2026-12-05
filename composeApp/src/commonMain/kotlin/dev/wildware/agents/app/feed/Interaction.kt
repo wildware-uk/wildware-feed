@@ -551,7 +551,17 @@ data class FeedbackCompose(
  * screen knows about. It outlives each new [state] from the engine.
  */
 @Stable
-class FeedUi(preview: ScreenPreview, private val source: State<FeedState>, var onEvent: (FeedEvent) -> Unit) {
+class FeedUi(
+    preview: ScreenPreview,
+    private val source: State<FeedState>,
+    /**
+     * What was written and not sent, by box: each project's and each thread's. A box that leaves the
+     * screen (a thread closed, another project opened) finds its words here when it comes back. The
+     * iPhone keeps them past the screen ([AppNavigator.drafts]); elsewhere they go with it.
+     */
+    val drafts: MutableMap<String, String> = mutableMapOf(),
+    var onEvent: (FeedEvent) -> Unit,
+) {
     /**
      * Told whether the owner is away from the top of the feed. A view's place, not something the owner
      * did, so it is kept out of [onEvent].
@@ -874,12 +884,6 @@ class FeedUi(preview: ScreenPreview, private val source: State<FeedState>, var o
     fun closeComposer() {
         closeRequests++
     }
-
-    /**
-     * What was written and not sent, by box: each project's and each thread's. A box that leaves the
-     * screen (a thread closed, another project opened) finds its words here when it comes back.
-     */
-    val drafts = mutableMapOf<String, String>()
 
     /** Words and files shared in from another app, waiting for the next project composer on screen. */
     var incoming by mutableStateOf<SharedDraft?>(null)

@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsPropertyKey
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import dev.wildware.agents.app.design.AgentTheme
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -113,6 +114,40 @@ class AppNavigator {
         newTrip()
     }
 
+    /**
+     * Which screen is the live one. Each screen notes it when it starts; the iPhone moves it on when
+     * it throws a screen away ([RenderRefreshPolicy]). A screen that is no longer the live one takes
+     * no more requests or invites, so none can land on a screen that is going.
+     */
+    @kotlin.concurrent.Volatile
+    var generation: Int = 0
+        private set
+
+    /** A new screen is being built in place of the one showing: the old one stops taking requests. */
+    fun nextGeneration() {
+        generation++
+    }
+
+    /** Whether the screen that started at [generation] is still the live one. */
+    fun isLive(generation: Int): Boolean = generation == this.generation
+
+    /**
+     * Words written and not sent, per team ([drafts]). Only kept here when [keepsDrafts]: the iPhone,
+     * whose screen can be rebuilt under the owner. Elsewhere they stay with the screen, as before.
+     */
+    private val teamDrafts = mutableMapOf<String, MutableMap<String, String>>()
+
+    /** Set by the iPhone app, whose screen can be thrown away and built again while it runs. */
+    var keepsDrafts: Boolean = false
+
+    /**
+     * The unsent words of the team at [server], by box, kept for as long as the app runs, so a new
+     * screen finds what the last one had typed. Null where drafts stay with the screen ([keepsDrafts]).
+     * One map per team, so words written in one team never show in another's box.
+     */
+    fun drafts(server: String): MutableMap<String, String>? =
+        if (!keepsDrafts) null else teamDrafts.getOrPut(server.trimEnd('/')) { mutableMapOf() }
+
     private val pendingShare = MutableStateFlow<SharedDraft?>(null)
 
     /** Something shared into the app, waiting for the feed. */
@@ -193,8 +228,11 @@ private const val CardWaitMillis = 10_000L
 internal fun FollowNavigation(ui: FeedUi, navigator: AppNavigator?) {
     if (navigator == null) return
     val motion = AgentTheme.motion
+    // A screen the iPhone has replaced leaves every request to the new one.
+    val generation = remember(navigator) { navigator.generation }
     LaunchedEffect(ui, navigator) {
         navigator.shares.filterNotNull().collect { draft ->
+            if (!navigator.isLive(generation)) return@collect
             navigator.handled(draft)
             ui.menu = null
             ui.viewer = null
@@ -211,6 +249,7 @@ internal fun FollowNavigation(ui: FeedUi, navigator: AppNavigator?) {
     LaunchedEffect(ui, navigator, here) {
         // One for another team waits: the app opens that team, and its feed takes it.
         navigator.requests.filterNotNull().filter { it.server == null || dev.wildware.agents.app.session.TeamList.sameServer(it.server, here) }.collect { open ->
+            if (!navigator.isLive(generation)) return@collect
             navigator.handled(open)
             ui.goTo(open) { id -> if (folds.isFolded(id)) folds.set(id, false) }
         }
