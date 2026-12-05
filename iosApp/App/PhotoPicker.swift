@@ -130,9 +130,12 @@ private enum PickerPresenter {
 }
 
 /// The composer's paperclip, "Take photo": the system camera, for one still picture. It needs the
-/// camera permission, asked the first time. The photo goes as a JPEG, scaled down if it is over
-/// 10 MB. Cancelling attaches nothing.
+/// camera permission, asked the first time. The photo goes as a JPEG, upright, at most 4096 px on its
+/// long side and 10 MB. Cancelling attaches nothing.
 final class CameraPicker: NSObject, FilePicker, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    // The same rules as CameraPhoto in Kotlin (composeApp Attachments.kt): keep the two in step.
+    private static let maxLongSide: CGFloat = 4096
+    private static let jpegQuality: CGFloat = 0.85
     private static let limitBytes = 10 * 1024 * 1024
     private var onPicked: (([PendingFile]) -> Void)?
 
@@ -170,18 +173,27 @@ final class CameraPicker: NSObject, FilePicker, UIImagePickerControllerDelegate,
         onPicked = nil
     }
 
-    /// The picture as a JPEG; over the limit it is drawn smaller until it fits.
+    /// The picture as a JPEG. It is always drawn once more, which bakes the camera's sideways flag
+    /// into the pixels (viewers that ignore it would show a portrait photo on its side) and leaves
+    /// the metadata, location included, behind. The long side is capped, and over the byte limit
+    /// it is drawn smaller until it fits.
     private static func jpeg(_ image: UIImage) -> Data? {
-        var current = image
-        while true {
-            guard let data = current.jpegData(compressionQuality: 0.85) else { return nil }
-            if data.count <= limitBytes { return data }
-            let size = CGSize(width: current.size.width * 0.7, height: current.size.height * 0.7)
+        var size = image.size
+        let longSide = max(size.width, size.height)
+        if longSide > maxLongSide {
+            let scale = maxLongSide / longSide
+            size = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+        }
+        while size.width >= 1, size.height >= 1 {
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
-            current = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-                current.draw(in: CGRect(origin: .zero, size: size))
+            let drawn = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                image.draw(in: CGRect(origin: .zero, size: size))
             }
+            guard let data = drawn.jpegData(compressionQuality: jpegQuality) else { return nil }
+            if data.count <= limitBytes { return data }
+            size = CGSize(width: (size.width * 0.7).rounded(), height: (size.height * 0.7).rounded())
         }
+        return nil
     }
 }

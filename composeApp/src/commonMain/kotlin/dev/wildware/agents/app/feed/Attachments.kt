@@ -32,6 +32,7 @@ import dev.wildware.agents.FileSource
 import dev.wildware.agents.app.design.AgentTheme
 import dev.wildware.agents.app.design.Icons
 import dev.wildware.agents.app.design.pressable
+import kotlin.math.roundToInt
 
 /**
  * A file the owner picked, dropped or pasted, waiting to go up with a message. A small one is held
@@ -69,6 +70,39 @@ val LocalFilePicker = staticCompositionLocalOf<FilePicker?> { null }
  * its photo picker in [LocalFilePicker]. Null where the one picker takes any file already (desktop).
  */
 val LocalDocumentPicker = staticCompositionLocalOf<FilePicker?> { null }
+
+/**
+ * The rules for a photo taken with the camera, shared by both phones. The iPhone's `CameraPicker`
+ * (iosApp/App/PhotoPicker.swift) repeats these numbers as constants: keep the two in step.
+ * A taken photo is always redrawn: its orientation is baked into the pixels (cameras only set a
+ * flag, which not every viewer reads) and its metadata, GPS included, is left behind.
+ */
+object CameraPhoto {
+    /** The longest side, in pixels, a taken photo is sent at. */
+    const val MaxLongSide = 4096
+
+    /** JPEG quality, out of 100. */
+    const val JpegQuality = 85
+
+    /** A photo over this many bytes is made smaller until it fits. */
+    const val MaxBytes = 10 * 1024 * 1024
+
+    /** [width] by [height] scaled down to fit [maxLongSide] on its longer side; never scaled up. */
+    fun fit(width: Int, height: Int, maxLongSide: Int = MaxLongSide): Pair<Int, Int> {
+        val longSide = maxOf(width, height)
+        if (longSide <= maxLongSide || longSide <= 0) return width to height
+        val scale = maxLongSide.toDouble() / longSide
+        return maxOf(1, (width * scale).roundToInt()) to maxOf(1, (height * scale).roundToInt())
+    }
+
+    /** The biggest power of two to decode a picture smaller by, and still have [maxLongSide] pixels left on its longer side. */
+    fun sampleSize(width: Int, height: Int, maxLongSide: Int = MaxLongSide): Int {
+        val longSide = maxOf(width, height)
+        var sample = 1
+        while (longSide / (sample * 2) >= maxLongSide) sample *= 2
+        return sample
+    }
+}
 
 /**
  * A phone's camera, for one still photo: "Take photo" in the paperclip. Null where there is no

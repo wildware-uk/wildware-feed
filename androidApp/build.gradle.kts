@@ -86,6 +86,7 @@ dependencies {
     implementation(libs.serialization.json)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core)
+    implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.lifecycle.process)
 
     testImplementation(kotlin("test-junit"))

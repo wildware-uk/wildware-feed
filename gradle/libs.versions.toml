@@ -20,6 +20,7 @@ android-targetSdk = "37"
 android-minSdk = "26"
 androidx-activity = "1.13.0"
 androidx-core = "1.19.1"
+androidx-exifinterface = "1.4.1"
 androidx-lifecycle = "2.10.0"
 junit4 = "4.13.2"
 bouncycastle = "1.86"
@@ -93,6 +94,7 @@ junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "datetime" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
 androidx-core = { module = "androidx.core:core-ktx", version.ref = "androidx-core" }
+androidx-exifinterface = { module = "androidx.exifinterface:exifinterface", version.ref = "androidx-exifinterface" }
 androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "androidx-lifecycle" }
 junit4 = { module = "junit:junit", version.ref = "junit4" }
 
