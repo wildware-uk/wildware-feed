@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import dev.wildware.agents.app.AgentsApp
 import dev.wildware.agents.app.AgentsPreview
@@ -46,6 +47,7 @@ import dev.wildware.agents.app.design.AgentTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,6 +72,19 @@ class MainActivity : ComponentActivity() {
         onDocuments = null
     }
 
+    private var onPhoto: ((File?) -> Unit)? = null
+    private var photoFile: File? = null
+    private val takePicture = registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val file = photoFile
+        photoFile = null
+        val done = onPhoto
+        onPhoto = null
+        if (taken && file != null) done?.invoke(file) else {
+            file?.delete()
+            done?.invoke(null)
+        }
+    }
+
     private var onPermission: ((Boolean) -> Unit)? = null
     private val askPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         onPermission?.invoke(granted)
@@ -86,6 +101,21 @@ class MainActivity : ComponentActivity() {
         app.hooks.pickDocuments = { picked ->
             onDocuments = picked
             pickDocuments.launch(arrayOf("*/*"))
+        }
+        app.hooks.takePhoto = { taken ->
+            val file = File(File(cacheDir, "camera").apply { mkdirs() }, "photo-${System.currentTimeMillis()}.jpg")
+            val launched = runCatching {
+                photoFile = file
+                onPhoto = taken
+                takePicture.launch(FileProvider.getUriForFile(this, "$packageName.camera", file))
+            }
+            // No camera app on the phone: nothing is attached.
+            if (launched.isFailure) {
+                photoFile = null
+                onPhoto = null
+                file.delete()
+                taken(null)
+            }
         }
         app.hooks.askPermission = { permission, result ->
             onPermission = result
@@ -121,6 +151,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         app.hooks.pickMedia = null
         app.hooks.pickDocuments = null
+        app.hooks.takePhoto = null
         app.hooks.askPermission = null
         super.onDestroy()
     }

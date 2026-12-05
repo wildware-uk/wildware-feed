@@ -107,6 +107,7 @@ targets:
         NSFaceIDUsageDescription: Confirm it is you before approving what an agent asks, or showing a secret.
         # Alerts from agents arrive as messages from them (NotificationService.swift).
         NSUserActivityTypes: [INSendMessageIntent]
+        NSCameraUsageDescription: Takes the photos you send to your agents.
         NSMicrophoneUsageDescription: Records the voice notes you send to your agents.
         NSSpeechRecognitionUsageDescription: Writes down what you say in a voice note, so your agents can read it.
         # The share sheet's Save Image, for a picture from a card, crashes without it.

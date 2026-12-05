@@ -72,6 +72,11 @@ object Icons {
         circle(9f, 9f, 2f),
         "M21 15 17.91 11.91A2 2 0 0 0 15.09 11.91L6 21",
     )
+    val Camera = icon(
+        "camera",
+        "M23 19A2 2 0 0 1 21 21H3A2 2 0 0 1 1 19V8A2 2 0 0 1 3 6H7L9 3H15L17 6H21A2 2 0 0 1 23 8Z",
+        circle(12f, 13f, 4f),
+    )
     val Clock = icon("clock", circle(12f, 12f, 10f), "M12 6V12L16 14")
     val SignOut = icon("sign-out", "M9 21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3H9", "M16 17 21 12 16 7", "M21 12H9")
     val Moon = icon("moon", "M12 3A6 6 0 0 0 21 12 9 9 0 1 1 12 3Z")

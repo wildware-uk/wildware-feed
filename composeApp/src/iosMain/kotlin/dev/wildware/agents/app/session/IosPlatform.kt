@@ -44,7 +44,8 @@ import platform.posix.memcpy
  * with the widgets, extensions and watch. Read marks live in [dataDir], a folder in the app group
  * container. The outbox is [outboxDir], the one the share sheet, Siri and alert buttons queue
  * into too, so everything waiting shows in the app and the background sender sends it all.
- * [photoPicker] attaches photos and videos, [documentPicker] any file from Files; [voiceInput]
+ * [photoPicker] attaches photos and videos, [documentPicker] any file from Files, [cameraPicker]
+ * takes a photo (none where the phone has no camera); [voiceInput]
  * records the composer's voice notes.
  */
 fun iosPlatform(
@@ -53,6 +54,7 @@ fun iosPlatform(
     outboxDir: String,
     photoPicker: FilePicker? = null,
     documentPicker: FilePicker? = null,
+    cameraPicker: FilePicker? = null,
     voiceInput: VoiceInput? = null,
 ): AppPlatform {
     val caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, true).firstOrNull() as? String
@@ -73,6 +75,7 @@ fun iosPlatform(
         imageCacheDir = caches?.let { "$it/agents-images" },
         filePicker = photoPicker,
         documentPicker = documentPicker,
+        cameraPicker = cameraPicker,
         voiceInput = voiceInput,
         voiceReview = voiceInput?.let { dev.wildware.agents.VoiceReviewSetting(IosTextStore("$dataDir/voice-review.txt")) },
         outboxChanged = OutboxSignals.changes,

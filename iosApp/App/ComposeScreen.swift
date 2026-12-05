@@ -14,6 +14,7 @@ struct ComposeScreen: UIViewControllerRepresentable {
             outboxDir: OutboxQueue.folder.path(percentEncoded: false),
             photoPicker: PhotoPicker(),
             documentPicker: DocumentPicker(),
+            cameraPicker: CameraPicker.isAvailable ? CameraPicker() : nil,
             voiceInput: VoiceNoteInput()
         )
         controller.view.backgroundColor = .obsidian

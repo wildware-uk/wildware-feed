@@ -35,6 +35,8 @@ class AppPlatform(
     val filePicker: FilePicker? = null,
     /** A phone's file browser, for any file, beside [filePicker]'s photo picker. Null where [filePicker] takes any file. */
     val documentPicker: FilePicker? = null,
+    /** A phone's camera, for one photo, beside [filePicker]. Null where there is no camera to offer. */
+    val cameraPicker: FilePicker? = null,
     /** Records voice notes for the composer's mic, or null where there is no mic. */
     val voiceInput: VoiceInput? = null,
     /** "Review voice notes before sending", where [voiceInput] records them. */

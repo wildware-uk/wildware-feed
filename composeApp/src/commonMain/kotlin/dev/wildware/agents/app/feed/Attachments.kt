@@ -70,6 +70,13 @@ val LocalFilePicker = staticCompositionLocalOf<FilePicker?> { null }
  */
 val LocalDocumentPicker = staticCompositionLocalOf<FilePicker?> { null }
 
+/**
+ * A phone's camera, for one still photo: "Take photo" in the paperclip. Null where there is no
+ * camera to offer (desktop, web, the iPhone simulator). It calls [FilePicker.pick]'s [onPicked]
+ * once, with nothing if the owner cancels.
+ */
+val LocalCameraPicker = staticCompositionLocalOf<FilePicker?> { null }
+
 /** Takes dropped files: on desktop, from the file manager. Elsewhere it does nothing. */
 expect fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onFiles: (List<PendingFile>) -> Unit): Modifier
 

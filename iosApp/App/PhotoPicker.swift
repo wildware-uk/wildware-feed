@@ -128,3 +128,60 @@ private enum PickerPresenter {
         return top
     }
 }
+
+/// The composer's paperclip, "Take photo": the system camera, for one still picture. It needs the
+/// camera permission, asked the first time. The photo goes as a JPEG, scaled down if it is over
+/// 10 MB. Cancelling attaches nothing.
+final class CameraPicker: NSObject, FilePicker, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    private static let limitBytes = 10 * 1024 * 1024
+    private var onPicked: (([PendingFile]) -> Void)?
+
+    /// False where there is no camera (the simulator): the paperclip then leaves "Take photo" out.
+    static var isAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
+
+    func pick(onPicked: @escaping ([PendingFile]) -> Void) {
+        DispatchQueue.main.async {
+            guard Self.isAvailable, let presenter = PickerPresenter.topController() else { return onPicked([]) }
+            self.onPicked = onPicked
+            let picker = UIImagePickerController()
+            picker.sourceType = .camera
+            picker.mediaTypes = [UTType.image.identifier]
+            picker.delegate = self
+            presenter.present(picker, animated: true)
+        }
+    }
+
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        picker.dismiss(animated: true)
+        guard let onPicked else { return }
+        self.onPicked = nil
+        let image = info[.originalImage] as? UIImage
+        Task.detached {
+            let data = image.flatMap(Self.jpeg)
+            await MainActor.run {
+                onPicked(data.map { [IosPlatformKt.pendingFile(name: "photo.jpg", mimeType: "image/jpeg", data: $0)] } ?? [])
+            }
+        }
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true)
+        onPicked?([])
+        onPicked = nil
+    }
+
+    /// The picture as a JPEG; over the limit it is drawn smaller until it fits.
+    private static func jpeg(_ image: UIImage) -> Data? {
+        var current = image
+        while true {
+            guard let data = current.jpegData(compressionQuality: 0.85) else { return nil }
+            if data.count <= limitBytes { return data }
+            let size = CGSize(width: current.size.width * 0.7, height: current.size.height * 0.7)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            current = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                current.draw(in: CGRect(origin: .zero, size: size))
+            }
+        }
+    }
+}

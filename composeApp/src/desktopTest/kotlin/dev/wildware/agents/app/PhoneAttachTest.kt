@@ -11,6 +11,7 @@ import dev.wildware.agents.app.feed.FakeFeed
 import dev.wildware.agents.app.feed.FeedEvent
 import dev.wildware.agents.app.feed.FeedScreen
 import dev.wildware.agents.app.feed.FilePicker
+import dev.wildware.agents.app.feed.LocalCameraPicker
 import dev.wildware.agents.app.feed.LocalDocumentPicker
 import dev.wildware.agents.app.feed.LocalFilePicker
 import dev.wildware.agents.app.feed.PendingFile
@@ -22,8 +23,8 @@ import kotlin.test.assertEquals
 class PhoneAttachTest {
     private val events = mutableListOf<FeedEvent>()
 
-    private fun androidx.compose.ui.test.ComposeUiTest.phone(photos: FilePicker, files: FilePicker) = setContent {
-        CompositionLocalProvider(LocalFilePicker provides photos, LocalDocumentPicker provides files) {
+    private fun androidx.compose.ui.test.ComposeUiTest.phone(photos: FilePicker, files: FilePicker, camera: FilePicker? = null) = setContent {
+        CompositionLocalProvider(LocalFilePicker provides photos, LocalDocumentPicker provides files, LocalCameraPicker provides camera) {
             AgentTheme(dark = true) { FeedScreen(FakeFeed.state.copy(openThread = null), onEvent = { events += it }) }
         }
     }
@@ -58,5 +59,39 @@ class PhoneAttachTest {
         onNodeWithText("Files").performClick()
         onNodeWithText("blank.txt is empty, so it was left out.").assertExists()
         onNodeWithContentDescription("Attached: build.log").assertExists()
+    }
+
+    @Test
+    fun takePhotoIsInTheMenuOnAPhoneWithACameraAndAPhotoTakenAttachesLikeAPickedOne() = runDesktopComposeUiTest(1440, 900) {
+        val shot = PendingFile("photo.jpg", "image/jpeg", byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte()))
+        var photosOpened = 0
+        phone(photos = { photosOpened++; it(emptyList()) }, files = { it(emptyList()) }, camera = { it(listOf(shot)) })
+        onNodeWithContentDescription("Attach files").performClick()
+        onNodeWithText("Photos and videos").assertExists()
+        onNodeWithText("Files").assertExists()
+        onNodeWithText("Take photo").performClick()
+        onNodeWithContentDescription("Attached: photo.jpg").assertExists()
+        assertEquals(0, photosOpened)
+        // Nothing is sent until Send is tapped.
+        assertEquals(0, events.filterIsInstance<FeedEvent.Post>().size)
+        onNodeWithContentDescription("Send").performClick()
+        val post = events.filterIsInstance<FeedEvent.Post>().single()
+        assertEquals(listOf("photo.jpg" to "image/jpeg"), post.files.map { it.name to it.mimeType })
+    }
+
+    @Test
+    fun cancellingTheCameraAttachesNothing() = runDesktopComposeUiTest(1440, 900) {
+        phone(photos = { it(emptyList()) }, files = { it(emptyList()) }, camera = { it(emptyList()) })
+        onNodeWithContentDescription("Attach files").performClick()
+        onNodeWithText("Take photo").performClick()
+        onNodeWithContentDescription("Attached: photo.jpg").assertDoesNotExist()
+    }
+
+    @Test
+    fun withoutACameraThereIsNoTakePhotoItem() = runDesktopComposeUiTest(1440, 900) {
+        phone(photos = { it(emptyList()) }, files = { it(emptyList()) })
+        onNodeWithContentDescription("Attach files").performClick()
+        onNodeWithText("Files").assertExists()
+        onNodeWithText("Take photo").assertDoesNotExist()
     }
 }

@@ -52,6 +52,7 @@ import dev.wildware.agents.app.feed.rememberPlatformMediaHandler
 import dev.wildware.agents.app.feed.LocalPushAlerts
 import dev.wildware.agents.app.feed.LocalLiveActivities
 import dev.wildware.agents.app.feed.LocalFilePicker
+import dev.wildware.agents.app.feed.LocalCameraPicker
 import dev.wildware.agents.app.feed.LocalDocumentPicker
 import dev.wildware.agents.app.feed.LocalVoiceInput
 import dev.wildware.agents.app.feed.LocalVoiceReview
@@ -246,6 +247,7 @@ fun AgentsApp(
                         LocalDashboardAddress provides session.client.serverUrl,
                         LocalFilePicker provides platform.filePicker,
                         LocalDocumentPicker provides platform.documentPicker,
+                        LocalCameraPicker provides platform.cameraPicker,
                         LocalMediaHandler provides (platform.media ?: rememberPlatformMediaHandler(platform.httpEngine)),
                         LocalPushAlerts provides platform.pushAlerts,
                         LocalVoiceInput provides platform.voiceInput,

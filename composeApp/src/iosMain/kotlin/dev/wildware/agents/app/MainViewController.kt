@@ -16,7 +16,8 @@ import platform.UIKit.UIViewController
  * the Keychain, so the device key never sits in a plain file, and [dataDir], a folder in the app
  * group for read marks. Swift keeps [navigator] to open cards from notifications,
  * widgets, search and Siri. [outboxDir] is the outbox the extensions share. [photoPicker] attaches
- * photos and videos (none means no paperclip), [documentPicker] any file from Files; [voiceInput]
+ * photos and videos (none means no paperclip), [documentPicker] any file from Files, [cameraPicker]
+ * takes a photo (none where there is no camera); [voiceInput]
  * records the mic's voice notes. [sample]
  * shows made-up data for screenshots, and never signs in.
  */
@@ -29,12 +30,13 @@ fun MainViewController(
     outboxDir: String,
     photoPicker: FilePicker? = null,
     documentPicker: FilePicker? = null,
+    cameraPicker: FilePicker? = null,
     voiceInput: VoiceInput? = null,
 ): UIViewController {
     renderRefreshNewScreen(navigator)
     // The screen can be rebuilt while the app runs: unsent words are kept past it.
     navigator.keepsDrafts = true
-    val platform = iosPlatform(sessions, dataDir, outboxDir, photoPicker, documentPicker, voiceInput)
+    val platform = iosPlatform(sessions, dataDir, outboxDir, photoPicker, documentPicker, cameraPicker, voiceInput)
     return ComposeUIViewController(
         configure = {
             // The screens move their own text boxes above the keyboard, through the safe area below.

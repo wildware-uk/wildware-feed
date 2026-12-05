@@ -781,7 +781,7 @@ fun Composer(
             if (open && LocalIsPhone.current) IconAction(Icons.ChevronDown, "Close the message box", onClick = close)
             // Files can't be added to a message already sent, so none while one is open to edit.
             if (picker != null && editing == null) {
-                AttachButton(picker, LocalDocumentPicker.current, add)
+                AttachButton(picker, LocalDocumentPicker.current, LocalCameraPicker.current, add)
             } else {
                 Spacer(Modifier.width(8.dp))
             }
@@ -1102,10 +1102,11 @@ fun PostToPicker(ui: FeedUi, target: Project, modifier: Modifier = Modifier) {
 
 /**
  * The composer's paperclip. With one picker (desktop's file dialog) it opens that. A phone has two,
- * its photos and its files, so the paperclip asks which: "Photos and videos" or "Files".
+ * its photos and its files, so the paperclip asks which: "Photos and videos" or "Files", and
+ * "Take photo" too where there is a camera.
  */
 @Composable
-private fun AttachButton(photos: FilePicker, documents: FilePicker?, add: (List<PendingFile>) -> Unit) {
+private fun AttachButton(photos: FilePicker, documents: FilePicker?, camera: FilePicker?, add: (List<PendingFile>) -> Unit) {
     if (documents == null) {
         IconAction(Icons.Paperclip, "Attach files") { photos.pick(add) }
         return
@@ -1124,7 +1125,9 @@ private fun AttachButton(photos: FilePicker, documents: FilePicker?, add: (List<
             listOf(
                 Triple("Photos and videos", Icons.Image, photos),
                 Triple("Files", Icons.File, documents),
+                Triple("Take photo", Icons.Camera, camera),
             ).forEach { (label, icon, picker) ->
+                if (picker == null) return@forEach
                 DropdownMenuItem(
                     text = { Text(label, style = AgentTheme.type.label) },
                     leadingIcon = { Icon(icon, null, tint = colors.textMuted, modifier = Modifier.size(18.dp)) },

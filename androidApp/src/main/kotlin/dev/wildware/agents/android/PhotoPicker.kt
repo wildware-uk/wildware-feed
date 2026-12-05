@@ -46,3 +46,28 @@ private class UriPicker(
         }
     }
 }
+
+/**
+ * The paperclip's "Take photo": the phone's camera app writes one picture to a file in this app's
+ * cache (no camera permission needed, the camera app holds it), which is read in and deleted.
+ */
+class AndroidCameraPicker(
+    private val hooks: ActivityHooks,
+    private val scope: CoroutineScope,
+) : FilePicker {
+    override fun pick(onPicked: (List<PendingFile>) -> Unit) {
+        val take = hooks.takePhoto ?: return onPicked(emptyList())
+        take { file ->
+            scope.launch {
+                val photo = file?.let {
+                    withContext(Dispatchers.IO) {
+                        runCatching { it.readBytes().takeIf { bytes -> bytes.isNotEmpty() } }.getOrNull().also { _ -> it.delete() }
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    onPicked(photo?.let { listOf(PendingFile("photo.jpg", "image/jpeg", it)) } ?: emptyList())
+                }
+            }
+        }
+    }
+}

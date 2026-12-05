@@ -18,8 +18,8 @@ iPhone app adds what only a native app can do:
   again or delete it there.
 - **Share sheet.** Share a screenshot, photo, video, link, text or any file (a PDF, a log, a zip) from
   any app into a project's feed: pick the project, add a note if you like.
-- **Any file.** The composer's paperclip offers **Photos and videos** or **Files**, for anything in
-  Files, iCloud Drive or another app's storage.
+- **Any file.** The composer's paperclip offers **Photos and videos**, **Files** (anything in Files,
+  iCloud Drive or another app's storage) or **Take photo** (the camera, for one picture).
 - **Voice notes.** Hold the composer's mic to talk; slide left to cancel. The phone writes down what
   you said (Apple's on-device speech model) and puts the words in the box for you to check and send.
   A lock screen, Control Center and Action button control records without unlocking and posts
@@ -40,8 +40,8 @@ back. Install the signed `.apk` from a release ([docs/INSTALL.md](docs/INSTALL.m
 - **Share sheet**: text, links and any files (pictures, videos, PDFs, logs, zips) from any app into a
   project's composer.
 - **Hold-to-talk** with Android's speech recogniser (on the phone itself where it can).
-- **Paperclip**: **Photos and videos** (the photo picker) or **Files** (the documents picker) for any
-  file; no storage permission needed.
+- **Paperclip**: **Photos and videos** (the photo picker) **Files** (the documents picker) for any
+  file, or **Take photo** (the camera, phones only); no storage permission needed.
 - **Notifications** for new questions and mentions while the app runs, by the desktop's rules, and an
   optional **Stay connected in the background** (command bar). Push with the app closed needs
   Firebase, which isn't set up yet.
