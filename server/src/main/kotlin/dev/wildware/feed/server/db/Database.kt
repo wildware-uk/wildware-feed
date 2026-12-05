@@ -65,6 +65,8 @@ class Database private constructor(
      */
     private fun live(): Connection {
         val again = reconnect ?: return connection
+        // A database that was closed on purpose stays closed: no new connection.
+        if (closed) throw SQLException("The database is closed.")
         if (!inTransaction && isDead()) {
             runCatching { connection.close() }
             // If this throws (the database is unreachable), `connection` is still the dead one, so the next call tries again.

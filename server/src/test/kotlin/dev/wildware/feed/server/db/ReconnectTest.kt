@@ -102,6 +102,15 @@ class ReconnectTest {
         }
     }
 
+    @Test
+    fun `a database closed on purpose does not reconnect`() {
+        var opened = 0
+        val db = Database.forTest(real()) { opened++; real() }
+        db.close()
+        assertFailsWith<SQLException> { db.one() }
+        assertEquals(0, opened)
+    }
+
     private companion object {
         val NONE = Any()
     }
