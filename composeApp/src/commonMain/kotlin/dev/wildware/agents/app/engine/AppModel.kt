@@ -167,8 +167,9 @@ class AppModel(
             publishTeams()
             val team = saved.activeTeam ?: saved.teams.maxByOrNull { it.lastUsed }
             if (team != null) return@changeTeams openTeam(team)
-            if (home != null) adoptCookie(home)
             if (mutableScreen.value is AppScreen.Opening) mutableScreen.value = AppScreen.SigningIn()
+            // Asked outside the lock: a slow answer must not hold up a sign-in by hand.
+            if (home != null) scope.launch { adoptCookie(home) }
         }
         scope.launch { watch.signedOut.collect { key -> changeTeams { forgetTeam(key, endDevice = false) } } }
         publishTeams()
@@ -181,9 +182,11 @@ class AppModel(
      */
     private suspend fun adoptCookie(home: String) {
         if (!SignIn.cookieSignedIn(home, platform.httpEngine())) return
-        // Signed in by hand while asking: that session stands.
-        if (mutableScreen.value !is AppScreen.SigningIn || teamList.load().teams.isNotEmpty()) return
-        addTeamLocked(SavedSession(SignIn.normalise(home), SignIn.CookieSession, platform.deviceName))
+        changeTeams {
+            // Signed in by hand while asking: that session stands.
+            if (mutableScreen.value !is AppScreen.SigningIn || teamList.load().teams.isNotEmpty()) return@changeTeams
+            addTeamLocked(SavedSession(SignIn.normalise(home), SignIn.CookieSession, platform.deviceName))
+        }
     }
 
     /**

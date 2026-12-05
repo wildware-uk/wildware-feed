@@ -69,6 +69,7 @@ import dev.wildware.agents.app.signin.JoinFromLinkDialog
 import dev.wildware.agents.app.signin.SignInChoice
 import dev.wildware.agents.app.signin.SignInScreen
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import dev.wildware.agents.HostCheck
 import dev.wildware.agents.SignInMethod
 import kotlinx.coroutines.CoroutineScope
@@ -148,6 +149,8 @@ fun AgentsApp(
         navigator?.invites?.filterNotNull()?.collect { invite ->
             if (!navigator.isLive(generation)) return@collect
             navigator.handled(invite)
+            // A team still opening decides nothing yet: asked now, a Join tapped would be wiped when it opens.
+            model.screen.first { it !is AppScreen.Opening }
             // Decided by whether a team is saved, not by what shows: a team still opening shows no feed yet.
             if (model.hasSavedTeams) confirmJoin = invite else joinWith = invite
         }
@@ -181,7 +184,10 @@ fun AgentsApp(
     }
 
     // Words kept for a sign-in that is gone (signed out, or replaced to join with an invite) are dropped.
-    LaunchedEffect(teamEntries, navigator) { navigator?.keepDraftsOf(teamEntries.filter { !it.link }.map { it.signIn }.toSet()) }
+    // An empty set is no news (a store that can't be read): nothing is pruned from it.
+    LaunchedEffect(teamEntries, navigator) {
+        if (teamEntries.isNotEmpty()) navigator?.keepDraftsOf(teamEntries.filter { !it.link }.map { it.signIn }.toSet())
+    }
 
     AgentTheme(isDark, accessibility) {
       CompositionLocalProvider(dev.wildware.agents.app.feed.LocalScreenGeneration provides generation) {

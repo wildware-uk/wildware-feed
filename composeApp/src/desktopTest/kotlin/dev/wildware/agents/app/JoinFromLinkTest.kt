@@ -111,7 +111,7 @@ class JoinFromLinkTest {
     }
 
     @Test
-    fun anInviteWhileTheSavedTeamIsStillOpeningAsksFirst() = runDesktopComposeUiTest(390, 844) {
+    fun anInviteWhileTheSavedTeamIsStillOpeningWaitsThenAsksAndSurvivesJoin() = runDesktopComposeUiTest(390, 844) {
         val store = MemorySessionStore(SavedSession("https://dash.test", "key-1", "Test device", deviceId = "d1"))
         val navigator = AppNavigator()
         // Another change of team is under way (the old screen closing): the saved team cannot open yet.
@@ -119,14 +119,19 @@ class JoinFromLinkTest {
         try {
             app(store, navigator)
             navigator.openInvite(link)
-            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Join a team?").fetchSemanticsNodes().isNotEmpty() }
+            waitForIdle()
+            // No question to tap Join on while the team opens: it would be wiped when the team shows.
+            assertTrue(onAllNodesWithText("Join a team?").fetchSemanticsNodes().isEmpty())
             assertTrue(onAllNodesWithText("Sign in").fetchSemanticsNodes().isEmpty(), "no sign-in form while a team is opening")
         } finally {
             dev.wildware.agents.app.engine.AppModel.teamChanges.unlock()
         }
-        // The team opens behind the question, which stays.
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Ship the new sounds?").fetchSemanticsNodes().isNotEmpty() }
-        onNodeWithText("Join a team?").assertExists()
+        // The team opens, then the question comes; Join keeps the invite.
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Join a team?").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Join this team too").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Join a team").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        onAllNodes(hasSetTextAction() and hasText("https://feed.example.com/join/$code")).onFirst().assertExists()
     }
 
     @Test
