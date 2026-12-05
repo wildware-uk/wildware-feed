@@ -65,9 +65,9 @@ class Database private constructor(
      */
     private fun live(): Connection {
         val again = reconnect ?: return connection
-        val idle = (System.nanoTime() - lastUsed) / 1_000_000 >= IDLE_CHECK_MS
-        if (connection.autoCommit && (connection.isClosed || ((suspect || idle) && !connection.isValid(5)))) {
+        if (!inTransaction && isDead()) {
             runCatching { connection.close() }
+            // If this throws (the database is unreachable), `connection` is still the dead one, so the next call tries again.
             connection = again()
             teamOnConnection = null
         }
@@ -75,6 +75,27 @@ class Database private constructor(
         lastUsed = System.nanoTime()
         return connection
     }
+
+    /**
+     * Whether the connection must be replaced. Asking never throws: a closed Postgres connection
+     * throws from `getAutoCommit`, so that, too, counts as dead. A closed one can't hold a live
+     * transaction. An open one is only re-checked when not in a transaction (autoCommit on).
+     */
+    private fun isDead(): Boolean {
+        val c = connection
+        if (runCatching { c.isClosed }.getOrDefault(true)) return true
+        val autoCommit = try {
+            c.autoCommit
+        } catch (e: SQLException) {
+            return true
+        }
+        if (!autoCommit) return false
+        val idle = (System.nanoTime() - lastUsed) / 1_000_000 >= IDLE_CHECK_MS
+        return (suspect || idle) && !runCatching { c.isValid(5) }.getOrDefault(false)
+    }
+
+    /** True from the start of an outer [transaction] on its connection until it ends: that connection is never swapped. */
+    private var inTransaction = false
 
     /**
      * Hold the one connection's lock for [block]. A wait of [SLOW_WAIT_MS] or more is logged: every
@@ -142,18 +163,22 @@ class Database private constructor(
     private fun <T> outerTransaction(block: (Connection) -> T): T {
         val c = live()
         c.autoCommit = false
+        inTransaction = true
         return try {
             setTeam(c)
             val result = block(c)
             c.commit()
             result
         } catch (e: Throwable) {
-            c.rollback()
+            // On a dropped connection the rollback fails too; the first error is the one to show.
+            runCatching { c.rollback() }
             // A setting made inside the transaction is rolled back with it.
             teamOnConnection = null
             throw e
         } finally {
-            c.autoCommit = true
+            inTransaction = false
+            // If autoCommit can't be put back, close the connection: the next call opens a new one.
+            runCatching { c.autoCommit = true }.onFailure { runCatching { c.close() } }
         }
     }
 
@@ -237,6 +262,9 @@ class Database private constructor(
     }
 
     companion object {
+        /** A [Database] over [connection] that opens a new one with [reconnect] when it is dead; for tests. */
+        internal fun forTest(connection: Connection, reconnect: () -> Connection) = Database(connection, Dialect.POSTGRES, reconnect)
+
         /** A connection unused this long is checked before it is used again. */
         private const val IDLE_CHECK_MS = 30_000L
 
