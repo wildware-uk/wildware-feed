@@ -132,7 +132,7 @@ class AppNavigator {
     fun isLive(generation: Int): Boolean = generation == this.generation
 
     /**
-     * Words written and not sent, per team ([drafts]). Only kept here when [keepsDrafts]: the iPhone,
+     * Words written and not sent, per sign-in ([drafts]). Only kept here when [keepsDrafts]: the iPhone,
      * whose screen can be rebuilt under the owner. Elsewhere they stay with the screen, as before.
      */
     private val teamDrafts = mutableMapOf<String, MutableMap<String, String>>()
@@ -141,12 +141,18 @@ class AppNavigator {
     var keepsDrafts: Boolean = false
 
     /**
-     * The unsent words of the team at [server], by box, kept for as long as the app runs, so a new
-     * screen finds what the last one had typed. Null where drafts stay with the screen ([keepsDrafts]).
-     * One map per team, so words written in one team never show in another's box.
+     * The unsent words of the sign-in [signIn] ([dev.wildware.agents.app.session.SavedSession.signInId]),
+     * by box, kept for as long as the app runs, so a new screen finds what the last one had typed. Null
+     * where drafts stay with the screen ([keepsDrafts]). One map per sign-in: words written in one team
+     * never show in another's box, nor to whoever signs in next on the same server.
      */
-    fun drafts(server: String): MutableMap<String, String>? =
-        if (!keepsDrafts) null else teamDrafts.getOrPut(server.trimEnd('/')) { mutableMapOf() }
+    fun drafts(signIn: String): MutableMap<String, String>? =
+        if (!keepsDrafts) null else teamDrafts.getOrPut(signIn) { mutableMapOf() }
+
+    /** Forgets the unsent words of every sign-in not in [signIns]: it was signed out of. */
+    fun keepDraftsOf(signIns: Set<String>) {
+        teamDrafts.keys.retainAll(signIns)
+    }
 
     private val pendingShare = MutableStateFlow<SharedDraft?>(null)
 
@@ -228,8 +234,9 @@ private const val CardWaitMillis = 10_000L
 internal fun FollowNavigation(ui: FeedUi, navigator: AppNavigator?) {
     if (navigator == null) return
     val motion = AgentTheme.motion
-    // A screen the iPhone has replaced leaves every request to the new one.
-    val generation = remember(navigator) { navigator.generation }
+    // A screen the iPhone has replaced leaves every request to the new one. The generation is the one
+    // the screen was built with (taken once, at its root), not when this feed first appeared.
+    val generation = LocalScreenGeneration.current
     LaunchedEffect(ui, navigator) {
         navigator.shares.filterNotNull().collect { draft ->
             if (!navigator.isLive(generation)) return@collect
@@ -307,6 +314,12 @@ internal suspend fun FeedUi.openLinked(link: LinkedCard, unfold: (String) -> Uni
     expandedThreads.add(card.id)
     focusedReply = link.id
 }
+
+/** Which [AppNavigator.generation] the screen showing was built in; taken once at the screen's root. */
+internal val LocalScreenGeneration = staticCompositionLocalOf { 0 }
+
+/** Names the sign-in the feed shows ([dev.wildware.agents.app.session.SavedSession.signInId]), to keep its unsent words apart. */
+internal val LocalSignInId = staticCompositionLocalOf { "" }
 
 /** One look for a linked card: found yet, and the right feed showing with its first read in. */
 private data class Look(val card: FeedItem?, val here: Boolean, val loading: Boolean)

@@ -13,7 +13,13 @@ data class SavedSession(
     val deviceId: String? = null,
     /** Signed in to the server this app runs itself, which must be started before the session opens. */
     val local: Boolean = false,
-)
+) {
+    /**
+     * Names this sign-in on this device, for what is kept only for as long as it lasts (unsent words).
+     * Signing out and in again, even to the same server, gives another one.
+     */
+    val signInId: String get() = server.trimEnd('/') + "|" + (deviceId ?: token.hashCode().toString())
+}
 
 /**
  * Where the device key lives between launches. It is a password in all but name, so each

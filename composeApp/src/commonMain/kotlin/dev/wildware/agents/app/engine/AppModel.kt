@@ -46,6 +46,12 @@ internal const val DemoStartProject = "garden-game"
 /** Which screen the app is on. */
 sealed interface AppScreen {
     /**
+     * Teams are saved on this device and the app is opening one: nothing to show yet but the
+     * background. Not the sign-in form, which is for a device with no team.
+     */
+    data object Opening : AppScreen
+
+    /**
      * Signed out. [notice] says why, when the app signed itself out. [adding]: signed in to a team
      * already, and signing in to another; "Back" returns to the open one.
      */
@@ -74,6 +80,8 @@ data class TeamEntry(
     val waiting: Int? = null,
     val local: Boolean = false,
     val link: Boolean = false,
+    /** Names this sign-in ([SavedSession.signInId]): signing out and in again is a different one. */
+    val signIn: String = "",
 )
 
 /**
@@ -91,14 +99,15 @@ class AppModel(
     /** How often a team that isn't open is asked for its badge. */
     watchIntervalMillis: Long = TeamWatch.DefaultIntervalMillis,
 ) {
-    private val mutableScreen = MutableStateFlow<AppScreen>(AppScreen.SigningIn())
+    private val teamList = TeamList(platform.sessions, platform.teamList, clock)
+
+    // Teams saved: they open once any change already under way has finished, so until then this is no sign-in.
+    private val mutableScreen = MutableStateFlow<AppScreen>(if (teamList.load().teams.isNotEmpty()) AppScreen.Opening else AppScreen.SigningIn())
     val screen: StateFlow<AppScreen> = mutableScreen.asStateFlow()
 
     val deviceName: String get() = platform.deviceName
 
     private var watcher: Job? = null
-
-    private val teamList = TeamList(platform.sessions, platform.teamList, clock)
 
     /** The open team's key, and its live session once there is one. */
     private var activeKey: String? = null
@@ -106,7 +115,10 @@ class AppModel(
 
     private val watch = TeamWatch(platform.httpEngine, scope, platform.foreground, watchIntervalMillis)
 
-    private val savedTeams = MutableStateFlow(SavedTeams())
+    private val savedTeams = MutableStateFlow(teamList.load())
+
+    /** Whether this device is signed in to any team: the open one, or one still opening. */
+    val hasSavedTeams: Boolean get() = teamList.load().teams.isNotEmpty()
 
     /** Set once by [close]: from then on this model opens nothing and changes no team. */
     private val closed = MutableStateFlow(false)
@@ -115,11 +127,8 @@ class AppModel(
     private fun changeTeams(change: suspend () -> Unit): Job = scope.launch { teamChanges.withLock { if (!closed.value) change() } }
 
     /** Every team this device is signed in to, the open one marked, in the order they were added. */
-    val teams: StateFlow<List<TeamEntry>> = combine(savedTeams, watch.waiting) { saved, waiting ->
-        saved.teams.map { t ->
-            TeamEntry(t.key, t.name, t.session.server, t.key == saved.active, if (t.key == saved.active) null else waiting[t.key], t.session.local)
-        } + saved.links.map { l -> TeamEntry(LinkPrefix + l.server, l.name, l.server, active = false, link = true) }
-    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+    val teams: StateFlow<List<TeamEntry>> = combine(savedTeams, watch.waiting) { saved, waiting -> entriesOf(saved, waiting) }
+        .stateIn(scope, SharingStarted.Eagerly, entriesOf(savedTeams.value, emptyMap()))
 
     /** Questions asked in a team that isn't open, for the desktop's and Android's own notices. */
     val otherTeamQuestions: SharedFlow<TeamQuestion> = watch.questions
@@ -151,13 +160,15 @@ class AppModel(
 
     init {
         val home = platform.homeServer
-        when {
-            // Read again once it is this model's turn: a model closing before it may have changed the open team.
-            teamList.load().teams.isNotEmpty() -> changeTeams {
-                val saved = teamList.load()
-                (saved.activeTeam ?: saved.teams.maxByOrNull { it.lastUsed })?.let { openTeam(it) }
-            }
-            home != null -> scope.launch { adoptCookie(home) }
+        // Everything is read once it is this model's turn: a model before it (closing, or still adding the first
+        // team) may have changed what is saved.
+        changeTeams {
+            val saved = teamList.reload()
+            publishTeams()
+            val team = saved.activeTeam ?: saved.teams.maxByOrNull { it.lastUsed }
+            if (team != null) return@changeTeams openTeam(team)
+            if (home != null) adoptCookie(home)
+            if (mutableScreen.value is AppScreen.Opening) mutableScreen.value = AppScreen.SigningIn()
         }
         scope.launch { watch.signedOut.collect { key -> changeTeams { forgetTeam(key, endDevice = false) } } }
         publishTeams()
@@ -172,7 +183,7 @@ class AppModel(
         if (!SignIn.cookieSignedIn(home, platform.httpEngine())) return
         // Signed in by hand while asking: that session stands.
         if (mutableScreen.value !is AppScreen.SigningIn || teamList.load().teams.isNotEmpty()) return
-        addTeam(SavedSession(SignIn.normalise(home), SignIn.CookieSession, platform.deviceName))
+        addTeamLocked(SavedSession(SignIn.normalise(home), SignIn.CookieSession, platform.deviceName))
     }
 
     /**
@@ -280,8 +291,11 @@ class AppModel(
      * A new sign-in: added to the teams and opened. Signed in again to a team already here, it
      * takes that team's place, and the device it replaces is ended on the dashboard.
      */
-    private suspend fun addTeam(saved: SavedSession, name: String? = null) = teamChanges.withLock {
-        if (closed.value) return@withLock
+    private suspend fun addTeam(saved: SavedSession, name: String? = null) = teamChanges.withLock { addTeamLocked(saved, name) }
+
+    /** [addTeam], for a caller already holding the lock on team changes. */
+    private suspend fun addTeamLocked(saved: SavedSession, name: String? = null) {
+        if (closed.value) return
         closeCurrent()
         val (team, replaced) = teamList.add(saved, name)
         if (replaced != null && replaced.token != SignIn.CookieSession && replaced.token != saved.token) endDevice(replaced)
@@ -518,6 +532,10 @@ class AppModel(
 
     internal companion object {
         private const val LinkPrefix = "link:"
+
+        private fun entriesOf(saved: SavedTeams, waiting: Map<String, Int>): List<TeamEntry> = saved.teams.map { t ->
+            TeamEntry(t.key, t.name, t.session.server, t.key == saved.active, if (t.key == saved.active) null else waiting[t.key], t.session.local, signIn = t.session.signInId)
+        } + saved.links.map { l -> TeamEntry(LinkPrefix + l.server, l.name, l.server, active = false, link = true) }
 
         /**
          * One change of open team at a time, across every model in the app: each waits for the last

@@ -96,6 +96,15 @@ class TeamList(
         return teams
     }
 
+    /**
+     * [load], reading the store again: what another model of the app saved since this one first read it
+     * (the iPhone builds a new model while the old one is still finishing).
+     */
+    fun reload(): SavedTeams {
+        cached = null
+        return load()
+    }
+
     /** The team signed in to [server], if any. */
     fun find(server: String): SavedTeam? = load().teams.firstOrNull { sameServer(it.session.server, server) }
 

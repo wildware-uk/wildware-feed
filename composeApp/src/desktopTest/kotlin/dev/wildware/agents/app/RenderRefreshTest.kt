@@ -91,13 +91,26 @@ class RenderRefreshTest {
     }
 
     @Test
-    fun keptDraftsOutliveTheScreenAndNeverCrossTeams() {
+    fun keptDraftsOutliveTheScreenAndNeverCrossSignIns() {
         val navigator = AppNavigator().apply { keepsDrafts = true }
-        navigator.drafts("https://a.test")!!["project:p1"] = "half a thought"
+        navigator.drafts("a|d1")!!["project:p1"] = "half a thought"
 
-        // A new screen on the same team finds it, whichever way the address is written.
-        assertEquals("half a thought", navigator.drafts("https://a.test/")!!["project:p1"])
-        // Another team's box with the same key does not.
-        assertNull(navigator.drafts("https://b.test")!!["project:p1"])
+        // A new screen on the same sign-in finds it.
+        assertEquals("half a thought", navigator.drafts("a|d1")!!["project:p1"])
+        // Another team's box with the same key does not, nor does a new sign-in on the same server.
+        assertNull(navigator.drafts("b|d1")!!["project:p1"])
+        assertNull(navigator.drafts("a|d2")!!["project:p1"])
+    }
+
+    @Test
+    fun draftsOfASignInThatIsGoneAreDropped() {
+        val navigator = AppNavigator().apply { keepsDrafts = true }
+        navigator.drafts("a|d1")!!["project:p1"] = "for a"
+        navigator.drafts("b|d1")!!["project:p1"] = "for b"
+
+        navigator.keepDraftsOf(setOf("b|d1"))
+
+        assertNull(navigator.drafts("a|d1")!!["project:p1"], "signed out: the next person never sees it")
+        assertEquals("for b", navigator.drafts("b|d1")!!["project:p1"])
     }
 }

@@ -111,6 +111,25 @@ class JoinFromLinkTest {
     }
 
     @Test
+    fun anInviteWhileTheSavedTeamIsStillOpeningAsksFirst() = runDesktopComposeUiTest(390, 844) {
+        val store = MemorySessionStore(SavedSession("https://dash.test", "key-1", "Test device", deviceId = "d1"))
+        val navigator = AppNavigator()
+        // Another change of team is under way (the old screen closing): the saved team cannot open yet.
+        kotlinx.coroutines.runBlocking { dev.wildware.agents.app.engine.AppModel.teamChanges.lock() }
+        try {
+            app(store, navigator)
+            navigator.openInvite(link)
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Join a team?").fetchSemanticsNodes().isNotEmpty() }
+            assertTrue(onAllNodesWithText("Sign in").fetchSemanticsNodes().isEmpty(), "no sign-in form while a team is opening")
+        } finally {
+            dev.wildware.agents.app.engine.AppModel.teamChanges.unlock()
+        }
+        // The team opens behind the question, which stays.
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Ship the new sounds?").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Join a team?").assertExists()
+    }
+
+    @Test
     fun anInviteIntoTheOpenTeamStillSignsOutFirst() = runDesktopComposeUiTest(390, 844) {
         val store = MemorySessionStore(SavedSession("https://feed.example.com", "key-1", "Test device", deviceId = "d1"))
         val navigator = AppNavigator()

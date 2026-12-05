@@ -4,6 +4,7 @@ import dev.wildware.agents.app.feed.LocalCardFolds
 import dev.wildware.agents.app.feed.LocalDashboardAddress
 import dev.wildware.agents.app.feed.CardFolds
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -147,7 +148,8 @@ fun AgentsApp(
         navigator?.invites?.filterNotNull()?.collect { invite ->
             if (!navigator.isLive(generation)) return@collect
             navigator.handled(invite)
-            if (model.screen.value is AppScreen.SigningIn) joinWith = invite else confirmJoin = invite
+            // Decided by whether a team is saved, not by what shows: a team still opening shows no feed yet.
+            if (model.hasSavedTeams) confirmJoin = invite else joinWith = invite
         }
     }
 
@@ -178,13 +180,18 @@ fun AgentsApp(
         )
     }
 
+    // Words kept for a sign-in that is gone (signed out, or replaced to join with an invite) are dropped.
+    LaunchedEffect(teamEntries, navigator) { navigator?.keepDraftsOf(teamEntries.filter { !it.link }.map { it.signIn }.toSet()) }
+
     AgentTheme(isDark, accessibility) {
+      CompositionLocalProvider(dev.wildware.agents.app.feed.LocalScreenGeneration provides generation) {
         // While the owner is using the app, it makes no sound but a critical one.
         Box(Modifier.fillMaxSize().tracksUse(platform.sounds.activity)) {
             val current = model.screen.collectAsState().value
             // Joined or signed in: the link has done its job.
             LaunchedEffect(current is AppScreen.Signed) { if (current is AppScreen.Signed) joinWith = null }
             when (val screen = current) {
+                is AppScreen.Opening -> Box(Modifier.fillMaxSize().background(AgentTheme.colors.background))
                 is AppScreen.SigningIn -> key(joinWith?.serial) {
                     val hostProblem = platform.localServer?.state?.collectAsState()?.value?.problem
                     // Served by the dashboard itself (the web app): that is the host, so step 1 is done.
@@ -238,6 +245,7 @@ fun AgentsApp(
                         LocalVoiceInput provides platform.voiceInput,
                         LocalVoiceReview provides platform.voiceReview,
                         LocalRecentEmoji provides recentEmoji,
+                        dev.wildware.agents.app.feed.LocalSignInId provides session.saved.signInId,
                         dev.wildware.agents.app.feed.LocalMicStyle provides platform.micStyle,
                         dev.wildware.agents.app.feed.LocalSpeechModels provides platform.speechModels.takeIf { platform.voiceInput != null },
                         LocalAppCommands provides commands,
@@ -279,6 +287,7 @@ fun AgentsApp(
             if (addingTab) OpenTeamTabDialog(teamsUi, onClose = { addingTab = false })
             overlay()
         }
+      }
     }
 }
 

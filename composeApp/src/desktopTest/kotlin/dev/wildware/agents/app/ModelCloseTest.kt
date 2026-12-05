@@ -65,6 +65,26 @@ class ModelCloseTest {
     }
 
     @Test
+    fun startupReadsTheSavedTeamsOnlyOnceItHasTheLock() = runBlocking {
+        // Nothing saved when the model is made: it starts on sign-in.
+        val emptyPlatform = AppPlatform(MemorySessionStore(), MemoryTextStore(), MemoryOutboxStorage(), { server.engine() }, "Test device", imageCacheDir = null, teamList = MemoryTextStore())
+        AppModel.teamChanges.lock()
+        val fresh = try {
+            val fresh = AppModel(emptyPlatform, scope, accountService = "")
+            assertIs<AppScreen.SigningIn>(fresh.screen.value)
+            // Another model finishes the first sign-in's save while this one waits for the lock.
+            val saved = dev.wildware.agents.app.session.TeamList(emptyPlatform.sessions, emptyPlatform.teamList, { 0L })
+            saved.activate(saved.add(SavedSession("https://feed.test", "key-1", "Test device")).first.key)
+            delay(200)
+            fresh
+        } finally {
+            AppModel.teamChanges.unlock()
+        }
+        fresh.signedIn()
+        Unit
+    }
+
+    @Test
     fun aNewModelOpensItsTeamOnlyOnceTheOldOneHasSettled() = runBlocking {
         val old = model()
         old.signedIn()
@@ -77,7 +97,7 @@ class ModelCloseTest {
             val fresh = model()
             delay(300)
             assertEquals(0, closed.get(), "the old model settles only after the change under way")
-            assertIs<AppScreen.SigningIn>(fresh.screen.value, "the new model waits for the old one to settle")
+            assertIs<AppScreen.Opening>(fresh.screen.value, "the new model waits for the old one to settle, showing no sign-in form")
             fresh
         } finally {
             AppModel.teamChanges.unlock()
