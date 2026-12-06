@@ -422,6 +422,71 @@ fun Files(files: List<FileAttachment>, modifier: Modifier = Modifier) {
  */
 @Composable
 fun FileChip(file: FileAttachment) {
+    val handler = LocalMediaHandler.current
+    if (handler?.downloadManager != null) DownloadingFileChip(file, handler, handler.downloadManager!!) else SavingFileChip(file)
+}
+
+/**
+ * A file chip on a desktop: Save hands the file to the app's download manager and returns, so the
+ * download goes on when this chip is scrolled away or the page changes. Progress is read here only.
+ */
+@Composable
+private fun DownloadingFileChip(file: FileAttachment, handler: MediaHandler, downloads: Downloads) {
+    val colors = AgentTheme.colors
+    val shape = AgentTheme.shapes.medium
+    val auth = LocalMediaAuth.current
+    val scope = rememberCoroutineScope()
+    val download by rememberDownload(file)
+    var note by remember(file.id) { mutableStateOf<String?>(null) }
+    val d = download
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.surfaceSunken)
+            .border(1.dp, colors.border, shape)
+            .pressable("Download ${file.name}, ${file.size}", shape) {
+                note = null
+                if (download?.running != true) downloads.start(file, auth)
+            }
+            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.File, null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(file.name, color = colors.text, style = AgentTheme.type.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (d != null && d.running) {
+                DownloadProgress(d, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            } else {
+                MetaText(
+                    note ?: d?.let { DownloadLabels.line(it) } ?: file.size,
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = colors.textMuted,
+                )
+            }
+        }
+        when (d?.state) {
+            DownloadState.Running -> CancelDownload("Cancel downloading ${file.name}") { downloads.cancel(file.id) }
+            DownloadState.Done -> TextAction("Show in folder", "Show ${file.name} in its folder") {
+                if (!downloads.showInFolder(file.id)) note = "Couldn't open the folder"
+            }
+            is DownloadState.Failed -> TextAction("Retry", "Download ${file.name} again") { downloads.retry(file.id) }
+            else -> {
+                if (handler.opensInBrowser) {
+                    TextAction("In browser", "Download ${file.name} in your browser") {
+                        scope.launch { note = handOver { handler.openInBrowser(file, auth) } }
+                    }
+                }
+                Icon(Icons.Download, null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+/** A file chip where saving is one quick step (a phone): the old way. */
+@Composable
+private fun SavingFileChip(file: FileAttachment) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.medium
     val handler = LocalMediaHandler.current

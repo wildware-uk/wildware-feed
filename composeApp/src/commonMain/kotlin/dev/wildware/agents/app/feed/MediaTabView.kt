@@ -253,6 +253,7 @@ private fun MediaFileRow(ui: FeedUi, item: MediaTabItem) {
     val scope = rememberCoroutineScope()
     var status by remember(file.id) { mutableStateOf<String?>(null) }
     var busy by remember(file.id) { mutableStateOf(false) }
+    val download by rememberDownload(file)
     val removed = file.removedAfterDays
     val notReady = file.notReady
     val ready = removed == null && notReady == null && file.url.isNotEmpty()
@@ -265,7 +266,14 @@ private fun MediaFileRow(ui: FeedUi, item: MediaTabItem) {
             .border(1.dp, colors.border, shape)
             .then(
                 if (!ready) Modifier else Modifier.pressable("Download ${file.name}, ${file.size}, sent by ${item.sentBy} ${item.ago}", shape) {
-                    if (busy || handler == null) return@pressable
+                    if (handler == null) return@pressable
+                    val downloads = handler.downloadManager
+                    if (downloads != null) {
+                        // Goes on in the app's download manager whatever page is open.
+                        if (download?.running != true) downloads.start(file, auth)
+                        return@pressable
+                    }
+                    if (busy) return@pressable
                     busy = true
                     status = "Downloading…"
                     scope.launch {
@@ -285,13 +293,18 @@ private fun MediaFileRow(ui: FeedUi, item: MediaTabItem) {
                 when {
                     removed != null -> removedMediaLabel(removed)
                     notReady != null -> notReady.words
-                    else -> status ?: details
+                    else -> download?.let { DownloadLabels.line(it) } ?: status ?: details
                 },
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = colors.textMuted,
             )
         }
-        if (ready) Icon(Icons.Download, null, tint = colors.textMuted, modifier = Modifier.padding(horizontal = 6.dp).size(16.dp))
+        val live = download
+        if (live != null && live.running) {
+            CancelDownload("Cancel downloading ${file.name}") { handler?.downloadManager?.cancel(file.id) }
+        } else if (ready) {
+            Icon(Icons.Download, null, tint = colors.textMuted, modifier = Modifier.padding(horizontal = 6.dp).size(16.dp))
+        }
         GoToMessage(ui, item, Modifier, overPicture = false)
     }
 }

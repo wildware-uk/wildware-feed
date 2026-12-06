@@ -56,6 +56,7 @@ import java.awt.datatransfer.Transferable
 import java.awt.datatransfer.UnsupportedFlavorException
 import java.awt.image.BufferedImage
 import java.io.File
+import java.net.URI
 import androidx.compose.runtime.rememberCoroutineScope
 
 /** The app adds its own full-screen button over the video. */
@@ -400,27 +401,53 @@ class DesktopMediaHandler(
     private val pictures: Lazy<File> = lazy {
         java.nio.file.Files.createTempDirectory("wildware-feed-pictures").toFile().also { dev.wildware.agents.app.session.privateTo(it, directory = true) }
     },
+    /** Opens a link in the computer's browser. */
+    private val browse: (URI) -> Boolean = { openInBrowser(it) },
+    /** The app's downloads. By default the one for the whole app (or a private one when [downloads] is somewhere else). */
+    manager: DesktopDownloads? = null,
 ) : MediaHandler {
+    private val manager: DesktopDownloads = manager
+        ?: if (downloads == defaultDownloads()) DesktopDownloads.shared(engine) else DesktopDownloads(engine, { downloads }, reveal)
+
+    override val downloadManager: Downloads get() = manager
+
+    override val opensInBrowser: Boolean get() = true
+
+    /**
+     * Asks the dashboard for a signed link (`?redirect=1`, with the key, not following where it points)
+     * and opens that link in the browser. The key itself never goes in a link. Without a media edge
+     * there is no link, and the in-app Save stays.
+     */
+    override suspend fun openInBrowser(file: FileAttachment, auth: MediaAuth?): String = withContext(Dispatchers.IO) {
+        val asked = DesktopDownloads.withRedirect(file.url)
+        val link = HttpClient(engine()) { followRedirects = false; expectSuccess = false }.use { http ->
+            http.prepareGet(asked) { auth.headersFor(asked).forEach { (name, value) -> header(name, value) } }.execute { response ->
+                if (response.status.value !in 300..399) null else response.headers[io.ktor.http.HttpHeaders.Location]
+            }
+        } ?: return@withContext "Your dashboard can't hand this to the browser"
+        val target = runCatching { URI(asked).resolve(link) }.getOrNull()
+        if (target == null || target.scheme !in setOf("http", "https")) return@withContext "Your dashboard can't hand this to the browser"
+        if (browse(target)) "Opened in your browser" else "Couldn't open your browser"
+    }
     override suspend fun open(item: Playable, auth: MediaAuth?): String = "Plays in the app"
 
-    /** Where each file was saved, by its media id, for "Show in folder". */
-    private val saved = java.util.concurrent.ConcurrentHashMap<String, File>()
-
     override suspend fun save(file: FileAttachment, auth: MediaAuth?): String {
-        downloads.mkdirs()
-        val target = freeName(downloads, safeFileName(file.name))
-        download(file.url, auth, target)
-        saved[file.id] = target
+        val done = manager.download(file, auth)
+        when (val state = done.state) {
+            DownloadState.Done -> Unit
+            is DownloadState.Failed -> error(state.reason)
+            else -> error("it was cancelled")
+        }
         // Downloads can be moved (say to D:\Downloads) and keeps its name; with none, files go to the home folder.
         val where = if (downloads.name.equals("Downloads", ignoreCase = true)) "Downloads" else downloads.path
-        return "Saved to $where as ${target.name}"
+        return "Saved to $where as ${File(done.target).name}"
     }
 
     override val showsSavedFiles: Boolean get() = true
 
     /** Never opens the file itself, only its folder: a file from an agent could be a program. */
     override fun showSaved(file: FileAttachment): Boolean {
-        val target = saved[file.id]?.takeIf { it.exists() } ?: return false
+        val target = manager.savedAs(file.id)?.takeIf { it.exists() } ?: return false
         return reveal(target)
     }
 
@@ -474,27 +501,21 @@ class DesktopMediaHandler(
         }
     }
 
-    private suspend fun download(url: String, auth: MediaAuth?, target: File) = withContext(Dispatchers.IO) {
-        val partial = File(target.parentFile, target.name + ".part")
-        HttpClient(engine()).use { http ->
-            http.prepareGet(url) { auth.headersFor(url).forEach { (name, value) -> header(name, value) } }.execute { response ->
-                if (!response.status.isSuccess()) error("the dashboard answered ${response.status.value}")
-                response.bodyAsChannel().toInputStream().use { input -> partial.outputStream().use { input.copyTo(it) } }
-            }
-        }
-        if (!partial.renameTo(target)) {
-            partial.copyTo(target, overwrite = true)
-            partial.delete()
-        }
-        // It came from an agent, through the dashboard: the computer treats it as from the internet.
-        markFromInternet(target)
-    }
-
     companion object {
         /** Downloads as this computer has it, read once: on Windows it can be moved, and the registry says where. */
         private val downloadsFolder: File by lazy { SavedFiles.downloads() }
 
         fun defaultDownloads(): File = downloadsFolder
+
+        /** Opens [link] in the computer's browser; false when it has none to open. */
+        fun openInBrowser(link: URI): Boolean = runCatching {
+            if (java.awt.Desktop.isDesktopSupported() && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.BROWSE)) {
+                java.awt.Desktop.getDesktop().browse(link)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
 
         /**
          * [name] with nothing that could climb out of the folder, upset a file system, or disguise

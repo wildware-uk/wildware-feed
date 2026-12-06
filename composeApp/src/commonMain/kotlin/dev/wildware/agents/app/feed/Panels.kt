@@ -194,6 +194,7 @@ fun Sidebar(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
+                DownloadsButton()
                 BellButton(state.bell.unseen) { ui.bellOpen = !ui.bellOpen }
             }
             Spacer(Modifier.height(14.dp))

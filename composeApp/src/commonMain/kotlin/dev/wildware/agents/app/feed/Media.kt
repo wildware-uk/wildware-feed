@@ -130,6 +130,15 @@ interface MediaHandler {
     /** Opens the folder [file] was saved to, with it picked out where the system can. False when it can't. */
     fun showSaved(file: FileAttachment): Boolean = false
 
+    /** Downloads that go on whatever page is open, with progress: a desktop. Null where a save is one quick step. */
+    val downloadManager: Downloads? get() = null
+
+    /** Whether [openInBrowser] works here: a desktop, where the browser can fetch a big file better than the app. */
+    val opensInBrowser: Boolean get() = false
+
+    /** Hands [file] to the browser through a signed link from the dashboard; returns the line to show. */
+    suspend fun openInBrowser(file: FileAttachment, auth: MediaAuth?): String = "Opening in the browser doesn't work here"
+
     /** Whether [copyImage] can put a picture itself on this device's clipboard. */
     val copiesImages: Boolean get() = false
 
