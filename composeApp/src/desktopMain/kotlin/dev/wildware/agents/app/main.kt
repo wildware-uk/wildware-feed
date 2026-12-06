@@ -27,6 +27,7 @@ import dev.wildware.agents.app.desktop.DesktopOs
 import dev.wildware.agents.app.desktop.DesktopSettingsStore
 import dev.wildware.agents.app.desktop.DesktopShell
 import dev.wildware.agents.app.desktop.OpenAt
+import dev.wildware.agents.app.desktop.SingleInstance
 import dev.wildware.agents.app.desktop.NotifySendNotifier
 import dev.wildware.agents.app.desktop.StartAtLogin
 import dev.wildware.agents.app.desktop.TrayNotifier
@@ -78,6 +79,9 @@ import java.io.File
 @Serializable
 private data class WindowPrefs(val x: Float? = null, val y: Float? = null, val width: Float = 1440f, val height: Float = 900f, val maximized: Boolean = false)
 
+/** Held for the life of the process, so the lock is never let go. */
+private var singleInstance: SingleInstance? = null
+
 private val prefsJson = Json { ignoreUnknownKeys = true }
 
 private fun loadPrefs(file: File): WindowPrefs =
@@ -103,6 +107,20 @@ private fun savePrefs(file: File, state: WindowState) {
 @OptIn(FlowPreview::class)
 fun main(args: Array<String>) {
     val dir = desktopConfigDir()
+    // One copy per user. A second start asks the first to show itself, then leaves.
+    val single = SingleInstance(dir)
+    if (!single.acquire()) {
+        val link = args.firstOrNull { it.startsWith("agents://invite", ignoreCase = true) }
+        if (!single.handOver(link)) {
+            runCatching {
+                if (!java.awt.GraphicsEnvironment.isHeadless()) {
+                    javax.swing.JOptionPane.showMessageDialog(null, "$ProductName is already running.", ProductName, javax.swing.JOptionPane.INFORMATION_MESSAGE)
+                }
+            }
+        }
+        exitProcess(0)
+    }
+    singleInstance = single
     // First, so a crash anywhere after this is reported (in a build that reports crashes).
     CrashReporting.start(FileTextStore(File(dir, "crash-reports.txt")))
     val prefsFile = File(dir, "window.json")
@@ -134,6 +152,11 @@ fun main(args: Array<String>) {
                 it.requestFocus()
             }
         }
+    }
+
+    single.listen { link ->
+        if (link != null) navigator.openInvite(link)
+        openWindow(null)
     }
 
     val shell = DesktopShell(
