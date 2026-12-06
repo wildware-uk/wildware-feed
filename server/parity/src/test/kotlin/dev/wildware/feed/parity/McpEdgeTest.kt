@@ -482,17 +482,17 @@ class McpEdgeTest : ParityTest() {
         val u2 = Fixtures.update(p, a)["id"].s
         a.ok("get_messages")
         suspend fun beat(summary: String, unread: Int, tasks: Int) = a.whole("heartbeat", obj("session_id" to s), summary,
-            obj("ok" to true, "unread_messages" to unread, "open_tasks" to tasks, "pending_approvals" to 0))
+            obj("ok" to true, "unread_messages" to unread, "needs_you" to unread, "open_tasks" to tasks, "pending_approvals" to 0))
         beat("Heartbeat recorded. Nothing is waiting for you; carry on.", 0, 0)
         a.ok("set_status", obj("update_id" to u1, "status" to "todo"))
         beat("Heartbeat recorded. Waiting for you: 1 open task.", 0, 1)
         ownerMessage(u1, "owner one")
-        beat("Heartbeat recorded. Waiting for you: 1 unread message, 1 open task.", 1, 1)
+        beat("Heartbeat recorded. Waiting for you: 1 need you, 1 open task.", 1, 1)
         beta.ok("set_status", obj("update_id" to u2, "status" to "blocked")) // anyone's status counts
         ownerMessage(u1, "owner two")
-        beat("Heartbeat recorded. Waiting for you: 2 unread messages, 2 open tasks.", 2, 2)
+        beat("Heartbeat recorded. Waiting for you: 2 need you, 2 open tasks.", 2, 2)
         a.ok("set_status", obj("update_id" to u2, "status" to "done")) // done is not open
-        beat("Heartbeat recorded. Waiting for you: 2 unread messages, 1 open task.", 2, 1)
+        beat("Heartbeat recorded. Waiting for you: 2 need you, 1 open task.", 2, 1)
 
         a.whole("end_session", obj("session_id" to s), "Ended session $s. Agent \"${a.name}\" is no longer shown as working.", obj("session_id" to s, "ended" to true))
         a.whole("end_session", obj("session_id" to s), "Session $s was already ended; nothing to do.", obj("session_id" to s, "ended" to false))
@@ -690,9 +690,9 @@ class McpEdgeTest : ParityTest() {
         val reply = b.ok("post_message", obj("body" to "b answers", "message_id" to long))["message"].o
         val bId = reply["author"].s
         // The Kotlin server says whose a person's message is to answer (docs/THREAD_RESPONDER.md): a wrote the card.
-        val longView = JsonObject(obj("id" to long, "project_id" to p.id, "update_id" to u, "task_id" to null, "reply_to" to null, "author" to "human",
+        val longView = JsonObject(obj("id" to long, "project_id" to p.id, "update_id" to u, "author" to "human",
             "body" to "owner long " + "x".repeat(300), "created_at" to TS) + if (Parity.kotlin) obj("role" to "addressed", "responder" to a.name) else obj())
-        val replyView = obj("id" to reply["id"], "project_id" to p.id, "update_id" to u, "task_id" to null, "reply_to" to null, "answers" to long,
+        val replyView = obj("id" to reply["id"], "project_id" to p.id, "update_id" to u, "answers" to long,
             "author" to bId, "body" to "b answers", "created_at" to TS, "author_name" to b.name,
             "in_reply_to" to obj("id" to long, "author" to "human", "body" to "owner long " + "x".repeat(229) + "…", "truncated" to true))
 
@@ -713,7 +713,7 @@ class McpEdgeTest : ParityTest() {
         val one = ownerMessage(u, "just one")
         val single = a.tool("get_messages")
         whole(single, "1 new message, oldest first.", obj(
-            "messages" to arr(JsonObject(obj("id" to one, "project_id" to p.id, "update_id" to u, "task_id" to null, "reply_to" to null, "author" to "human", "body" to "just one", "created_at" to TS) +
+            "messages" to arr(JsonObject(obj("id" to one, "project_id" to p.id, "update_id" to u, "author" to "human", "body" to "just one", "created_at" to TS) +
                 if (Parity.kotlin) obj("role" to "addressed", "responder" to a.name) else obj())),
             "count" to 1, "cursor" to single.structured["cursor"], "unread" to 0, "marked_read" to true,
         ))

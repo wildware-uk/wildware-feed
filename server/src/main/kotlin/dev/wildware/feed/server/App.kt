@@ -9,6 +9,7 @@ import dev.wildware.feed.server.domain.Requests
 import dev.wildware.feed.server.domain.Devices
 import dev.wildware.feed.server.domain.Reads
 import dev.wildware.feed.server.mcp.registerEmbedAppTools
+import dev.wildware.feed.server.mcp.registerCatchUp
 import dev.wildware.feed.server.mcp.registerFeedTools
 import dev.wildware.feed.server.mcp.registerDocTools
 import dev.wildware.feed.server.mcp.registerMemberTools
@@ -328,6 +329,7 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
 
     init {
         tools.registerFeedTools(this)
+        tools.registerCatchUp(this)
         tools.registerDocTools(this)
         tools.registerEmbedAppTools(this)
         tools.registerRequestTools(this)

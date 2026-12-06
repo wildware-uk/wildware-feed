@@ -38,7 +38,7 @@ object Discovery {
 
     /** Areas in the order list_tools shows them. A tool missing here is listed under "other". */
     val AREAS: Map<String, List<String>> = linkedMapOf(
-        "messages" to listOf("get_messages", "acknowledge", "post_message", "edit_message", "delete_message", "react"),
+        "messages" to listOf("get_messages", "catch_up", "acknowledge", "post_message", "edit_message", "delete_message", "react"),
         "updates" to listOf("post_update", "edit_update", "delete_update", "update_block", "get_blocks"),
         "work" to listOf("set_status", "set_thread_status", "list_work", "assign_work", "link_pr", "list_tags", "tag_card", "set_card_field", "get_card_fields"),
         "requests" to listOf("request_input", "edit_request", "withdraw_request"),
@@ -84,7 +84,7 @@ object Discovery {
             }
             return when (name) {
                 LIST -> list(app, str(args!!["query"]))
-                DESCRIBE -> describe(app, args!!["names"]!!.jsonArray.mapNotNull { str(it) })
+                DESCRIBE -> describe(app, args!!["names"]!!.jsonArray.mapNotNull { str(it) }, (args["full"] as? JsonPrimitive)?.content == "true")
                 // call_tool's own time and outcome are the tool's it runs, counted by ToolRegistry.call.
                 else -> run(app, agent, str(args!!["name"])!!, args["arguments"] as? JsonObject).also { outcome = "" }
             }
@@ -145,7 +145,36 @@ object Discovery {
         })
     }
 
-    private fun describe(app: App, names: List<String>): ToolResult {
+    /** How long a short description runs, with its closing line. */
+    const val SHORT_MAX = 700
+    private const val MORE = "(describe_tools with full: true for more)"
+
+    /** Hand-written short descriptions, by tool name (resources/mcp/short-descriptions.json): the rest are cut by [short]. */
+    private val shorts: Map<String, String> by lazy {
+        (Json.parseToJsonElement(Discovery::class.java.getResource("/mcp/short-descriptions.json")!!.readText()) as JsonObject)
+            .mapValues { it.value.jsonPrimitive.content }
+    }
+
+    /**
+     * What a tool does and its arguments, in at most [SHORT_MAX] characters, ending [MORE]. A tool without a
+     * hand-written one gets its description up to the first blank line after its Arguments section (or its
+     * first paragraph), cut at a line to fit.
+     */
+    fun short(name: String, full: String): String {
+        val body = shorts[name] ?: run {
+            val lines = full.split("\n")
+            val args = lines.indexOfFirst { it.trimStart().startsWith("Argument") }
+            val from = if (args >= 0) args else 0
+            val blank = lines.drop(from).indexOfFirst { it.isBlank() }
+            lines.take(if (blank < 0) lines.size else from + blank).joinToString("\n")
+        }
+        val room = SHORT_MAX - MORE.length - 1
+        if (body.length <= room) return "$body\n$MORE"
+        val cut = body.take(room).let { t -> t.substringBeforeLast('\n', t.take(room - 1) + "…") }
+        return "$cut\n$MORE"
+    }
+
+    private fun describe(app: App, names: List<String>, full: Boolean = false): ToolResult {
         val byName = (entries(app) + tools.map { it.jsonObject }).associateBy { it["name"]!!.jsonPrimitive.content }
         val found = mutableListOf<JsonObject>()
         val unknown = mutableListOf<String>()
@@ -158,7 +187,10 @@ object Discovery {
             if (unknown.isNotEmpty()) append(" Unknown: ${unknown.joinToString(", ")}. Call list_tools to see every name.")
         }
         return ToolResult.ok(summary, buildJsonObject {
-            put("tools", JsonArray(found))
+            put("tools", JsonArray(if (full) found else found.map { tool ->
+                val name = tool["name"]!!.jsonPrimitive.content
+                if (name in NAMES) tool else JsonObject(tool + ("description" to JsonPrimitive(short(name, str(tool["description"]).orEmpty()))))
+            }))
             if (unknown.isNotEmpty()) put("unknown", JsonArray(unknown.map(::JsonPrimitive)))
         })
     }

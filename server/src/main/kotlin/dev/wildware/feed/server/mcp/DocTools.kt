@@ -9,6 +9,7 @@ import dev.wildware.feed.server.domain.docs
 import dev.wildware.feed.server.domain.feed
 import dev.wildware.feed.server.domain.invalid
 import dev.wildware.feed.server.domain.jsNumber
+import dev.wildware.feed.server.domain.jsBoolean
 import dev.wildware.feed.server.domain.jsString
 import dev.wildware.feed.server.domain.notFound
 import dev.wildware.feed.server.http.Wire
@@ -107,15 +108,41 @@ fun ToolRegistry.registerDocTools(app: App) {
                 put("exists", found != null)
             }
         }
-        ToolResult.ok("\"${doc.title}\" at version ${doc.version}. Pass base_version ${doc.version} to edit_doc.", buildJsonObject {
+        val section = call.args["section"].jsString?.takeIf { it.isNotBlank() }
+        val outline = call.args["outline"].jsBoolean == true
+        val keepLinks = call.args["links"].jsBoolean == true || (section == null && !outline)
+        val headings = if (section != null || outline) DocSections.parse(doc.body) else emptyList()
+        val picked = section?.let { name ->
+            DocSections.find(headings, name) ?: throw invalid(
+                "no heading \"$name\" in \"${doc.title}\". Headings: " + headings.joinToString("; ") { "${"#".repeat(it.level)} ${it.title}" }.ifEmpty { "(none)" } + ".",
+            )
+        }
+        val line = when {
+            outline -> "\"${doc.title}\" at version ${doc.version}: ${headings.size} heading${if (headings.size == 1) "" else "s"}. Pass section to read one."
+            picked != null -> "Section \"${picked.title}\" of \"${doc.title}\" at version ${doc.version}. Pass base_version ${doc.version} to edit_doc."
+            else -> "\"${doc.title}\" at version ${doc.version}. Pass base_version ${doc.version} to edit_doc."
+        }
+        ToolResult.ok(line, buildJsonObject {
             put("doc", buildJsonObject {
                 summary(doc, names).forEach { (k, v) -> put(k, v) }
                 put("created_at", Wire.isoOf(doc.createdAt))
                 put("created_by", who(names, doc.createdBy))
-                put("body", doc.body)
+                when {
+                    outline -> put("outline", JsonArray(headings.map { h ->
+                        buildJsonObject { put("level", h.level); put("heading", h.title); put("size", h.size) }
+                    }))
+                    picked != null -> {
+                        put("section", picked.title)
+                        put("section_size", picked.size)
+                        put("body", doc.body.substring(picked.start, picked.end).trimEnd('\n'))
+                    }
+                    else -> put("body", doc.body)
+                }
             })
-            put("links", JsonArray(links))
-            put("linked_from", JsonArray(backlinks.map { buildJsonObject { put("id", it.id); put("title", it.title) } }))
+            if (keepLinks) {
+                put("links", JsonArray(links))
+                put("linked_from", JsonArray(backlinks.map { buildJsonObject { put("id", it.id); put("title", it.title) } }))
+            }
             put("can_edit", docs.canEdit(doc.projectId))
         })
     }

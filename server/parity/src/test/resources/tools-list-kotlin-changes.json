@@ -3076,5 +3076,134 @@
     "taskSupport": "forbidden"
    }
   }
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "description"
+  ],
+  "why": "Lean reads (Kotlin only): an agent reads a backlog in few tokens: skip_to_now, brief, only_mine.",
+  "replace": "- mark_read (optional): ",
+  "with": "- skip_to_now (optional): true moves your read cursor to the newest message you can see and\n  hands over nothing: { skipped, cursor, unread: 0 }. Use it when `unread` is a stale\n  backlog you do not need to read (after a restart). Everything else is ignored.\n- brief (optional): true gives each message as { id, thread, channel, author_name, role,\n  created_at, text, files }: the first 160 characters of its text (then \"…\") and how many\n  files it carries, with no in_reply_to, attachments or refs. Read one whole with message_id.\n- only_mine (optional): true leaves out lines with role \"fyi\" (another agent is handling\n  them). They are still marked read; `fyi_skipped` counts them.\n- mark_read (optional): "
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "description"
+  ],
+  "why": "Lean reads (Kotlin only): an agent reads a backlog in few tokens: skip_to_now, brief, only_mine.",
+  "replace": "`unread` is how many are still waiting after this call,",
+  "with": "`unread` is how many are still waiting after this call (a key that is null or empty is left\nout of each message, so a missing `update_id` or `attachments` means none),"
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "inputSchema",
+   "properties",
+   "skip_to_now"
+  ],
+  "why": "Lean reads (Kotlin only): an agent reads a backlog in few tokens: skip_to_now, brief, only_mine.",
+  "now": {
+   "description": "true: move your read cursor to the newest message you can see and return only { skipped, cursor, unread: 0 }. For a stale backlog.",
+   "type": "boolean"
+  }
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "inputSchema",
+   "properties",
+   "brief"
+  ],
+  "why": "Lean reads (Kotlin only): an agent reads a backlog in few tokens: skip_to_now, brief, only_mine.",
+  "now": {
+   "description": "true: each message is short (id, thread, channel, author_name, role, created_at, text cut at 160 characters, files count). Read one whole with message_id.",
+   "type": "boolean"
+  }
+ },
+ {
+  "tool": "get_messages",
+  "path": [
+   "inputSchema",
+   "properties",
+   "only_mine"
+  ],
+  "why": "Lean reads (Kotlin only): an agent reads a backlog in few tokens: skip_to_now, brief, only_mine.",
+  "now": {
+   "description": "true: leave out role \"fyi\" messages (another agent is handling them), still marking them read; fyi_skipped counts them.",
+   "type": "boolean"
+  }
+ },
+ {
+  "tool": "read_doc",
+  "path": [
+   "description"
+  ],
+  "why": "Lean docs (Kotlin only): read_doc gives one section or just the outline of a long doc.",
+  "replace": "Keep the version: edit_doc needs it as base_version.",
+  "with": "Keep the version: edit_doc needs it as base_version.\n\nLong doc? Pass `outline: true` for just its headings, each with its size in characters,\nthen `section: \"<heading>\"` for one heading and its text, up to the next heading of the\nsame or a higher level (any case, any level). An unknown heading answers invalid_argument\nand lists the headings. With section or outline, links and linked_from are left out unless\nyou pass `links: true`."
+ },
+ {
+  "tool": "read_doc",
+  "path": [
+   "inputSchema",
+   "properties",
+   "section"
+  ],
+  "why": "Lean docs (Kotlin only): read_doc gives one section or just the outline of a long doc.",
+  "now": {
+   "description": "A heading in the doc (any case, any level): read only it and its text, up to the next heading of the same or higher level.",
+   "type": "string",
+   "maxLength": 300
+  }
+ },
+ {
+  "tool": "read_doc",
+  "path": [
+   "inputSchema",
+   "properties",
+   "outline"
+  ],
+  "why": "Lean docs (Kotlin only): read_doc gives one section or just the outline of a long doc.",
+  "now": {
+   "description": "true: return only the doc's headings, each with its size in characters, and no body.",
+   "type": "boolean"
+  }
+ },
+ {
+  "tool": "read_doc",
+  "path": [
+   "inputSchema",
+   "properties",
+   "links"
+  ],
+  "why": "Lean docs (Kotlin only): read_doc gives one section or just the outline of a long doc.",
+  "now": {
+   "description": "true: keep links and linked_from when you pass section or outline (they are left out otherwise).",
+   "type": "boolean"
+  }
+ },
+ {
+  "tool": "catch_up",
+  "why": "Lean start: one cheap read of what is waiting, grouped by thread (no cursor moves).",
+  "add": {
+   "name": "catch_up",
+   "title": "Catch up on what you missed",
+   "description": "A cheap picture of what is waiting for you, for the start of a session: unread messages\ngrouped by thread, your own open questions, and your work. It moves no cursor and marks\nnothing read; read a thread with get_messages (message_id, update_id or request_id) when\none needs you.\n\nReturns { threads: [{ kind, id, channel, title_or_first_line, unread, needs_you,\nlast_author, last_at }], my_requests: [{ request_id, question, state, answered_at? }],\nopen_tasks, assigned_to_me: [{ kind, id, channel, title, status }], more }.\n- threads: unread lines grouped by thread, newest first, at most 30 (`more` counts the\n  rest). needs_you counts the lines in it that are addressed to you, @mention you or answer\n  one of your questions. Titles are cut at 100 characters.\n- my_requests: your request_input questions that are still open, or were answered since\n  you last read.\n- open_tasks: cards in your channels that are marked as work and not finished.\n- assigned_to_me: open work cards assigned to you.\n\nStart a fresh session here. If unread is only a stale backlog, get_messages with\nskip_to_now: true clears it in one call.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "execution": {
+    "taskSupport": "forbidden"
+   }
+  }
  }
 ]

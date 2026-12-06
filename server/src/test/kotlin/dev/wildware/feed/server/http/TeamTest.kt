@@ -149,7 +149,7 @@ class TeamTest {
         send(owner, "POST", "/api/messages", """{"body":"hello","project":"web"}""")
         val message = tool(app, agent, "get_messages", buildJsonObject {})["structuredContent"]!!.jsonObject["messages"]!!.jsonArray.single().jsonObject
         // role (docs/THREAD_RESPONDER.md) is on every person's message, a team or not; nothing about people is added.
-        assertEquals(listOf("id", "project_id", "update_id", "task_id", "reply_to", "author", "body", "created_at", "role"), message.keys.toList())
+        assertEquals(listOf("id", "project_id", "author", "body", "created_at", "role"), message.keys.toList())
     }
 
     @Test

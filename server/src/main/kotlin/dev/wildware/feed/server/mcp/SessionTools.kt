@@ -31,17 +31,13 @@ fun ToolRegistry.registerSessionTools(app: App) {
 
     register("heartbeat") { call ->
         val counts = app.sessions.heartbeat(call.args.string("session_id"), call.agent.id)
-        val waiting = listOf(
-            counts.unreadMessages to "unread message",
-            counts.openTasks to "open task",
-            counts.pendingApprovals to "pending approval",
-        ).filter { it.first > 0 }.map { (n, noun) -> "$n $noun${if (n == 1) "" else "s"}" }
         ToolResult.ok(
-            if (waiting.isEmpty()) "Heartbeat recorded. Nothing is waiting for you; carry on."
-            else "Heartbeat recorded. Waiting for you: ${waiting.joinToString(", ")}.",
+            if (counts.text.isEmpty()) "Heartbeat recorded. Nothing is waiting for you; carry on."
+            else "Heartbeat recorded. Waiting for you: ${counts.text}.",
             buildJsonObject {
                 put("ok", JsonPrimitive(true))
                 put("unread_messages", JsonPrimitive(counts.unreadMessages))
+                put("needs_you", JsonPrimitive(counts.needsYou))
                 put("open_tasks", JsonPrimitive(counts.openTasks))
                 put("pending_approvals", JsonPrimitive(counts.pendingApprovals))
             },

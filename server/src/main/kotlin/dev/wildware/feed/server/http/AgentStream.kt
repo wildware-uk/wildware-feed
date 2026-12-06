@@ -72,6 +72,9 @@ internal suspend fun ApplicationCall.agentStream(app: App, agent: Agents.Agent, 
     fun workFrame(c: AgentWork.Counts) = Frames.named("work", buildJsonObject {
         put("type", JsonPrimitive("work"))
         put("unread_messages", JsonPrimitive(c.unreadMessages))
+        // Of those, how many need this agent, and the sentence a bridge can show as it is.
+        put("needs_you", JsonPrimitive(c.needsYou))
+        put("text", JsonPrimitive(c.text))
         put("open_tasks", JsonPrimitive(c.openTasks))
         put("pending_approvals", JsonPrimitive(c.pendingApprovals))
         put("at", JsonPrimitive(Wire.isoOf(app.clock())))

@@ -17,7 +17,27 @@ import kotlinx.serialization.json.buildJsonObject
  * widens them, and never hides a thread the agent follows or a mention of it ([Subscriptions.Reach.bridge]).
  */
 class AgentWork(private val db: Database, private val bus: Bus, private val clock: () -> Long = System::currentTimeMillis) {
-    data class Counts(val unreadMessages: Int, val openTasks: Int, val pendingApprovals: Int)
+    data class Counts(val unreadMessages: Int, val openTasks: Int, val pendingApprovals: Int, val needsYou: Int = 0) {
+        /**
+         * What a channel event or heartbeat says first: how many unread messages need this agent
+         * ("3 need you, 480 other unread"), then its open work. A stale backlog reads as other.
+         */
+        val text: String
+            get() {
+                val parts = mutableListOf<String>()
+                if (unreadMessages > 0) {
+                    val other = (unreadMessages - needsYou).coerceAtLeast(0)
+                    parts += when {
+                        needsYou == 0 -> "none of $unreadMessages unread need you"
+                        other == 0 -> "$needsYou need you"
+                        else -> "$needsYou need you, $other other unread"
+                    }
+                }
+                if (openTasks > 0) parts += "$openTasks open task${if (openTasks == 1) "" else "s"}"
+                if (pendingApprovals > 0) parts += "$pendingApprovals pending approval${if (pendingApprovals == 1) "" else "s"}"
+                return parts.joinToString(", ")
+            }
+    }
 
     /** A message as the agent stream hands it over. */
     data class Line(
@@ -42,11 +62,51 @@ class AgentWork(private val db: Database, private val bus: Bus, private val cloc
      * The heartbeat's and the agent stream's counts: unread and open work in what the agent follows,
      * pending requests everywhere. [within]: the channels a bridge named, which narrow all three.
      */
-    fun countWork(agentId: String, within: List<String>? = null) = Counts(
-        unreadMessages = countUnread(agentId, Subscriptions.Reach.bridge(within)),
-        openTasks = countOpenWork(projectsForAgent(agentId).let { mine -> within?.let { w -> mine.filter { it in w } } ?: mine }),
-        pendingApprovals = countPending(agentId, within),
-    )
+    fun countWork(agentId: String, within: List<String>? = null): Counts {
+        val unread = countUnread(agentId, Subscriptions.Reach.bridge(within))
+        return Counts(
+            unreadMessages = unread,
+            openTasks = countOpenWork(projectsForAgent(agentId).let { mine -> within?.let { w -> mine.filter { it in w } } ?: mine }),
+            pendingApprovals = countPending(agentId, within),
+            needsYou = if (unread == 0) 0 else needsYou(agentId, unread(agentId, NEEDS_LOOKBACK, within)),
+        )
+    }
+
+    /**
+     * How many of [lines] (the agent's newest unread) need it: a person's message that is addressed to
+     * it (see [Responders]), any message that @mentions it, and any that answers one of its own lines or
+     * requests. Cheap checks are batched; the thread-responder rule runs for at most [ROLE_CHECKS] lines.
+     */
+    fun needsYou(agentId: String, lines: List<Line>): Int {
+        if (lines.isEmpty()) return 0
+        fun marks(n: Int) = List(n) { "?" }.joinToString(", ")
+        val ids = lines.map { it.id }
+        val named = db.query(
+            "SELECT message_id FROM message_mentions WHERE team_id = :team AND agent_id = ? AND message_id IN (${marks(ids.size)})", agentId, *ids.toTypedArray(),
+        ) { it.getString(1) }.toSet()
+        val parents = lines.flatMap { listOfNotNull(it.answers, it.replyFor) }.distinct()
+        val mineParents = if (parents.isEmpty()) emptySet() else db.query(
+            "SELECT id FROM messages WHERE team_id = :team AND author = ? AND id IN (${marks(parents.size)})", "agent:$agentId", *parents.toTypedArray(),
+        ) { it.getString(1) }.toSet()
+        val requests = lines.mapNotNull { it.requestId }.distinct()
+        val mineRequests = if (requests.isEmpty()) emptySet() else db.query(
+            "SELECT id FROM approvals WHERE team_id = :team AND agent_id = ? AND id IN (${marks(requests.size)})", agentId, *requests.toTypedArray(),
+        ) { it.getString(1) }.toSet()
+        val responders = Responders(db)
+        var checked = 0
+        var needs = 0
+        for (line in lines) {
+            val direct = line.id in named || line.requestId in mineRequests || listOfNotNull(line.answers, line.replyFor).any { it in mineParents }
+            when {
+                direct -> needs++
+                line.author == Messages.HUMAN && checked < ROLE_CHECKS -> {
+                    checked++
+                    if (responders.delivery(agentId, Responders.Line.of(line))?.addressed == true) needs++
+                }
+            }
+        }
+        return needs
+    }
 
     private fun unreadWhere(agentId: String, reach: Subscriptions.Reach, args: MutableList<Any?>, oneMessage: Boolean = false): String {
         args += agentId
@@ -235,6 +295,12 @@ class AgentWork(private val db: Database, private val bus: Bus, private val cloc
 
     companion object {
         val OPEN = listOf("todo", "in_progress", "blocked")
+
+        /** How many of the newest unread lines are sorted into "needs you" and "other". */
+        const val NEEDS_LOOKBACK = 200
+
+        /** How many of those get the (costlier) thread-responder check. */
+        const val ROLE_CHECKS = 30
         private val LINE = listOf("seq", "id", "project_id", "update_id", "task_id", "reply_to", "answers", "request_id", "author", "body", "created_at", "deleted_at", "user_id", "source", "reply_for", "reply_value")
     }
 }

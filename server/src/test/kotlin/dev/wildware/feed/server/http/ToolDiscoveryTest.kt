@@ -174,6 +174,7 @@ class ToolDiscoveryTest {
         val full = tools("/mcp?tools=all").associateBy { it.jsonObject["name"]!!.jsonPrimitive.content }
         val described = direct(scoutToken, "describe_tools", buildJsonObject {
             put("names", buildJsonArray { add(JsonPrimitive("post_update")); add(JsonPrimitive("mcp__plugin_x_agent-dashboard__read_doc")); add(JsonPrimitive("nope")) })
+            put("full", true)
         })
         assertNull(described["isError"])
         val got = described.data()["tools"]!!.jsonArray
@@ -182,7 +183,7 @@ class ToolDiscoveryTest {
         assertContains(described.text(), "list_tools")
         // Every tool, in batches of the most it takes.
         for (batch in full.keys.chunked(20)) {
-            val each = direct(scoutToken, "describe_tools", buildJsonObject { put("names", JsonArray(batch.map(::JsonPrimitive))) })
+            val each = direct(scoutToken, "describe_tools", buildJsonObject { put("names", JsonArray(batch.map(::JsonPrimitive))); put("full", true) })
             assertEquals(batch.map { full[it] }, each.data()["tools"]!!.jsonArray.toList())
         }
         val tooMany = direct(scoutToken, "describe_tools", buildJsonObject { put("names", JsonArray(full.keys.take(21).map(::JsonPrimitive))) })

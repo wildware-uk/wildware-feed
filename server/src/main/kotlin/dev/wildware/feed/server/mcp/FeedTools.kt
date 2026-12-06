@@ -310,6 +310,18 @@ fun ToolRegistry.registerFeedTools(app: App) {
 
     register("get_messages") { call ->
         val messages = app.feed.messages
+        // Skip to now: this agent's own cursor moves to the newest message it can see; nothing is handed over.
+        if (call.args["skip_to_now"].jsBoolean == true) {
+            val skipped = messages.skipToNow(call.agent.id)
+            return@register ToolResult.ok(
+                if (skipped.skipped == 0L) "Nothing was unread. Your cursor is at now." else "Skipped ${skipped.skipped} unread message${plural(skipped.skipped.toInt())}: your read cursor is at now. They were not read to you.",
+                buildJsonObject {
+                    put("skipped", skipped.skipped)
+                    put("cursor", skipped.cursor)
+                    put("unread", skipped.unread)
+                },
+            )
+        }
         // A thread named: the whole of it, from the post that started it (spec/04 §4.9).
         if (listOf("message_id", "update_id", "request_id").any { !call.text(it).isNullOrBlank() }) return@register readThread(app, call)
         // A few at a time by default: every agent reads its channel often, and each line costs it context.
@@ -317,32 +329,41 @@ fun ToolRegistry.registerFeedTools(app: App) {
         val page = messages.read(call.agent.id, call.text("since"), call.channel(), call.args["mark_read"].jsBoolean, limit)
         // Read is handed over: the owner's app shows a line nobody was handed as "Not delivered".
         app.work.markDelivered(call.agent.id, null, page.messages.map { it.id })
-        val count = page.messages.size
-        val attachments = Attachments.forMessages(app, page.messages.map { it.id }, call.includeImages())
-        val refs = CardRefs(app.db, app.clock).summaries("message", page.messages.map { it.id }, reader = call.author)
+        val brief = call.args["brief"].jsBoolean == true
+        val responders = Responders(app.db)
+        val allDeliveries = page.messages.associate { it.id to responders.delivery(call.agent.id, Responders.Line.of(it)) }
+        // only_mine: lines another agent is handling (role fyi) are left out, but were read all the same.
+        val fyi = if (call.args["only_mine"].jsBoolean == true) page.messages.filter { allDeliveries[it.id]?.addressed == false }.map { it.id }.toSet() else emptySet()
+        val shown = page.messages.filter { it.id !in fyi }
+        val count = shown.size
+        val attachments = if (brief) Attachments.Result(emptyList(), emptyList(), emptyMap()) else Attachments.forMessages(app, shown.map { it.id }, call.includeImages())
+        val refs = if (brief) emptyMap() else CardRefs(app.db, app.clock).summaries("message", shown.map { it.id }, reader = call.author)
         // Secrets attached to a message reach agents by name only: the value is for people to open.
-        val shared = CardSecrets(app.db, app.clock).on("message", page.messages.map { it.id })
+        val shared = if (brief) emptyMap() else CardSecrets(app.db, app.clock).on("message", shown.map { it.id })
         val read = when {
-            count == 0 -> "No new messages. Carry on."
+            count == 0 && fyi.isEmpty() -> "No new messages. Carry on."
+            count == 0 -> "No new messages for you: ${fyi.size} fyi line${plural(fyi.size)} left out and marked read."
             page.unread == 0L -> "$count new message${plural(count)}, oldest first."
             else -> "$count new message${plural(count)}, oldest first. ${page.unread} still unread; call again for the rest."
         }
         // A mention in a thread the agent was not in: say how to read the rest of it.
-        val joined = page.messages.filter { ThreadReads.hint(app.db, call.agent.id, it) != null }
+        val joined = shown.filter { ThreadReads.hint(app.db, call.agent.id, it) != null }
         val joinedIds = joined.map { it.id }.toSet()
-        val responders = Responders(app.db)
-        val deliveries = page.messages.associate { it.id to responders.delivery(call.agent.id, Responders.Line.of(it)) }
+        val deliveries = allDeliveries.filterKeys { it !in fyi }
         val notes = attachments.notes + joined.map { "message ${it.id} @mentions you in a thread you were not in: call get_messages with message_id ${it.id} to read all of it, files included." } +
-            deliveryNotes(page.messages.map { it.id }, deliveries, call.agent.id)
+            deliveryNotes(shown.map { it.id }, deliveries, call.agent.id)
         val summary = if (count == 0 || notes.isEmpty()) read else read + "\n" + notes.joinToString("\n")
+        val files = if (brief) fileCounts(app, shown.map { it.id }) else emptyMap()
         ToolResult.ok(summary, buildJsonObject {
-            put("messages", JsonArray(page.messages.map { message ->
-                messageView(app, call, message, attachments, refs, shared, hint = message.id in joinedIds, delivery = deliveries[message.id])
+            put("messages", JsonArray(shown.map { message ->
+                if (brief) briefView(app, message, files[message.id] ?: 0, deliveries[message.id])
+                else messageView(app, call, message, attachments, refs, shared, hint = message.id in joinedIds, delivery = deliveries[message.id])
             }))
             put("count", count)
             put("cursor", page.cursor)
             put("unread", page.unread)
             put("marked_read", page.markedRead)
+            if (call.args["only_mine"].jsBoolean == true) put("fyi_skipped", fyi.size)
         }, attachments.blocks)
     }
 
@@ -432,7 +453,7 @@ private fun messageView(
     val messages = app.feed.messages
     val parent = messages.quoted(message, call.author)
     val name = messages.authorName(message.author, message.userId)
-    return buildJsonObject {
+    return lean(buildJsonObject {
         FeedViews.message(message).forEach { (k, v) -> put(k, v) }
         // A voice note: the words as said, then a line saying they were transcribed.
         message.source?.let {
@@ -460,7 +481,39 @@ private fun messageView(
             d.responder?.let { put("responder", it.name) }
             d.claimedBy?.let { put("claimed_by", it.name) }
         }
-    }
+    })
+}
+
+/** An agent's view of a message leaves out what is null or empty: the keys cost context and say nothing. */
+internal fun lean(o: JsonObject): JsonObject =
+    JsonObject(o.filterValues { v -> v !is JsonNull && !(v is JsonArray && v.isEmpty()) && !(v is JsonObject && v.isEmpty()) })
+
+/** How long a brief message's text runs before it is cut with "…". */
+const val BRIEF_TEXT = 160
+
+/** One message in brief: who, where, when and the start of it. The whole of it is get_messages with its message_id. */
+private fun briefView(app: App, message: MessageRow, files: Int, delivery: Responders.Delivery?): JsonObject {
+    val name = app.feed.messages.authorName(message.author, message.userId)
+    val flat = message.body.replace(Regex("\\s+"), " ").trim()
+    val text = if (flat.length > BRIEF_TEXT) flat.substring(0, BRIEF_TEXT).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }.trimEnd() + "…" else flat
+    return lean(buildJsonObject {
+        put("id", message.id)
+        Subscriptions.threadOf(message)?.let { t -> put("thread", buildJsonObject { put("kind", t.kind); put("id", t.id) }) }
+        message.projectId?.let { id -> app.feed.projects.byId(id)?.slug?.let { put("channel", it) } }
+        put("author_name", name ?: if (message.author == Messages.HUMAN) "owner" else message.author)
+        delivery?.let { put("role", it.role) }
+        put("created_at", Wire.isoOf(message.createdAt))
+        put("text", text)
+        put("files", files)
+    })
+}
+
+/** How many files each message carries, by message id. */
+private fun fileCounts(app: App, ids: List<String>): Map<String, Int> {
+    if (ids.isEmpty()) return emptyMap()
+    return app.db.query(
+        "SELECT message_id, count(*) FROM media WHERE team_id = :team AND message_id IN (${ids.joinToString(", ") { "?" }}) GROUP BY message_id", *ids.toTypedArray(),
+    ) { it.getString(1) to it.getInt(2) }.toMap()
 }
 
 /**

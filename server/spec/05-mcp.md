@@ -3675,3 +3675,20 @@ inputSchema:
  ]
 }
 ~~~
+
+## Lean reads (Kotlin server only)
+
+These are additions over the TS server, so the parity suite patches them in
+(`tools-list-kotlin-changes.json`). REST `/api` is unchanged.
+
+- `get_messages`: `skip_to_now` moves the caller's own cursor to the newest visible message
+  and returns `{skipped, cursor, unread: 0}`. `brief` gives one short line per message;
+  `only_mine` leaves out `fyi` lines but still marks them read (`fyi_skipped`). Null and
+  empty fields are left out of every MCP `get_messages` message.
+- `read_doc`: `outline` (headings and sizes) and `section` (one heading, any level). Links
+  are left out of both unless `links: true`.
+- `describe_tools`: short by default (700 characters at most); `full: true` for the whole text.
+- `catch_up`: read-only, moves no cursor. Threads (30 at most), `my_requests`, `open_tasks`,
+  `assigned_to_me`.
+- The work event and the heartbeat carry `needs_you` and a text that leads with it.
+  `unread_messages` stays for old bridges.

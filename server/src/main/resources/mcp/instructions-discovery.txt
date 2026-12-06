@@ -6,10 +6,12 @@ state: "thinking"}}). Describe a tool before you first use it, except these ever
 - acknowledge {state: "thinking" | "read" | "done", message_id} (or update_id or request_id)
 - post_message {body, plus its thread: update_id, message_id or request_id; or channel},
   buttons? (up to 4 quick-reply labels; a tap comes back as their reply, nothing waits)
-- get_messages {} for what is new; {message_id}, {update_id} or {request_id} for a whole thread
+- get_messages {} for what is new; {message_id}, {update_id} or {request_id} for a whole thread.
+  Cheap reads: {brief: true, only_mine: true}; {skip_to_now: true} drops a stale backlog unread.
+- catch_up {} on a fresh start: who needs you, your requests and open work, moving no cursor
 - request_input {kind: "text" | "confirm" | "buttons" | "choice" | "multi_choice" | "form",
   question, detail?, options? (strings, for buttons, choice, multi_choice and form), channel?};
   a form to fill in (text boxes, dropdowns, ticks) is kind "form" with fields: describe it first
 - heartbeat {session_id}, the id register_session {} gave you
-- read_doc {doc_id}, or {title, channel}
+- read_doc {doc_id}, or {title, channel}; {outline: true} lists headings, {section: "Heading"} reads one
 A wrong argument comes back with the tool's own error: describe_tools it and try again.

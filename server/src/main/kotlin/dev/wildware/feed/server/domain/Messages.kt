@@ -424,6 +424,36 @@ class Messages(private val feed: Feed) {
         Page(messages, (messages.lastOrNull()?.seq ?: sinceSeq ?: 0L).toString(), countUnread(agentId), mark)
     }
 
+    /** What [skipToNow] did: how many were waiting, the newest message's cursor, and how many are left. */
+    class Skipped(val skipped: Long, val cursor: String, val unread: Long)
+
+    /**
+     * Moves this agent's own read cursors past everything it can see, handing over nothing. For a stale
+     * backlog it has no use for. Nothing else changes: no one is told it was read.
+     */
+    fun skipToNow(agentId: String): Skipped = feed.op {
+        if (!agentExists(agentId)) throw notFound("no such agent: $agentId")
+        val params = mutableListOf<Any?>()
+        val where = unreadWhere(agentId, AGENT_PREFIX + agentId, Scope(Subscriptions.Reach.Followed, agentId), null, params)
+        val groups = db.query("SELECT coalesce(m.project_id, '') AS p, max(m.seq) AS top, count(*) AS n$where GROUP BY coalesce(m.project_id, '')", *params.toTypedArray()) {
+            Triple(it.getString(1), it.getLong(2), it.getLong(3))
+        }
+        var skipped = 0L
+        var newest = 0L
+        for ((projectId, top, count) in groups) {
+            db.update(
+                "INSERT INTO read_cursors (team_id, id, agent_id, project_id, last_seen_message_seq) VALUES (:team, ?, ?, ?, ?) " +
+                    "ON CONFLICT (agent_id, project_id) DO UPDATE SET last_seen_message_seq = " +
+                    db.greatest("read_cursors.last_seen_message_seq", "excluded.last_seen_message_seq"),
+                Ulid.next(), agentId, projectId, top,
+            )
+            skipped += count
+            newest = maxOf(newest, top)
+        }
+        if (newest > 0) feed.publish("messages.read", buildJsonObject { put("agentId", agentId); put("cursor", newest) })
+        Skipped(skipped, newest.toString(), countUnread(agentId))
+    }
+
     private fun markPageRead(agentId: String, mine: String, limit: Int, scope: Scope, since: Long?, messages: List<MessageRow>): Long {
         val last = messages.lastOrNull()?.seq ?: return 0
         val covered = scope.reach.within ?: projectsForAgent(agentId)

@@ -20,7 +20,9 @@ The rules that matter most:
   you, in so many words, to use critical. Otherwise "high" is the most you send.
 - No token yet, or HTTP 401: pair (start_pairing, or GET /api/pair). See below.
 - Read a channel's Index doc first to learn what it's for; keep it current
-  (read_doc with just the channel).
+  (read_doc with just the channel; outline: true or section: "Heading" reads less).
+  A fresh start: catch_up shows who needs you, without moving any cursor. get_messages takes
+  brief: true and only_mine: true for short lines, and skip_to_now: true to drop a stale backlog.
 - Before you @mention someone, check list_members and pick whoever's description fits;
   prefer an agent responsible for the area over a person. Keep your own current with set_profile.
 

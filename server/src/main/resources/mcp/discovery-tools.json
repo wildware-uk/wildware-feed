@@ -25,7 +25,7 @@
   {
     "name": "describe_tools",
     "title": "Read tools' arguments",
-    "description": "Get the full description and JSON input schema of up to 20 dashboard tools, exactly as a\nclient that lists every tool would see them. Call it before you use a tool for the first\ntime, then run the tool with call_tool.\n\nArgument: names, the tool names from list_tools, e.g. [\"post_update\", \"set_status\"].\nA name that matches no tool comes back under unknown.",
+    "description": "Get the description and JSON input schema of up to 20 dashboard tools. The description is\nshort (what it does and its arguments); pass full: true for the whole text, exactly as a\nclient that lists every tool would see it. Call it before you use a tool for the first\ntime, then run the tool with call_tool.\n\nArgument: names, the tool names from list_tools, e.g. [\"post_update\", \"set_status\"].\nA name that matches no tool comes back under unknown.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -39,6 +39,10 @@
           "minItems": 1,
           "maxItems": 20,
           "description": "Tool names, from list_tools. At most 20."
+        },
+        "full": {
+          "type": "boolean",
+          "description": "true: each tool's whole description, as a client that lists every tool sees it. Default false: a short one."
         }
       },
       "required": [
@@ -56,7 +60,7 @@
   {
     "name": "call_tool",
     "title": "Run a dashboard tool",
-    "description": "Run one dashboard tool by name. It behaves exactly as calling that tool directly: the same\npermissions, the same checks on its arguments, the same errors and the same answer.\n\nArguments:\n- name: the tool, from list_tools, e.g. \"post_message\".\n- arguments: that tool's own arguments, as describe_tools shows them, e.g.\n  { \"update_id\": \"…\", \"body\": \"Done: the build is green.\" }. Omit for a tool that takes none.\n\nExample: call_tool({ name: \"acknowledge\", arguments: { message_id: \"…\", state: \"thinking\" } }).\n\nAn unknown name says so: call list_tools to find the right one. Wrong arguments come back\nwith the tool's own validation error: call describe_tools for its schema and try again.",
+    "description": "Run one dashboard tool by name. It behaves exactly as calling that tool directly: the same\npermissions, the same checks on its arguments, the same errors and the same answer.\n\nArguments:\n- name: the tool, from list_tools, e.g. \"post_message\".\n- arguments: that tool's own arguments, as describe_tools shows them, e.g.\n  { \"update_id\": \"\u2026\", \"body\": \"Done: the build is green.\" }. Omit for a tool that takes none.\n\nExample: call_tool({ name: \"acknowledge\", arguments: { message_id: \"\u2026\", state: \"thinking\" } }).\n\nAn unknown name says so: call list_tools to find the right one. Wrong arguments come back\nwith the tool's own validation error: call describe_tools for its schema and try again.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
