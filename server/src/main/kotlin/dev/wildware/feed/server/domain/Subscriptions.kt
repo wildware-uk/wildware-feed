@@ -353,7 +353,7 @@ class Subscriptions(private val db: Database, private val clock: () -> Long = Sy
      * from after this message; the message itself reaches the mentioned agents as a mention. Answers
      * the people who newly follow, by membership id.
      */
-    fun afterPost(message: MessageRow, mentioned: List<String>, mentionedPeople: List<String> = emptyList()): List<String> {
+    fun afterPost(message: MessageRow, mentioned: List<String>, mentionedPeople: List<String> = emptyList(), agentFollowed: (String) -> Unit = {}): List<String> {
         val thread = threadOf(message)
         val author = message.author
         val authorId = author.takeIf { it.startsWith(AGENT) }?.removePrefix(AGENT)?.ifEmpty { null }
@@ -369,7 +369,7 @@ class Subscriptions(private val db: Database, private val clock: () -> Long = Sy
             if (followThread(People.subscriber(person), thread, message.projectId, message.seq)) followed += person
         }
         if (thread != null) {
-            for (id in mentioned) if (id != authorId) followThread(agent(id), thread, message.projectId, message.seq)
+            for (id in mentioned) if (id != authorId && followThread(agent(id), thread, message.projectId, message.seq)) agentFollowed(id)
             for (id in mentionedPeople) if (id != person && followThread(People.subscriber(id), thread, message.projectId, message.seq)) followed += id
         }
         return followed.distinct()
@@ -668,7 +668,7 @@ class Subscriptions(private val db: Database, private val clock: () -> Long = Sy
          * A line saying who was assigned, or that assigned work moved (migration 074), or a line from
          * GitHub (080), reaches only the agents it names: one that names none reaches no agent at all.
          */
-        private const val NOT_ASSIGNMENT = "coalesce(m.source, '') NOT IN ('${Messages.ASSIGNMENT}', '${Messages.STATUS_LINE}', '${Messages.GITHUB}')"
+        private const val NOT_ASSIGNMENT = "coalesce(m.source, '') NOT IN ('${Messages.ASSIGNMENT}', '${Messages.STATUS_LINE}', '${Messages.GITHUB}', '${Messages.FOLLOW}')"
 
         /** [NAMES_READER] as a set: the messages that name the agent. */
         private const val NAMES_READER_SET = "m.id IN (SELECT mm.message_id FROM message_mentions AS mm WHERE mm.team_id = :team AND mm.agent_id = ?)"

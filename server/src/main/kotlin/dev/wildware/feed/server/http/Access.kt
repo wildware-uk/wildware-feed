@@ -40,6 +40,7 @@ object Access {
         "GET /api/cards/{kind}/{id}/blocks" to M,
         "GET /api/thread-statuses" to M, // live statuses on threads (migration 084)
         "GET /api/cards/{kind}/{id}/assignees" to M,
+        "GET /api/cards/{kind}/{id}/agents" to M, // which agents hear a thread (docs/THREAD_FOLLOWERS.md)
         "GET /api/projects/{reference}/agents" to M,
         "GET /api/github" to M, // whether GitHub is connected, and to which accounts (docs/GITHUB.md)
         "GET /api/groups/{reference}/agents" to M,
@@ -130,6 +131,7 @@ object Access {
         "DELETE /api/groups/{reference}" to A,
         "PUT /api/projects/{reference}/agents/{agentId}" to M, // which agents hear a channel: Manage on it (spec/15)
         "PUT /api/groups/{reference}/agents/{agentId}" to M,
+        "PUT /api/cards/{kind}/{id}/agents/{agentId}" to M, // add or remove an agent on a thread: Post on its channel, like handing it over
         "PATCH /api/tags/{id}" to A,
         "DELETE /api/tags/{id}" to A,
         "DELETE /api/updates/{id}" to A,

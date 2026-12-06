@@ -58,6 +58,8 @@ class Messages(private val feed: Feed) {
         val statusLine: Boolean = false,
         /** A line from GitHub about a linked PR (migration 080): author and source [GITHUB]. */
         val github: Boolean = false,
+        /** The server's line saying who started or stopped following the thread: source [FOLLOW]. */
+        val followLine: Boolean = false,
         /** Quick-reply buttons an agent offers (migration 081, docs/QUICK_REPLIES.md): at most 4 labels. */
         val buttons: kotlinx.serialization.json.JsonElement? = null,
         /** A small form an agent offers instead (migration 081): request_input's form fields. */
@@ -98,6 +100,7 @@ class Messages(private val feed: Feed) {
             input.assignment -> ASSIGNMENT
             input.statusLine -> STATUS_LINE
             input.github -> GITHUB
+            input.followLine -> FOLLOW
             else -> input.source
         }
         // A send tried again (its answer was lost on the way back): the first message, not a copy.
@@ -192,7 +195,7 @@ class Messages(private val feed: Feed) {
         }
         val message = find(id)!!
         val mentioned = Mentions.record(db, message.id, message.body, message.author, feed.now())
-        followed(subscriptions.afterPost(message, mentioned, Mentions.mentionedPeople(db, message.body)))
+        followLines(message, mentioned)
 
         val agentId = if (author.startsWith(AGENT_PREFIX)) author.removePrefix(AGENT_PREFIX).ifEmpty { null } else null
         if (mediaIds.isNotEmpty()) FeedAttachments.attachMedia(db, mediaIds, "message_id", id, "author", author)
@@ -245,6 +248,19 @@ class Messages(private val feed: Feed) {
         return first.takeIf { held.sorted() == mediaIds.distinct().sorted() }
     }
 
+    /**
+     * Who follows the thread now that [message] is posted or edited. The server's own follow lines
+     * follow nobody. An agent that is newly following because it was @mentioned gets a line saying
+     * so (an author following its own thread is not news, and the server's own lines name no one).
+     */
+    private fun followLines(message: MessageRow, mentioned: List<String>) {
+        if (message.source == FOLLOW) return
+        val system = message.source in SYSTEM_SOURCES
+        val agents = ArrayList<String>()
+        followed(subscriptions.afterPost(message, mentioned, Mentions.mentionedPeople(db, message.body)) { if (!system) agents += it })
+        if (agents.isNotEmpty()) feed.threadFollowers.mentioned(message, agents)
+    }
+
     /** `subscriptions.updated` for each person who now follows a thread, so their apps catch up. */
     private fun followed(people: List<String>) {
         for (id in people) feed.publish("subscriptions.updated", People.followsChanged(db, id))
@@ -271,7 +287,7 @@ class Messages(private val feed: Feed) {
         db.update("UPDATE messages SET body = ?, edited_at = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", clean, feed.now(), message.id)
         if (newRefs != null) cardRefs.set(card, newRefs)
         val saved = find(message.id)!!
-        followed(subscriptions.afterPost(saved, Mentions.record(db, saved.id, saved.body, saved.author, feed.now()), Mentions.mentionedPeople(db, saved.body)))
+        followLines(saved, Mentions.record(db, saved.id, saved.body, saved.author, feed.now()))
         feed.publish("message.updated", buildJsonObject {
             put("messageId", saved.id)
             put("projectId", saved.projectId)
@@ -536,8 +552,15 @@ class Messages(private val feed: Feed) {
         const val GITHUB = "github"
         const val GITHUB_NAME = "GitHub"
 
+        /**
+         * A line saying an agent started or stopped following the thread, or that the owner added or removed
+         * it (docs/THREAD_FOLLOWERS.md). It is a small note in the timeline: never unread, never a
+         * notification, and never a message an agent hears.
+         */
+        const val FOLLOW = "follow"
+
         /** The server's own lines: they reach only the agents they name, and ring no bell unless they assign. */
-        val SYSTEM_SOURCES = listOf(ASSIGNMENT, STATUS_LINE, GITHUB)
+        val SYSTEM_SOURCES = listOf(ASSIGNMENT, STATUS_LINE, GITHUB, FOLLOW)
         private val SOURCES = setOf(VOICE)
 
         /** The line agents read under a voice note's words. People never see it, and it is never stored. */

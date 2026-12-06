@@ -13,6 +13,7 @@ import dev.wildware.feed.server.domain.Projects
 import dev.wildware.feed.server.domain.Subscriptions
 import dev.wildware.feed.server.domain.feed
 import dev.wildware.feed.server.domain.agentMembers
+import dev.wildware.feed.server.domain.threadFollowers
 import dev.wildware.feed.server.domain.invalid
 import dev.wildware.feed.server.domain.notFound
 import dev.wildware.feed.server.domain.Profiles
@@ -285,6 +286,31 @@ fun Route.feedRoutes(app: App) {
                 put("removed", JsonArray(change.removed.map { it.json }))
                 put("status", change.status)
             })
+        },
+    )
+
+    // Which agents hear a thread, and the owner adding or removing one (docs/THREAD_FOLLOWERS.md).
+    endpoint(
+        "/api/cards/{kind}/{id}/agents",
+        HttpMethod.Get to {
+            val card = card()
+            val followers = app.feed.threadFollowers
+            val now = followers.of(card)
+            call.respondOwner(200, buildJsonObject {
+                put("card", card.json)
+                put("followers", JsonArray(now.map { it.json }))
+                put("candidates", JsonArray(followers.candidates(card, now).map { it.json }))
+            })
+        },
+    )
+
+    endpoint(
+        "/api/cards/{kind}/{id}/agents/{agentId}",
+        HttpMethod.Put to {
+            val follows = flag(call.jsonObjectBody()["follows"], "follows")
+            val card = card()
+            val member = app.feed.threadFollowers.set(card, param("agentId"), follows, call.person.id)
+            call.respondOwner(200, buildJsonObject { put("card", card.json); put("agentId", param("agentId")); put("follower", member?.json ?: kotlinx.serialization.json.JsonNull) })
         },
     )
 

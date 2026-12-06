@@ -300,7 +300,7 @@ class Responders(private val db: Database) {
         const val MAX_OTHERS = 6
         private const val CHUNK = 200
 
-        private const val NOT_SERVER_LINE = "coalesce(m.source, '') NOT IN ('${Messages.ASSIGNMENT}', '${Messages.STATUS_LINE}', '${Messages.GITHUB}')"
+        private const val NOT_SERVER_LINE = "coalesce(m.source, '') NOT IN ('${Messages.ASSIGNMENT}', '${Messages.STATUS_LINE}', '${Messages.GITHUB}', '${Messages.FOLLOW}')"
 
         /**
          * The line an agent reads under a person's message it got as fyi, or under one another agent

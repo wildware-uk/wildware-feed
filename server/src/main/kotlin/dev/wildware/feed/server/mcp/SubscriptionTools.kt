@@ -5,6 +5,7 @@ import dev.wildware.feed.server.domain.Cards
 import dev.wildware.feed.server.domain.access
 import dev.wildware.feed.server.domain.Subscriptions
 import dev.wildware.feed.server.domain.feed
+import dev.wildware.feed.server.domain.threadFollowers
 import dev.wildware.feed.server.domain.forbidden
 import dev.wildware.feed.server.domain.groups
 import dev.wildware.feed.server.domain.invalid
@@ -117,6 +118,8 @@ fun ToolRegistry.registerSubscriptionTools(app: App) {
             else -> subs.followThread(me, t.thread!!, t.projectId)
         }
         if (!already) changed(call.agent.id)
+        // A thread's start is shown in the thread, once: a call that follows it already says nothing.
+        if (!already && t.thread != null) app.feed.threadFollowers.agentFollowed(call.agent.id, call.agent.name, t.thread, t.projectId)
         val summary = buildString {
             append(if (already) "Already following ${describe(t)}." else "Following ${describe(t)}. New messages there reach you, @mention or not.")
             if (t.kind == "group") {
@@ -142,6 +145,7 @@ fun ToolRegistry.registerSubscriptionTools(app: App) {
         // Leaving a group the agent never joined can still quiet channels it only posted in.
         val was = followed || heardBefore.toSet() != subs.followedProjects(call.agent.id).toSet()
         if (was) changed(call.agent.id)
+        if (followed && t.thread != null) app.feed.threadFollowers.agentStopped(call.agent.id, call.agent.name, t.thread, t.projectId)
         val summary = when {
             was -> "Stopped following it. Only messages that @mention you, and threads you follow, reach you from there now."
             else -> "You were not following it, so nothing changed."
