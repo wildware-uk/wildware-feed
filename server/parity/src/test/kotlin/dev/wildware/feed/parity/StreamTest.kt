@@ -235,7 +235,7 @@ class StreamTest : ParityTest() {
             assertEquals("connected", stream.await { true }.comment)
             val work = stream.awaitEvent("work")
             assertNull(work.id, "agent frames carry no id")
-            assertEquals(listOf("type", "unread_messages", "needs_you", "text", "open_tasks", "pending_approvals", "at"), work.obj.keys.toList())
+            assertEquals(listOf("type", "unread_messages") + (if (Parity.kotlin) listOf("needs_you", "text") else emptyList()) + listOf("open_tasks", "pending_approvals", "at"), work.obj.keys.toList())
             assertEquals(0, work.obj["unread_messages"].int)
 
             withStream("/api/stream", ownerHeaders) { owners ->

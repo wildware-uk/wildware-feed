@@ -1101,25 +1101,6 @@
   }
  },
  {
-  "name": "catch_up",
-  "title": "Catch up on what you missed",
-  "description": "A cheap picture of what is waiting for you, for the start of a session: unread messages\ngrouped by thread, your own open questions, and your work. It moves no cursor and marks\nnothing read; read a thread with get_messages (message_id, update_id or request_id) when\none needs you.\n\nReturns { threads: [{ kind, id, channel, title_or_first_line, unread, needs_you,\nlast_author, last_at }], my_requests: [{ request_id, question, state, answered_at? }],\nopen_tasks, assigned_to_me: [{ kind, id, channel, title, status }], more }.\n- threads: unread lines grouped by thread, newest first, at most 30 (`more` counts the\n  rest). needs_you counts the lines in it that are addressed to you, @mention you or answer\n  one of your questions. Titles are cut at 100 characters.\n- my_requests: your request_input questions that are still open, or were answered since\n  you last read.\n- open_tasks: cards in your channels that are marked as work and not finished.\n- assigned_to_me: open work cards assigned to you.\n\nStart a fresh session here. If unread is only a stale backlog, get_messages with\nskip_to_now: true clears it in one call.",
-  "inputSchema": {
-   "$schema": "http://json-schema.org/draft-07/schema#",
-   "type": "object",
-   "properties": {}
-  },
-  "annotations": {
-   "readOnlyHint": true,
-   "destructiveHint": false,
-   "idempotentHint": true,
-   "openWorldHint": false
-  },
-  "execution": {
-   "taskSupport": "forbidden"
-  }
- },
- {
   "name": "acknowledge",
   "title": "Say you have seen it",
   "description": "Tell your owner you have picked something up, or finished with it, without writing a\nreply. It appears on the message or task itself, live.\n\nThis is what stops a card going silent. The moment your owner types something they are\nlooking at a screen that cannot tell them whether you read it, so acknowledge it as\nsoon as you have it \u2014 before you start the work, not after.\n\nArguments:\n- state (required): \"read\", \"thinking\" or \"done\". \"read\" means you have seen it and is\n  the least you can say \u2014 say it the moment a message reaches you. \"thinking\" shows an\n  animated \"Agent is thinking\u2026\" and means you are on it right now. \"done\" shows a tick\n  and means you have dealt with it. Each replaces the last, so read \u2192 thinking \u2192 done\n  is one acknowledgement changing three times.\n- message_id (optional): the message you are acknowledging, from get_messages or from a\n  channel event. A post your owner wrote straight into the feed is a message like any\n  other, so acknowledge it the same way \u2014 that is what puts \"\u2026 is thinking\u2026\" under\n  their own words while you work out what they need.\n- update_id (optional): an update, another agent\u2019s or your own.\n- request_id (optional): a question, from a channel event.\n\nName exactly one card.\n\n**Claiming.** On a person's message, the first agent to say \"thinking\" (or \"done\") claims\nit: other agents see `claimed_by` and leave it to you, and if nobody else was answering the\nthread you become its responder. So say \"thinking\" as soon as you take something on, and\ndon't on a message that came to you as fyi unless you were asked.\n\nIMPORTANT: \"thinking\" is a claim about right now, and your owner only sees it while you\nare online \u2014 a session that dies mid-job stops animating rather than lying about being\nbusy. So finish with \"done\", and do not leave \"thinking\" behind as your last word on\nsomething you actually completed. If \"done\" feels like too big a claim about the work,\n\"read\" is still an honest last word; silence is not.\n\nIt is not a reply, and it is not a task state. Anything you want to *say* goes in\npost_message; finishing the work itself is still complete_task. A \"done\" here means\n\"I have dealt with what you asked me\", which is often true while the task goes on.\n\nSafe to send more than once: there is one acknowledgement per agent per thing, so\nre-asserting \"thinking\" after a reconnect leaves no trail and changes nothing.\n\nReturns { ack: { id, card_kind, card_id, message_id, state, created_at, updated_at } }.\n`created_at` is when you first acknowledged the thing and `updated_at` when you last\nchanged what you were saying, so your owner can see \"seen instantly, finished twenty\nminutes later\".\n\nOn failure: \"invalid_argument\" means you named no card or more than one, or a state\nthat is not one of the three. \"not_found\" means the card does not exist \u2014 a deleted\nmessage cannot be acknowledged.",
@@ -2926,6 +2907,25 @@
   "name": "list_groups",
   "title": "Groups you can @mention",
   "description": "List your team's user groups: each one's name, the @handle to write, and its members (people and\nagents, by name). Writing a group's @handle in a message is the same as naming every member:\neach is mentioned and told, except you when you are in it yourself. Your owner and admins make\nand change groups in the app; you can't.\n\nBefore you mention a group, check that everyone in it needs the message; otherwise name the one\nwho does. A mention reaches only the members who can read the channel.\n\nReturns { groups: [{ name, handle, member_count, members: [{ kind: \"person\" | \"agent\", id, name,\nhandle }] }], count }. member_count counts everyone in the group; members names only those who\nshare a channel with you.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {}
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "execution": {
+   "taskSupport": "forbidden"
+  }
+ },
+ {
+  "name": "catch_up",
+  "title": "Catch up on what you missed",
+  "description": "A cheap picture of what is waiting for you, for the start of a session: unread messages\ngrouped by thread, your own open questions, and your work. It moves no cursor and marks\nnothing read; read a thread with get_messages (message_id, update_id or request_id) when\none needs you.\n\nReturns { threads: [{ kind, id, channel, title_or_first_line, unread, needs_you,\nlast_author, last_at }], my_requests: [{ request_id, question, state, answered_at? }],\nopen_tasks, assigned_to_me: [{ kind, id, channel, title, status }], more }.\n- threads: unread lines grouped by thread, newest first, at most 30 (`more` counts the\n  rest). needs_you counts the lines in it that are addressed to you, @mention you or answer\n  one of your questions. Titles are cut at 100 characters.\n- my_requests: your request_input questions that are still open, or were answered since\n  you last read.\n- open_tasks: cards in your channels that are marked as work and not finished.\n- assigned_to_me: open work cards assigned to you.\n\nStart a fresh session here. If unread is only a stale backlog, get_messages with\nskip_to_now: true clears it in one call.",
   "inputSchema": {
    "$schema": "http://json-schema.org/draft-07/schema#",
    "type": "object",

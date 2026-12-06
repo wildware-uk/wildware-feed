@@ -197,7 +197,7 @@ class McpToolsTest : ParityTest() {
         val update = Fixtures.update(project, agent)["id"].s
         agent.ok("get_messages")
         val beat = agent.tool("heartbeat", obj("session_id" to id))
-        assertEquals(obj("ok" to true, "unread_messages" to 0, "needs_you" to 0, "open_tasks" to 0, "pending_approvals" to 0), beat.structured)
+        assertEquals(JsonObject(obj("ok" to true, "unread_messages" to 0) + (if (Parity.kotlin) obj("needs_you" to 0) else obj()) + obj("open_tasks" to 0, "pending_approvals" to 0)), beat.structured)
         assertEquals("Heartbeat recorded. Nothing is waiting for you; carry on.", beat.text.lines().first())
         alpha.refused("heartbeat", obj("session_id" to id), "invalid_argument", "session belongs to another agent")
 
@@ -209,8 +209,12 @@ class McpToolsTest : ParityTest() {
         assertEquals(2, busy.structured["unread_messages"].int)
         assertEquals(1, busy.structured["open_tasks"].int)
         // The owner's line on its own card needs it; beta's does not.
-        assertEquals(1, busy.structured["needs_you"].int)
-        assertEquals("Heartbeat recorded. Waiting for you: 1 need you, 1 other unread, 1 open task.", busy.text.lines().first())
+        if (Parity.kotlin) {
+            assertEquals(1, busy.structured["needs_you"].int)
+            assertEquals("Heartbeat recorded. Waiting for you: 1 need you, 1 other unread, 1 open task.", busy.text.lines().first())
+        } else {
+            assertEquals("Heartbeat recorded. Waiting for you: 2 unread messages, 1 open task.", busy.text.lines().first())
+        }
 
         // The owner sees it online with its meta.
         val online = owner.get("/api/snapshot/agents").obj()["agents"].arr.single { it["sessionId"].str == id }

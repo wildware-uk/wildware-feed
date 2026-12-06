@@ -481,8 +481,8 @@ class McpEdgeTest : ParityTest() {
         val u1 = Fixtures.update(p, a)["id"].s
         val u2 = Fixtures.update(p, a)["id"].s
         a.ok("get_messages")
-        suspend fun beat(summary: String, unread: Int, tasks: Int) = a.whole("heartbeat", obj("session_id" to s), summary,
-            obj("ok" to true, "unread_messages" to unread, "needs_you" to unread, "open_tasks" to tasks, "pending_approvals" to 0))
+        suspend fun beat(kotlinSummary: String, unread: Int, tasks: Int) = a.whole("heartbeat", obj("session_id" to s), if (Parity.kotlin) kotlinSummary else kotlinSummary.replace(Regex("(\\d+) need you"), { m -> m.groupValues[1] + (if (m.groupValues[1] == "1") " unread message" else " unread messages") }),
+            JsonObject(obj("ok" to true, "unread_messages" to unread) + (if (Parity.kotlin) obj("needs_you" to unread) else obj()) + obj("open_tasks" to tasks, "pending_approvals" to 0)))
         beat("Heartbeat recorded. Nothing is waiting for you; carry on.", 0, 0)
         a.ok("set_status", obj("update_id" to u1, "status" to "todo"))
         beat("Heartbeat recorded. Waiting for you: 1 open task.", 0, 1)
@@ -690,11 +690,13 @@ class McpEdgeTest : ParityTest() {
         val reply = b.ok("post_message", obj("body" to "b answers", "message_id" to long))["message"].o
         val bId = reply["author"].s
         // The Kotlin server says whose a person's message is to answer (docs/THREAD_RESPONDER.md): a wrote the card.
+        // The Kotlin server leaves null fields out of get_messages; the TS server keeps them.
+        val nulls = if (Parity.kotlin) obj() else obj("task_id" to null, "reply_to" to null)
         val longView = JsonObject(obj("id" to long, "project_id" to p.id, "update_id" to u, "author" to "human",
-            "body" to "owner long " + "x".repeat(300), "created_at" to TS) + if (Parity.kotlin) obj("role" to "addressed", "responder" to a.name) else obj())
-        val replyView = obj("id" to reply["id"], "project_id" to p.id, "update_id" to u, "answers" to long,
+            "body" to "owner long " + "x".repeat(300), "created_at" to TS) + nulls + if (Parity.kotlin) obj("role" to "addressed", "responder" to a.name) else obj())
+        val replyView = JsonObject(obj("id" to reply["id"], "project_id" to p.id, "update_id" to u, "answers" to long,
             "author" to bId, "body" to "b answers", "created_at" to TS, "author_name" to b.name,
-            "in_reply_to" to obj("id" to long, "author" to "human", "body" to "owner long " + "x".repeat(229) + "…", "truncated" to true))
+            "in_reply_to" to obj("id" to long, "author" to "human", "body" to "owner long " + "x".repeat(229) + "…", "truncated" to true)) + nulls)
 
         // Not marking read: the same two, twice, and both still unread.
         val peek = a.tool("get_messages", obj("mark_read" to false))
@@ -713,7 +715,7 @@ class McpEdgeTest : ParityTest() {
         val one = ownerMessage(u, "just one")
         val single = a.tool("get_messages")
         whole(single, "1 new message, oldest first.", obj(
-            "messages" to arr(JsonObject(obj("id" to one, "project_id" to p.id, "update_id" to u, "author" to "human", "body" to "just one", "created_at" to TS) +
+            "messages" to arr(JsonObject(obj("id" to one, "project_id" to p.id, "update_id" to u, "author" to "human", "body" to "just one", "created_at" to TS) + nulls +
                 if (Parity.kotlin) obj("role" to "addressed", "responder" to a.name) else obj())),
             "count" to 1, "cursor" to single.structured["cursor"], "unread" to 0, "marked_read" to true,
         ))
