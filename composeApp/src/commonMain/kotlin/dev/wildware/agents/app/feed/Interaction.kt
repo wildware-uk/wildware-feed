@@ -1375,7 +1375,7 @@ class FeedUi(
         val items = state.sections.flatMap { it.items } + listOfNotNull(state.openThread)
         val question = when (val item = items.firstOrNull { it.id == id }) {
             is FeedItem.Update -> "Delete this update?"
-            is FeedItem.Post -> when (val n = item.replies.size) {
+            is FeedItem.Post -> when (val n = item.replyCount) {
                 0 -> "Delete this post?"
                 1 -> "Delete this post and its reply?"
                 else -> "Delete this post and its $n replies?"

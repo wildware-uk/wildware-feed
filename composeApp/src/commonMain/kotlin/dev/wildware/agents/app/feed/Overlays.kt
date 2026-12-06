@@ -784,7 +784,7 @@ fun PhoneThreadScreen(ui: FeedUi, item: Threaded, widthPx: Float, safeArea: Safe
                     HeadQuestions(item)
                     Spacer(Modifier.height(14.dp))
                     Row(Modifier.onPlaced { repliesAt[0] = it.positionInParent().y.roundToInt() }, verticalAlignment = Alignment.CenterVertically) {
-                        SectionLabel(if (item.replies.size == 1) "1 reply" else "${item.replies.size} replies")
+                        SectionLabel(if (item.replyCount == 1) "1 reply" else "${item.replyCount} replies")
                         Spacer(Modifier.weight(1f))
                         if (item.replies.isNotEmpty()) MetaText("Swipe a reply right to answer it")
                     }

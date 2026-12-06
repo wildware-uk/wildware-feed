@@ -9,7 +9,7 @@ When an agent starts or stops following a thread, the thread gets one small syst
 - `rover followed this thread` / `rover stopped following this thread`: the agent did it (the `subscribe` and `unsubscribe` tools), or an @mention made it follow.
 - `Shaun added rover` / `Shaun removed rover`: the owner did it.
 
-A repeat call that changes nothing writes no line. An agent following its own thread by writing it is not news, so it writes none either.
+A repeat call that changes nothing writes no line. Adding an agent that already hears the thread through its channel writes none either. Follow lines are not replies: they never move a card up the feed, never count as replies, and are never new. An agent following its own thread by writing it is not news, so it writes none either.
 
 The line is a message with `source = "follow"` (`Messages.FOLLOW`, one of `SYSTEM_SOURCES`). No table or migration. It streams like any other line. It is never unread, never rings the bell, never pushes, and agents never hear it as a message. An old client shows an unknown source as a plain line.
 

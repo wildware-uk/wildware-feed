@@ -378,7 +378,7 @@ fun UpdateCard(
                     style = type.title,
                 )
                 Spacer(Modifier.height(6.dp))
-                if (fold?.folded == true) FoldedSummary(item.body, item.replies.size) else {
+                if (fold?.folded == true) FoldedSummary(item.body, item.replyCount) else {
                     // In its own thread the whole update is the point; in the feed a long one folds.
                     if (inThread) MarkdownBody(item.body) else Clamp(item.id, "the whole update", fade = if (selected) colors.surfaceRaised else colors.surface) { MarkdownBody(item.body) }
                     if (item.attachments.isNotEmpty()) {
@@ -427,7 +427,7 @@ fun UpdateCard(
 private fun ThreadButton(item: Threaded) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.pill
-    val n = item.replies.size
+    val n = item.replyCount
     val label = "$n ${if (n == 1) "reply" else "replies"}"
     val spoken = "Open thread, $label" + if (item.unreadReplies > 0) ", ${item.unreadReplies} new" else ""
     val ui = LocalFeedUi.current
@@ -627,7 +627,7 @@ fun QuestionCard(
         if (!inThread && showDiscussion && !LocalInlineThreads.current) CardHandlerLine(item, Modifier.padding(bottom = 6.dp))
         if (folded) {
             // Its header and question stay, so the owner still sees who waits and on what.
-            FoldedSummary(item.body, item.replies.size, nothingSaid = null)
+            FoldedSummary(item.body, item.replyCount, nothingSaid = null)
             MetaText("Open it to answer.", Modifier.padding(top = 4.dp))
             return@Column
         }
@@ -866,7 +866,7 @@ private fun DiscussButton(item: FeedItem.Question) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.pill
     val ui = LocalFeedUi.current
-    val n = item.replies.size
+    val n = item.replyCount
     val spoken = buildString {
         append("Discuss")
         if (n > 0) append(", $n ${if (n == 1) "reply" else "replies"}")
@@ -1158,7 +1158,7 @@ fun PostCard(item: FeedItem.Post, modifier: Modifier = Modifier, density: Densit
                 if (!inThread && !LocalInlineThreads.current) CardHandlerLine(item, Modifier.padding(bottom = 6.dp))
                 if (density == Density.Compact && item.status != null) Chips(null, item.status, modifier = Modifier.padding(bottom = 8.dp), onStatus = chooseStatus)
                 if (fold?.folded == true) {
-                    FoldedSummary(item.body, item.replies.size)
+                    FoldedSummary(item.body, item.replyCount)
                     return@Column
                 }
                 val choice = remember(item.id) { WordChoice() }

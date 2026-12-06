@@ -3,6 +3,7 @@ package dev.wildware.feed.server.mcp
 import dev.wildware.feed.server.App
 import dev.wildware.feed.server.domain.Cards
 import dev.wildware.feed.server.domain.access
+import dev.wildware.feed.server.domain.Feed
 import dev.wildware.feed.server.domain.Subscriptions
 import dev.wildware.feed.server.domain.feed
 import dev.wildware.feed.server.domain.threadFollowers
@@ -74,8 +75,8 @@ fun ToolRegistry.registerSubscriptionTools(app: App) {
         t.thread?.let { put("title", subs.title(it, reader)?.let(::JsonPrimitive) ?: JsonNull) }
     }
 
-    fun changed(agentId: String) =
-        app.bus.publish("subscriptions.updated", buildJsonObject { put("subscriber", JsonPrimitive(Subscriptions.agent(agentId))) })
+    fun changed(feed: Feed, agentId: String) =
+        feed.publish("subscriptions.updated", buildJsonObject { put("subscriber", JsonPrimitive(Subscriptions.agent(agentId))) })
 
     fun following(agentId: String, t: Target): Boolean = when (t.kind) {
         "group" -> subs.groupState(Subscriptions.agent(agentId), t.id) == true
@@ -104,22 +105,19 @@ fun ToolRegistry.registerSubscriptionTools(app: App) {
         }
     }
 
-    register("subscribe") { call ->
+    register("subscribe") { call -> val feed = app.feed; feed.op {
         val t = target(call)
         refuseRemoved(call.agent.id, t)
         val me = Subscriptions.agent(call.agent.id)
+        // The write says whether it changed anything: two calls at once can't both say "followed".
         val already = when (t.kind) {
-            "group" -> subs.groupState(me, t.id) == true
-            else -> following(call.agent.id, t)
+            "group" -> (subs.groupState(me, t.id) == true).also { subs.followGroup(me, t.id) }
+            "channel" -> following(call.agent.id, t).also { subs.followProject(me, t.id, chosen = true) }
+            else -> !subs.followThread(me, t.thread!!, t.projectId)
         }
-        when (t.kind) {
-            "group" -> subs.followGroup(me, t.id)
-            "channel" -> subs.followProject(me, t.id, chosen = true)
-            else -> subs.followThread(me, t.thread!!, t.projectId)
-        }
-        if (!already) changed(call.agent.id)
+        if (!already) changed(feed, call.agent.id)
         // A thread's start is shown in the thread, once: a call that follows it already says nothing.
-        if (!already && t.thread != null) app.feed.threadFollowers.agentFollowed(call.agent.id, call.agent.name, t.thread, t.projectId)
+        if (!already && t.thread != null) feed.threadFollowers.agentFollowed(call.agent.id, call.agent.name, t.thread, t.projectId)
         val summary = buildString {
             append(if (already) "Already following ${describe(t)}." else "Following ${describe(t)}. New messages there reach you, @mention or not.")
             if (t.kind == "group") {
@@ -130,28 +128,28 @@ fun ToolRegistry.registerSubscriptionTools(app: App) {
             }
         }
         ToolResult.ok(summary, buildJsonObject { put("subscribed", view(t, call.author)); put("already", JsonPrimitive(already)) })
-    }
+    } }
 
-    register("unsubscribe") { call ->
+    register("unsubscribe") { call -> val feed = app.feed; feed.op {
         val t = target(call)
         val me = Subscriptions.agent(call.agent.id)
         val heardBefore = subs.followedProjects(call.agent.id)
-        val followed = following(call.agent.id, t)
-        when (t.kind) {
-            "group" -> subs.unfollowGroup(me, t.id)
-            "channel" -> subs.unfollowProject(me, t.id)
+        // The write says whether it changed anything: two calls at once can't both say "stopped".
+        val followed = when (t.kind) {
+            "group" -> following(call.agent.id, t).also { subs.unfollowGroup(me, t.id) }
+            "channel" -> following(call.agent.id, t).also { subs.unfollowProject(me, t.id) }
             else -> subs.unfollowThread(me, t.thread!!)
         }
         // Leaving a group the agent never joined can still quiet channels it only posted in.
         val was = followed || heardBefore.toSet() != subs.followedProjects(call.agent.id).toSet()
-        if (was) changed(call.agent.id)
-        if (followed && t.thread != null) app.feed.threadFollowers.agentStopped(call.agent.id, call.agent.name, t.thread, t.projectId)
+        if (was) changed(feed, call.agent.id)
+        if (followed && t.thread != null) feed.threadFollowers.agentStopped(call.agent.id, call.agent.name, t.thread, t.projectId)
         val summary = when {
             was -> "Stopped following it. Only messages that @mention you, and threads you follow, reach you from there now."
             else -> "You were not following it, so nothing changed."
         }
         ToolResult.ok(summary, buildJsonObject { put("unsubscribed", view(t, call.author)); put("was_subscribed", JsonPrimitive(was)) })
-    }
+    } }
 
     register("list_subscriptions") { call ->
         val me = Subscriptions.agent(call.agent.id)

@@ -309,6 +309,8 @@ data class Reply(
     val body: String,
     val reactions: List<Reaction> = emptyList(),
     val unread: Boolean = false,
+    /** The server's line that an agent started or stopped following the thread: not a reply, and never new. */
+    val follow: Boolean = false,
     /** Written here and still on its way to the dashboard. */
     val sending: Boolean = false,
     /** While [sending]: how much of its files have gone up, 0 to 1; null when none are going up. */
@@ -517,6 +519,9 @@ data class ThreadHandler(
 )
 
 /** A card that can have a thread under it. */
+/** How many replies the thread has: follow lines are not replies. */
+val Threaded.replyCount: Int get() = replies.count { !it.follow }
+
 sealed interface Threaded : FeedItem {
     val title: String
     val starter: Author

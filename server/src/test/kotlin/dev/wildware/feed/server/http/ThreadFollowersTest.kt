@@ -16,6 +16,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.async
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -216,5 +217,38 @@ class ThreadFollowersTest {
         assertEquals(listOf("scout followed this thread"), lines(id))
         client.json(ownerKey, "POST", "/api/messages", """{"update":"$id","body":"@scout again"}""", status = 201)
         assertEquals(1, lines(id).size)
+    }
+
+    @Test
+    fun `calls at once from one agent leave one line each, in order`() = withTeam { client ->
+        val id = update(client)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            kotlinx.coroutines.coroutineScope { (1..8).map { async { client.tool(scoutToken, "subscribe", args("update_id" to id)) } }.forEach { it.await() } }
+        }
+        assertEquals(listOf("scout followed this thread"), lines(id))
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            kotlinx.coroutines.coroutineScope { (1..8).map { async { client.tool(scoutToken, "unsubscribe", args("update_id" to id)) } }.forEach { it.await() } }
+        }
+        assertEquals(listOf("scout followed this thread", "scout stopped following this thread"), lines(id))
+    }
+
+    @Test
+    fun `an agent that can only read still leaves its follow line`() = withTeam { client ->
+        val id = update(client)
+        client.json(ownerKey, "PUT", "/api/projects/web/access/agent/${scout.id}", """{"level":"read"}""")
+        client.tool(scoutToken, "subscribe", args("update_id" to id))
+        client.tool(scoutToken, "unsubscribe", args("update_id" to id))
+        assertEquals(listOf("scout followed this thread", "scout stopped following this thread"), lines(id))
+    }
+
+    @Test
+    fun `adding an agent that already hears the channel changes nothing`() = withTeam { client ->
+        val id = update(client)
+        client.tool(scoutToken, "subscribe", args("channel" to "web"))
+        val answer = client.json(ownerKey, "PUT", "/api/cards/update/$id/agents/${scout.id}", """{"follows":true}""")
+        assertEquals("channel", answer["follower"]!!.jsonObject.str("via"))
+        assertEquals(emptyList(), lines(id))
+        val rows = app.db.query("SELECT count(*) FROM thread_subscriptions WHERE team_id = :team AND subscriber = ? AND thread_id = ?", "agent:${scout.id}", id) { it.getInt(1) }.single()
+        assertEquals(0, rows)
     }
 }

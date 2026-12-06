@@ -208,10 +208,10 @@ private fun BoardCardBody(ui: FeedUi, item: Threaded, phone: Boolean, modifier: 
         HeadQuestions(item)
         Spacer(Modifier.height(14.dp))
         SectionLabel(
-            when (item.replies.size) {
+            when (item.replyCount) {
                 0 -> "No comments yet"
                 1 -> "1 comment"
-                else -> "${item.replies.size} comments"
+                else -> "${item.replyCount} comments"
             },
         )
         Spacer(Modifier.height(6.dp))

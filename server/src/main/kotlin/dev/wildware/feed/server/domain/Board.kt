@@ -150,7 +150,7 @@ class Board(private val feed: Feed) {
         fun replies(anchor: String, ids: List<String>) {
             if (ids.isEmpty()) return
             db.query(
-                "SELECT $anchor, author, created_at FROM messages WHERE team_id = :team AND $anchor IN (${marks(ids)}) AND deleted_at IS NULL",
+                "SELECT $anchor, author, created_at FROM messages WHERE team_id = :team AND $anchor IN (${marks(ids)}) AND deleted_at IS NULL AND coalesce(source, '') <> '${Messages.FOLLOW}'",
                 *ids.toTypedArray(),
             ) { Triple(it.getString(1), it.getString(2), it.getLong(3)) }.forEach { (card, author, at) ->
                 val t = threads.getOrPut(card) { Thread() }

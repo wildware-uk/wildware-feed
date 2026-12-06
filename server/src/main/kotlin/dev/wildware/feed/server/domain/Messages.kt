@@ -319,6 +319,8 @@ class Messages(private val feed: Feed) {
         } else {
             emptyList()
         }
+        val followLines = if (replies.isEmpty()) 0 else
+            db.query("SELECT count(*) FROM messages WHERE team_id = :team AND reply_to = ? AND deleted_at IS NULL AND source = ?", message.id, FOLLOW) { it.getInt(1) }.single()
         for (id in listOf(message.id) + replies) {
             db.update("UPDATE messages SET deleted_at = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", at, id)
             Wipe.message(db, id)
@@ -328,7 +330,8 @@ class Messages(private val feed: Feed) {
         feed.publish("message.deleted", buildJsonObject {
             put("messageId", message.id)
             put("projectId", message.projectId)
-            put("replies", replies.size)
+            // Follow lines go with the thread but are not replies.
+            put("replies", replies.size - followLines)
             threadKeys(message)
         })
         find(message.id)!!

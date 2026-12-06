@@ -1287,9 +1287,9 @@ internal class ThreadIndex(val snapshot: MessagesSnapshot) {
     val deliveries = snapshot.deliveries.groupBy { it.messageId }
 }
 
-/** When a card last had something happen: posted, a reply, or its work state changing. */
+/** When a card last had something happen: posted, a reply, or its work state changing. A follow line is not a reply. */
 internal fun lastActivityAt(createdAt: Long, replies: List<MessageView>, statusAt: Long?): Long =
-    maxOf(createdAt, replies.maxOfOrNull { it.createdAt } ?: createdAt, statusAt ?: createdAt)
+    maxOf(createdAt, replies.filter { it.source != "follow" }.maxOfOrNull { it.createdAt } ?: createdAt, statusAt ?: createdAt)
 
 /** The live events that can change what the board shows. */
 /** The doc change [event] tells of, or a resync's; null for any other event. */

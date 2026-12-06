@@ -1,5 +1,6 @@
 package dev.wildware.feed.server.domain
 
+import dev.wildware.feed.server.db.Viewer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -83,7 +84,9 @@ class ThreadFollowers(private val feed: Feed) {
             if (!feed.access.canRead(me, projectId)) {
                 throw conflict("$name has no access to this channel: give it Read or Post in Permissions first")
             }
-            if (subs.followThread(me, thread, projectId)) {
+            // It already hears the thread through its channel: nothing to add, so no row and no line.
+            val heard = projectId != null && projectId in subs.followedProjects(agentId)
+            if (!heard && subs.followThread(me, thread, projectId)) {
                 line(thread, row.projectId, "$who added $name", by)
                 changedFor(agentId, thread)
             }
@@ -120,7 +123,9 @@ class ThreadFollowers(private val feed: Feed) {
 
     /** One line in the thread. It never fails the follow it describes. */
     private fun line(thread: Subscriptions.Thread, projectId: String?, body: String, by: String?) {
-        runCatching {
+        // The server's own line: an agent that may only read the channel can still follow its threads,
+        // so the line skips the viewer's Post check (and nothing else does).
+        runCatching { Viewer.system {
             feed.messages.post(
                 Messages.Post(
                     author = Messages.HUMAN,
@@ -132,7 +137,7 @@ class ThreadFollowers(private val feed: Feed) {
                     followLine = true,
                 ),
             )
-        }
+        } }
     }
 
     private fun changedFor(agentId: String, thread: Subscriptions.Thread) {

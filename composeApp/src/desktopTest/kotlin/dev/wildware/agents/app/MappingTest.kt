@@ -15,6 +15,7 @@ import dev.wildware.agents.OutboxItem
 import dev.wildware.agents.OutboxKind
 import dev.wildware.agents.app.engine.unsent
 import dev.wildware.agents.app.feed.Unsent
+import dev.wildware.agents.app.feed.replyCount
 import dev.wildware.agents.app.feed.NotReady
 import dev.wildware.agents.ProjectSummary
 import dev.wildware.agents.ProjectView
@@ -202,6 +203,20 @@ class MappingTest {
         val item = mapper.map(feed(listOf(update("u1", noon, "T", "B", replies, unread = 1))), listOf(mega), emptyList(), emptyList(), null)
             .sections.single().items.single() as FeedItem.Update
         assertEquals(listOf(false, false, true), item.replies.map { it.unread })
+    }
+
+    @Test
+    fun aFollowLineIsNeverUnreadOrCounted() {
+        val follow = line("m3", "human", noon - 1000).let { it.copy(message = it.message.copy(source = "follow")) }
+        val replies = listOf(line("m1", "agent:a2", noon - 3000), line("m2", "agent:a2", noon - 2000), follow)
+        val item = mapper.map(feed(listOf(update("u1", noon, "T", "B", replies, unread = 1))), listOf(mega), emptyList(), emptyList(), null)
+            .sections.single().items.single() as FeedItem.Update
+        assertEquals(listOf(false, true, false), item.replies.map { it.unread })
+        assertEquals(2, item.replyCount)
+        // Even when the count says more are new than there are real lines.
+        val all = mapper.map(feed(listOf(update("u1", noon, "T", "B", replies, unread = 5))), listOf(mega), emptyList(), emptyList(), null)
+            .sections.single().items.single() as FeedItem.Update
+        assertTrue(all.replies.last { it.follow }.unread.not())
     }
 
     @Test

@@ -467,7 +467,7 @@ internal class FeedMapper(
         index: CardIndex,
     ): List<Reply> {
         // The engine counts unread comments per card; they are the newest ones not written by the owner.
-        val unreadIds = lines.filter { author(it, agents) !is Author.Owner }.takeLast(unread).mapTo(HashSet()) { it.message.id }
+        val unreadIds = lines.filter { author(it, agents) !is Author.Owner && it.message.source != "follow" }.takeLast(unread).mapTo(HashSet()) { it.message.id }
         val byId = lines.associateBy { it.message.id }
         return lines.map { line ->
             Reply(
@@ -478,6 +478,7 @@ internal class FeedMapper(
                 body = line.message.body,
                 reactions = reactions(line.reactions),
                 unread = line.message.id in unreadIds,
+                follow = line.message.source == "follow",
                 sending = line.sending,
                 uploaded = line.uploaded,
                 voice = line.message.isVoice,

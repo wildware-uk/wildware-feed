@@ -35,7 +35,7 @@ class ReadMarks(private val store: TextStore = MemoryTextStore()) {
 
     fun unread(cardId: String, comments: List<MessageView>): Int {
         val mark = marks[cardId] ?: return 0
-        return comments.count { !it.isOwner && it.createdAt > mark }
+        return comments.count { !it.isOwner && it.source != "follow" && it.createdAt > mark }
     }
 
     /** The first time a card is seen in the data, everything on it so far counts as seen. */
@@ -52,7 +52,7 @@ class ReadMarks(private val store: TextStore = MemoryTextStore()) {
 
     /** Puts the mark just before the newest comment someone else wrote, so it counts as one unread. */
     fun markUnread(cardId: String, comments: List<MessageView>) {
-        val newest = comments.filter { !it.isOwner }.maxOfOrNull { it.createdAt } ?: return
+        val newest = comments.filter { !it.isOwner && it.source != "follow" }.maxOfOrNull { it.createdAt } ?: return
         write(cardId, newest - 1)
     }
 
