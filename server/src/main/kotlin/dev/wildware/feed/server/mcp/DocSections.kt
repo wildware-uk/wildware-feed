@@ -2,14 +2,19 @@ package dev.wildware.feed.server.mcp
 
 /**
  * The headings of a markdown doc, so an agent can read one part of a long doc instead of all of it.
- * A heading is a line of 1 to 6 `#` then text; lines inside a fenced code block are not headings.
+ * A heading is an ATX line (1 to 3 spaces of indent, 1 to 6 `#`, text, optional closing `#`s) or a
+ * setext one (a line of text underlined with `===` or `---`). Lines inside a fenced code block are
+ * not headings; a fence is 3 or more backticks or tildes, closed by a run at least as long.
  */
 object DocSections {
-    class Heading(val level: Int, val title: String, val start: Int, val end: Int) {
+    /** [ref] is how to ask for it: the title, or "title#2" for the second heading with that title. */
+    class Heading(val level: Int, val title: String, val ref: String, val start: Int, val end: Int) {
         val size get() = end - start
     }
 
-    private val HEADING = Regex("^(#{1,6})\\s+(.*?)\\s*#*\\s*$")
+    private val ATX = Regex("^ {0,3}(#{1,6})(?:[ \\t]+(.*?))?(?:[ \\t]+#+)?[ \\t]*$")
+    private val SETEXT = Regex("^ {0,3}(=+|-+)[ \\t]*$")
+    private val FENCE = Regex("^ {0,3}(`{3,}|~{3,})(.*)$")
 
     /** Every heading in [body], in order. A section runs to the next heading of its level or a higher one (or the end). */
     fun parse(body: String): List<Heading> {
@@ -17,27 +22,51 @@ object DocSections {
         val raws = mutableListOf<Raw>()
         var fence: String? = null
         var offset = 0
-        for (line in body.split("\n")) {
-            val trimmed = line.trimStart()
-            val mark = if (trimmed.startsWith("```")) "```" else if (trimmed.startsWith("~~~")) "~~~" else null
-            if (mark != null) {
-                fence = if (fence == null) mark else if (fence == mark) null else fence
-            } else if (fence == null) {
-                HEADING.matchEntire(line.trimEnd('\r'))?.let { m ->
-                    if (m.groupValues[2].isNotBlank()) raws += Raw(m.groupValues[1].length, m.groupValues[2], offset)
+        // The text line just above, if it can be a setext heading's text.
+        var paragraph: Raw? = null
+        for (full in body.split("\n")) {
+            val line = full.trimEnd('\r')
+            val open = fence
+            val f = FENCE.matchEntire(line)
+            if (open != null) {
+                // Only a bare run of the same mark, at least as long, closes it.
+                if (f != null && f.groupValues[1][0] == open[0] && f.groupValues[1].length >= open.length && f.groupValues[2].isBlank()) fence = null
+                paragraph = null
+            } else if (f != null && !(f.groupValues[1][0] == '`' && f.groupValues[2].contains('`'))) {
+                fence = f.groupValues[1]
+                paragraph = null
+            } else {
+                val atx = ATX.matchEntire(line)
+                val under = SETEXT.matchEntire(line)
+                when {
+                    atx != null -> {
+                        val title = atx.groupValues[2].trim()
+                        if (title.isNotEmpty()) raws += Raw(atx.groupValues[1].length, title, offset)
+                        paragraph = null
+                    }
+                    under != null && paragraph != null -> {
+                        raws += Raw(if (under.groupValues[1][0] == '=') 1 else 2, paragraph.title, paragraph.start)
+                        paragraph = null
+                    }
+                    line.isBlank() -> paragraph = null
+                    // A list item, a quote or an indented code line is not a setext heading's text.
+                    line.startsWith("    ") || line.startsWith("\t") || line.trimStart().let { it.startsWith(">") || it.startsWith("- ") || it.startsWith("* ") || it.startsWith("+ ") } -> paragraph = null
+                    else -> paragraph = if (paragraph == null) Raw(0, line.trim(), offset) else paragraph
                 }
             }
-            offset += line.length + 1
+            offset += full.length + 1
         }
+        val seen = HashMap<String, Int>()
         return raws.mapIndexed { i, r ->
             val end = raws.drop(i + 1).firstOrNull { it.level <= r.level }?.start ?: body.length
-            Heading(r.level, r.title, r.start, end.coerceAtMost(body.length))
+            val n = seen.merge(r.title.lowercase(), 1, Int::plus)!!
+            Heading(r.level, r.title, if (n == 1) r.title else "${r.title}#$n", r.start, end.coerceAtMost(body.length))
         }
     }
 
-    /** The first heading called [name], any case. */
+    /** The heading asked for by [name]: its title (the first with that title, any case), or its ref ("title#2"). */
     fun find(headings: List<Heading>, name: String): Heading? {
         val want = name.trim().trimStart('#').trim().lowercase()
-        return headings.firstOrNull { it.title.lowercase() == want }
+        return headings.firstOrNull { it.ref.lowercase() == want } ?: headings.firstOrNull { it.title.lowercase() == want }
     }
 }

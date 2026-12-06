@@ -17,7 +17,11 @@ import kotlinx.serialization.json.buildJsonObject
  * widens them, and never hides a thread the agent follows or a mention of it ([Subscriptions.Reach.bridge]).
  */
 class AgentWork(private val db: Database, private val bus: Bus, private val clock: () -> Long = System::currentTimeMillis) {
-    data class Counts(val unreadMessages: Int, val openTasks: Int, val pendingApprovals: Int, val needsYou: Int = 0) {
+    data class Counts(
+        val unreadMessages: Int, val openTasks: Int, val pendingApprovals: Int, val needsYou: Int = 0,
+        /** False when some unread lines were not checked: [needsYou] is then "at least". */
+        val needsYouExact: Boolean = true,
+    ) {
         /**
          * What a channel event or heartbeat says first: how many unread messages need this agent
          * ("3 need you, 480 other unread"), then its open work. A stale backlog reads as other.
@@ -28,6 +32,8 @@ class AgentWork(private val db: Database, private val bus: Bus, private val cloc
                 if (unreadMessages > 0) {
                     val other = (unreadMessages - needsYou).coerceAtLeast(0)
                     parts += when {
+                        !needsYouExact && needsYou == 0 -> "$unreadMessages unread, some may need you"
+                        !needsYouExact -> "at least $needsYou need you, of $unreadMessages unread"
                         needsYou == 0 -> "none of $unreadMessages unread need you"
                         other == 0 -> "$needsYou need you"
                         else -> "$needsYou need you, $other other unread"
@@ -68,44 +74,89 @@ class AgentWork(private val db: Database, private val bus: Bus, private val cloc
             unreadMessages = unread,
             openTasks = countOpenWork(projectsForAgent(agentId).let { mine -> within?.let { w -> mine.filter { it in w } } ?: mine }),
             pendingApprovals = countPending(agentId, within),
-            needsYou = if (unread == 0) 0 else needsYou(agentId, unread(agentId, NEEDS_LOOKBACK, within)),
-        )
+        ).let { counts ->
+            if (unread == 0) return@let counts
+            val lines = unread(agentId, NEEDS_LOOKBACK, within)
+            val need = cachedNeed(agentId, within, unread, lines)
+            counts.copy(needsYou = need.ids.size, needsYouExact = need.exact && unread <= lines.size)
+        }
     }
 
     /**
-     * How many of [lines] (the agent's newest unread) need it: a person's message that is addressed to
-     * it (see [Responders]), any message that @mentions it, and any that answers one of its own lines or
-     * requests. Cheap checks are batched; the thread-responder rule runs for at most [ROLE_CHECKS] lines.
+     * Which of [lines] need the agent, and how many could not be checked. A line needs it when it
+     * @mentions it, answers one of its own lines or requests, or is a person's message addressed to it
+     * (see [Responders]). The first two are batched over every line. The addressed rule runs once per
+     * thread, newest thread first, for at most [threadChecks] threads; lines in the threads past that
+     * are `unchecked`, so a count built from this never claims "none". A thread's responder is read as
+     * of now, which can differ from the role `get_messages` showed when the line was handed over.
      */
-    fun needsYou(agentId: String, lines: List<Line>): Int {
-        if (lines.isEmpty()) return 0
+    class Need(val ids: Set<String>, val unchecked: Int) {
+        val exact get() = unchecked == 0
+    }
+
+    fun needing(agentId: String, lines: List<Line>, threadChecks: Int = ROLE_CHECKS): Need {
+        if (lines.isEmpty()) return Need(emptySet(), 0)
         fun marks(n: Int) = List(n) { "?" }.joinToString(", ")
         val ids = lines.map { it.id }
-        val named = db.query(
-            "SELECT message_id FROM message_mentions WHERE team_id = :team AND agent_id = ? AND message_id IN (${marks(ids.size)})", agentId, *ids.toTypedArray(),
-        ) { it.getString(1) }.toSet()
+        val named = ids.chunked(500).flatMap { chunk ->
+            db.query(
+                "SELECT message_id FROM message_mentions WHERE team_id = :team AND agent_id = ? AND message_id IN (${marks(chunk.size)})", agentId, *chunk.toTypedArray(),
+            ) { it.getString(1) }
+        }.toSet()
         val parents = lines.flatMap { listOfNotNull(it.answers, it.replyFor) }.distinct()
-        val mineParents = if (parents.isEmpty()) emptySet() else db.query(
-            "SELECT id FROM messages WHERE team_id = :team AND author = ? AND id IN (${marks(parents.size)})", "agent:$agentId", *parents.toTypedArray(),
-        ) { it.getString(1) }.toSet()
+        val mineParents = parents.chunked(500).flatMap { chunk ->
+            db.query(
+                "SELECT id FROM messages WHERE team_id = :team AND author = ? AND id IN (${marks(chunk.size)})", "agent:$agentId", *chunk.toTypedArray(),
+            ) { it.getString(1) }
+        }.toSet()
         val requests = lines.mapNotNull { it.requestId }.distinct()
-        val mineRequests = if (requests.isEmpty()) emptySet() else db.query(
-            "SELECT id FROM approvals WHERE team_id = :team AND agent_id = ? AND id IN (${marks(requests.size)})", agentId, *requests.toTypedArray(),
-        ) { it.getString(1) }.toSet()
-        val responders = Responders(db)
-        var checked = 0
-        var needs = 0
+        val mineRequests = requests.chunked(500).flatMap { chunk ->
+            db.query(
+                "SELECT id FROM approvals WHERE team_id = :team AND agent_id = ? AND id IN (${marks(chunk.size)})", agentId, *chunk.toTypedArray(),
+            ) { it.getString(1) }
+        }.toSet()
+        val needs = HashSet<String>()
+        val rest = ArrayList<Line>()
         for (line in lines) {
             val direct = line.id in named || line.requestId in mineRequests || listOfNotNull(line.answers, line.replyFor).any { it in mineParents }
-            when {
-                direct -> needs++
-                line.author == Messages.HUMAN && checked < ROLE_CHECKS -> {
-                    checked++
-                    if (responders.delivery(agentId, Responders.Line.of(line))?.addressed == true) needs++
-                }
-            }
+            if (direct) needs += line.id else if (line.author == Messages.HUMAN) rest += line
         }
-        return needs
+        if (rest.isEmpty()) return Need(needs, 0)
+        // Newest thread first: the line the owner wrote a moment ago is the one to be sure about.
+        val byThread = LinkedHashMap<Subscriptions.Thread?, MutableList<Line>>()
+        for (line in rest.sortedByDescending { it.seq }) byThread.getOrPut(Responders.Line.of(line).thread) { ArrayList() } += line
+        val checked = byThread.keys.take(threadChecks)
+        val threads = checked.filterNotNull()
+        val responders = Responders(db)
+        val who = responders.responders(threads)
+        val others = threads.filter { who[it]?.agent?.id?.let { id -> id != agentId } == true }
+        val assigned = responders.assignedAmong(others, agentId)
+        for (thread in checked) {
+            val addressed = thread == null || who[thread] == null || who[thread]!!.agent.id == agentId || thread in assigned
+            if (addressed) byThread.getValue(thread).forEach { needs += it.id }
+        }
+        val unchecked = byThread.entries.filter { it.key !in checked }.sumOf { it.value.size }
+        return Need(needs, unchecked)
+    }
+
+    private class CachedNeed(val key: List<Any?>, val at: Long, val need: Need)
+
+    private val needCache = java.util.concurrent.ConcurrentHashMap<String, CachedNeed>()
+
+    /**
+     * [needing] for the agent's newest unread, kept a few seconds while the unread set stays the same
+     * (same count, same oldest and newest line): a stream or heartbeat that counts again for a task or a
+     * card edit then costs no role checks.
+     */
+    private fun cachedNeed(agentId: String, within: List<String>?, unread: Int, lines: List<Line>): Need {
+        val key = listOf(unread, lines.firstOrNull()?.seq, lines.lastOrNull()?.seq)
+        val name = agentId + "|" + (within?.sorted()?.joinToString(",") ?: "*")
+        val now = clock()
+        needCache[name]?.takeIf { it.key == key && now - it.at in 0..NEED_TTL_MS }?.let { return it.need }
+        val need = needing(agentId, lines)
+        if (needCache.size > 2000) needCache.clear()
+        needCache[name] = CachedNeed(key, now, need)
+        return need
     }
 
     private fun unreadWhere(agentId: String, reach: Subscriptions.Reach, args: MutableList<Any?>, oneMessage: Boolean = false): String {
@@ -299,8 +350,11 @@ class AgentWork(private val db: Database, private val bus: Bus, private val cloc
         /** How many of the newest unread lines are sorted into "needs you" and "other". */
         const val NEEDS_LOOKBACK = 200
 
-        /** How many of those get the (costlier) thread-responder check. */
+        /** How many threads get the (costlier) thread-responder check. */
         const val ROLE_CHECKS = 30
+
+        /** How long a needs-you answer is kept while the unread set is unchanged. */
+        const val NEED_TTL_MS = 10_000L
         private val LINE = listOf("seq", "id", "project_id", "update_id", "task_id", "reply_to", "answers", "request_id", "author", "body", "created_at", "deleted_at", "user_id", "source", "reply_for", "reply_value")
     }
 }

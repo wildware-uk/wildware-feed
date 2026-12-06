@@ -74,6 +74,7 @@ internal suspend fun ApplicationCall.agentStream(app: App, agent: Agents.Agent, 
         put("unread_messages", JsonPrimitive(c.unreadMessages))
         // Of those, how many need this agent, and the sentence a bridge can show as it is.
         put("needs_you", JsonPrimitive(c.needsYou))
+        if (!c.needsYouExact) put("needs_you_at_least", JsonPrimitive(true))
         put("text", JsonPrimitive(c.text))
         put("open_tasks", JsonPrimitive(c.openTasks))
         put("pending_approvals", JsonPrimitive(c.pendingApprovals))
@@ -177,10 +178,11 @@ internal suspend fun <T> inBatches(events: ReceiveChannel<T>, settleMs: Long, ga
  * of someone else's, another agent's reading or following, a reaction or a tick cannot.
  * `message.created` is decided by [newMessageReaches] instead: a new line has no status yet.
  */
-private fun changesCounts(agentId: String, event: AppEvent): Boolean {
+internal fun changesCounts(agentId: String, event: AppEvent): Boolean {
     fun field(name: String) = (event.payload[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
     return when (event.type) {
-        "message.created", "reaction.updated", "block.updated", "ack.updated" -> false
+        // A hand-over moves no count: it is the read cursor that does, and that has its own event.
+        "message.created", "message.delivered", "reaction.updated", "block.updated", "ack.updated" -> false
         "messages.read", "request.created", "request.answered" -> field("agentId").let { it == null || it == agentId }
         "subscriptions.updated" -> field("subscriber").let { it == null || !it.startsWith("agent:") || it == "agent:$agentId" }
         else -> true

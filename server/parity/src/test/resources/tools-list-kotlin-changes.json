@@ -3084,7 +3084,7 @@
   ],
   "why": "Lean reads (Kotlin only): an agent reads a backlog in few tokens: skip_to_now, brief, only_mine.",
   "replace": "- mark_read (optional): ",
-  "with": "- skip_to_now (optional): true moves your read cursor to the newest message you can see and\n  hands over nothing: { skipped, cursor, unread: 0 }. Use it when `unread` is a stale\n  backlog you do not need to read (after a restart). Everything else is ignored.\n- brief (optional): true gives each message as { id, thread, channel, author_name, role,\n  created_at, text, files }: the first 160 characters of its text (then \"…\") and how many\n  files it carries, with no in_reply_to, attachments or refs. Read one whole with message_id.\n- only_mine (optional): true leaves out lines with role \"fyi\" (another agent is handling\n  them). They are still marked read; `fyi_skipped` counts them.\n- mark_read (optional): "
+  "with": "- skip_to_now (optional): true moves your read cursor to the newest message you can see and\n  hands over nothing: { skipped, cursor, unread, needs_you_skipped, needs_you_message_ids }: needs_you_skipped counts the skipped lines that needed you, so a question is not lost. Use it when `unread` is a stale\n  backlog you do not need to read (after a restart). Everything else is ignored.\n- brief (optional): true gives each message as { id, thread, channel, author_name, role,\n  created_at, text, files }: the first 160 characters of its text (then \"…\") and how many\n  files it carries, with no in_reply_to, attachments or refs. Read one whole with message_id.\n- only_mine (optional): true leaves out lines with role \"fyi\" (another agent is handling\n  them). They are still marked read; `fyi_skipped` counts them.\n- mark_read (optional): "
  },
  {
   "tool": "get_messages",
@@ -3104,7 +3104,7 @@
   ],
   "why": "Lean reads (Kotlin only): an agent reads a backlog in few tokens: skip_to_now, brief, only_mine.",
   "now": {
-   "description": "true: move your read cursor to the newest message you can see and return only { skipped, cursor, unread: 0 }. For a stale backlog.",
+   "description": "true: move your read cursor to the newest message you can see and return only { skipped, cursor, unread, needs_you_skipped, needs_you_message_ids }: needs_you_skipped counts the skipped lines that needed you, so a question is not lost. For a stale backlog.",
    "type": "boolean"
   }
  },
@@ -3189,7 +3189,7 @@
   "add": {
    "name": "catch_up",
    "title": "Catch up on what you missed",
-   "description": "A cheap picture of what is waiting for you, for the start of a session: unread messages\ngrouped by thread, your own open questions, and your work. It moves no cursor and marks\nnothing read; read a thread with get_messages (message_id, update_id or request_id) when\none needs you.\n\nReturns { threads: [{ kind, id, channel, title_or_first_line, unread, needs_you,\nlast_author, last_at }], my_requests: [{ request_id, question, state, answered_at? }],\nopen_tasks, assigned_to_me: [{ kind, id, channel, title, status }], more }.\n- threads: unread lines grouped by thread, newest first, at most 30 (`more` counts the\n  rest). needs_you counts the lines in it that are addressed to you, @mention you or answer\n  one of your questions. Titles are cut at 100 characters.\n- my_requests: your request_input questions that are still open, or were answered since\n  you last read.\n- open_tasks: cards in your channels that are marked as work and not finished.\n- assigned_to_me: open work cards assigned to you.\n\nStart a fresh session here. If unread is only a stale backlog, get_messages with\nskip_to_now: true clears it in one call.",
+   "description": "A cheap picture of what is waiting for you, for the start of a session: unread messages\ngrouped by thread, your own open questions, and your work. It moves no cursor and marks\nnothing read; read a thread with get_messages (message_id, update_id or request_id) when\none needs you.\n\nReturns { threads: [{ kind, id, channel, title_or_first_line, unread, needs_you,\nlast_author, last_at }], my_requests: [{ request_id, question, state, answered_at? }],\nopen_tasks, assigned_to_me: [{ kind, id, channel, title, status }], more }.\n- threads: unread lines grouped by thread, newest first, at most 30 (`more` counts the\n  rest). Counts cover the newest 1000 unread; needs_you_at_least is true when some could not be checked. needs_you counts the lines in it that are addressed to you, @mention you or answer\n  one of your questions. Titles are cut at 100 characters.\n- my_requests: your request_input questions that are still open, or were answered since\n  you last read.\n- open_tasks: cards in your channels that are marked as work and not finished.\n- assigned_to_me: open work cards assigned to you.\n\nStart a fresh session here. If unread is only a stale backlog, get_messages with\nskip_to_now: true clears it in one call.",
    "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

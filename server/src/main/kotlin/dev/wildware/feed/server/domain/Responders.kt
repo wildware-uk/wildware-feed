@@ -97,6 +97,24 @@ class Responders(private val db: Database) {
     /** The responder of [thread] counting the line at [seq] and everything before it, but no later line. */
     fun upTo(thread: Subscriptions.Thread, seq: Long): Found? = before(thread, if (seq == Long.MAX_VALUE) seq else seq + 1)
 
+    /** Each of [threads]' responder as of now, in one pass; a thread nobody answers for is left out. */
+    fun responders(threads: Collection<Subscriptions.Thread>): Map<Subscriptions.Thread, Found> =
+        if (threads.isEmpty()) emptyMap() else found(threads.toList(), Bounds.NOW, others = false)
+
+    /** Which of [threads] are cards [agentId] is assigned to. */
+    fun assignedAmong(threads: Collection<Subscriptions.Thread>, agentId: String): Set<Subscriptions.Thread> {
+        val out = HashSet<Subscriptions.Thread>()
+        for ((kind, ofKind) in threads.filter { it.kind != "request" }.groupBy { it.kind }) {
+            for (chunk in ofKind.map { it.id }.distinct().chunked(CHUNK)) {
+                db.query(
+                    "SELECT card_id FROM card_assignees WHERE team_id = :team AND card_kind = ? AND principal = ? AND card_id IN (${chunk.joinToString(", ") { "?" }})",
+                    kind, AGENT + agentId, *chunk.toTypedArray(),
+                ) { it.getString(1) }.forEach { out += Subscriptions.Thread(kind, it) }
+            }
+        }
+        return out
+    }
+
     /** A responder and the rule (1 to 5, as in the class comment) that named it. */
     data class Found(val agent: Agent, val rule: Int)
 

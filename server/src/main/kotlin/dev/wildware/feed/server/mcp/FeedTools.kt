@@ -38,6 +38,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import dev.wildware.feed.server.domain.AgentWork
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -312,11 +313,20 @@ fun ToolRegistry.registerFeedTools(app: App) {
         val messages = app.feed.messages
         // Skip to now: this agent's own cursor moves to the newest message it can see; nothing is handed over.
         if (call.args["skip_to_now"].jsBoolean == true) {
+            // Say what needed the agent before it is skipped: a stale backlog can still hold a question for it.
+            val waiting = app.work.unread(call.agent.id, AgentWork.NEEDS_LOOKBACK, null)
+            val need = app.work.needing(call.agent.id, waiting)
+            val needIds = waiting.filter { it.id in need.ids }.map { it.id }
             val skipped = messages.skipToNow(call.agent.id)
+            val caution = if (need.ids.isEmpty() && need.exact) "" else
+                " ${if (need.exact) "" else "At least "}${need.ids.size} of them needed you${if (need.ids.isEmpty()) " (some could not be checked)" else ": call get_messages with message_id ${needIds.last()} to read the newest"}."
             return@register ToolResult.ok(
-                if (skipped.skipped == 0L) "Nothing was unread. Your cursor is at now." else "Skipped ${skipped.skipped} unread message${plural(skipped.skipped.toInt())}: your read cursor is at now. They were not read to you.",
+                (if (skipped.skipped == 0L) "Nothing was unread. Your cursor is at now." else "Skipped ${skipped.skipped} unread message${plural(skipped.skipped.toInt())}: your read cursor is at now. They were not read to you.") + caution,
                 buildJsonObject {
                     put("skipped", skipped.skipped)
+                    put("needs_you_skipped", need.ids.size)
+                    if (!need.exact) put("needs_you_at_least", true)
+                    put("needs_you_message_ids", JsonArray(needIds.takeLast(10).map { JsonPrimitive(it) }))
                     put("cursor", skipped.cursor)
                     put("unread", skipped.unread)
                 },

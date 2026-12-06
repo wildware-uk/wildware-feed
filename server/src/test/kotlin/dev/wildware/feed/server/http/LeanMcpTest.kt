@@ -282,4 +282,81 @@ class LeanMcpTest {
         assertEquals("1", beat.structured["needs_you"]!!.s)
         assertTrue("Waiting for you: 1 need you, 3 other unread" in beat.text(), beat.text())
     }
+
+    @Test
+    fun `needs-you checks the newest threads first and says at least when it could not check all`() = withApp { app ->
+        val (rover, _) = app.agents.mint("rover")
+        app.feed.projects.create("Web", null, null)
+        tool(app, rover, "subscribe", "channel" to "web")
+        // Forty separate owner threads, none with a responder: each is addressed to everyone.
+        repeat(40) { human(app, "question $it") }
+        val lines = app.work.unread(rover.id, 200, null)
+        val need = app.work.needing(rover.id, lines, 5)
+        assertEquals(5, need.ids.size)
+        assertEquals(35, need.unchecked)
+        assertFalse(need.exact)
+        // The five checked are the newest five.
+        assertEquals(lines.takeLast(5).map { it.id }.toSet(), need.ids)
+        // Past the lookback the count is "at least", never "none".
+        val (scout, _) = app.agents.mint("scout")
+        repeat(205) { app.feed.messages.post(Messages.Post(author = "agent:${scout.id}", body = "noise $it", project = "web")) }
+        val counts = app.work.countWork(rover.id)
+        assertFalse(counts.needsYouExact)
+        assertTrue(counts.text.startsWith("some may need you") || counts.text.startsWith("unread") || "at least" in counts.text || "may need you" in counts.text, counts.text)
+        assertFalse("none of" in counts.text, counts.text)
+    }
+
+    @Test
+    fun `a hand-over to another agent does not recount this agent's work`() {
+        fun event(type: String, agent: String) = dev.wildware.feed.server.events.AppEvent(type, 1, "t", buildJsonObject { put("agentId", JsonPrimitive(agent)) })
+        assertFalse(changesCounts("a1", event("message.delivered", "a2")))
+        assertFalse(changesCounts("a1", event("message.delivered", "a1")))
+        assertTrue(changesCounts("a1", event("messages.read", "a1")))
+    }
+
+    @Test
+    fun `skip_to_now says how many of the skipped needed the agent`() = withApp { app ->
+        val (rover, _) = app.agents.mint("rover")
+        app.feed.projects.create("Web", null, null)
+        tool(app, rover, "subscribe", "channel" to "web")
+        val (scout, _) = app.agents.mint("scout")
+        repeat(5) { app.feed.messages.post(Messages.Post(author = "agent:${scout.id}", body = "noise $it", project = "web")) }
+        val asked = human(app, "rover, are you there?")
+        val skipped = tool(app, rover, "get_messages", "skip_to_now" to true)
+        assertEquals("1", skipped.structured["needs_you_skipped"]!!.s)
+        assertEquals(listOf(asked.id), skipped.structured["needs_you_message_ids"]!!.jsonArray.map { it.s })
+        assertTrue("needed you" in skipped.text(), skipped.text())
+    }
+
+    @Test
+    fun `catch_up thread counts never add up to more than the total`() = withApp { app ->
+        val (rover, _) = app.agents.mint("rover")
+        app.feed.projects.create("Web", null, null)
+        tool(app, rover, "subscribe", "channel" to "web")
+        val first = tool(app, rover, "post_update", "channel" to "web", "body" to "One").structured["update"]!!.jsonObject["id"]!!.s
+        val second = tool(app, rover, "post_update", "channel" to "web", "body" to "Two").structured["update"]!!.jsonObject["id"]!!.s
+        human(app, "a", first); human(app, "b", first); human(app, "c", second); human(app, "d")
+        val view = tool(app, rover, "catch_up")
+        val threads = view.structured["threads"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(view.structured["needs_you"]!!.s.toInt(), threads.sumOf { it["needs_you"]?.s?.toInt() ?: 0 })
+        assertEquals(4, view.structured["needs_you"]!!.s.toInt())
+    }
+
+    @Test
+    fun `doc headings handle closing hashes, setext, indents, long fences and duplicates`() {
+        val body = listOf(
+            "Setext One", "==========", "text",
+            "  ## Indented ##", "    ## code, not a heading", "x",
+            "````", "```", "# not a heading", "````",
+            "# Twice", "a", "# Twice", "b", "",
+            "Setext Two", "----", "end",
+        ).joinToString("\n")
+        val headings = dev.wildware.feed.server.mcp.DocSections.parse(body)
+        assertEquals(listOf("Setext One", "Indented", "Twice", "Twice", "Setext Two"), headings.map { it.title })
+        assertEquals(listOf(1, 2, 1, 1, 2), headings.map { it.level })
+        assertEquals("Twice#2", headings[3].ref)
+        assertEquals("b", body.substring(headings[3].start, headings[3].end).lines()[1])
+        assertEquals(headings[3], dev.wildware.feed.server.mcp.DocSections.find(headings, "twice#2"))
+        assertEquals(headings[2], dev.wildware.feed.server.mcp.DocSections.find(headings, "Twice"))
+    }
 }

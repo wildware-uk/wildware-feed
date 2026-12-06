@@ -38,6 +38,7 @@ fun ToolRegistry.registerSessionTools(app: App) {
                 put("ok", JsonPrimitive(true))
                 put("unread_messages", JsonPrimitive(counts.unreadMessages))
                 put("needs_you", JsonPrimitive(counts.needsYou))
+                if (!counts.needsYouExact) put("needs_you_at_least", JsonPrimitive(true))
                 put("open_tasks", JsonPrimitive(counts.openTasks))
                 put("pending_approvals", JsonPrimitive(counts.pendingApprovals))
             },

@@ -114,7 +114,7 @@ fun ToolRegistry.registerDocTools(app: App) {
         val headings = if (section != null || outline) DocSections.parse(doc.body) else emptyList()
         val picked = section?.let { name ->
             DocSections.find(headings, name) ?: throw invalid(
-                "no heading \"$name\" in \"${doc.title}\". Headings: " + headings.joinToString("; ") { "${"#".repeat(it.level)} ${it.title}" }.ifEmpty { "(none)" } + ".",
+                "no heading \"$name\" in \"${doc.title}\". Headings: " + headings.joinToString("; ") { "${"#".repeat(it.level)} ${it.ref}" }.ifEmpty { "(none)" } + ".",
             )
         }
         val line = when {
@@ -129,7 +129,7 @@ fun ToolRegistry.registerDocTools(app: App) {
                 put("created_by", who(names, doc.createdBy))
                 when {
                     outline -> put("outline", JsonArray(headings.map { h ->
-                        buildJsonObject { put("level", h.level); put("heading", h.title); put("size", h.size) }
+                        buildJsonObject { put("level", h.level); put("heading", h.title); if (h.ref != h.title) put("ref", h.ref); put("size", h.size) }
                     }))
                     picked != null -> {
                         put("section", picked.title)
