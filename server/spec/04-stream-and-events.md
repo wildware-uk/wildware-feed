@@ -116,6 +116,7 @@ map: `src/events/types.ts:61-290`.
 | `agent.presence` | `agentId, sessionId, online` | `announce` — `src/domain/sessions.ts:432`. `online:true` from `registerSession` (`:130`) / `heartbeat` (`:166`) only when the agent was not already online; `online:false` from `endSession` (`:194-195`) when no other session keeps it online, and from the sweeper with `sessionId: null` (`:316`). Going quiet past the 90 s window (`PRESENCE_WINDOW_MS`, `:71`) publishes **nothing**. |
 | `doc.updated` | `projectId, docId, title, version, by, change` | Kotlin addition (migration 076, spec/17). A doc created, saved, restored or deleted (`change`), by the owner API or MCP `create_doc` / `edit_doc`. `by` is `member:<id>` or `agent:<id>`. |
 | `thread.responder` | `card{kind,id}, projectId, agentId, previousAgentId` | Kotlin addition (§4.10, `domain/ResponderEvents.kt`). The agent answering a thread changed: a person's line naming agents, a person's assignment, an agent's first line in a thread nothing decided yet, or a first claim in one with no responder. `agentId` null when none does now. Owner stream only; agents' streams don't carry it. |
+| `thread.followers` | `kind, id` | Kotlin addition (`domain/ThreadFollowers.kt`, `docs/THREAD_FOLLOWERS.md`). Which agents follow a thread changed: an agent's `subscribe` / `unsubscribe`, an @mention that made one follow, or the owner adding or removing one. Owner stream only. A client that does not know it ignores it. |
 
 `card.kind` ∈ `update, message, request` (`src/db/cards.ts:30`). Card objects
 are built `{ kind, id }`.

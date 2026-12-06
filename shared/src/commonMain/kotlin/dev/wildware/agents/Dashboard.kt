@@ -650,6 +650,11 @@ class Dashboard internal constructor(
      */
     val memberChanges: SharedFlow<String> = mutableMemberChanges.asSharedFlow()
 
+    private val mutableFollowerChanges = MutableSharedFlow<CardRef>(extraBufferCapacity = 8, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+
+    /** A thread's followers changed (`thread.followers`): the card. Nothing is kept; an open list reads again. */
+    val followerChanges: SharedFlow<CardRef> = mutableFollowerChanges.asSharedFlow()
+
     private fun readers(): List<FeedReader> = listOf(requests, presence, bell, joining, follows, statuses) + feeds.values.flatMap { it.readers }
 
     private suspend fun receive(event: StreamEvent) {
@@ -657,6 +662,7 @@ class Dashboard internal constructor(
         if (event.type in BoardEvents) mutableBoardChanges.tryEmit(Unit)
         docChange(event)?.let { mutableDocChanges.tryEmit(it) }
         if (event.type in MemberEvents) mutableMemberChanges.tryEmit(event.type)
+        threadFollowersCard(event)?.let { mutableFollowerChanges.tryEmit(it) }
         requests.receive(event)
         presence.receive(event)
         bell.receive(event)

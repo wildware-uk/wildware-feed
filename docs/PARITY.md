@@ -180,6 +180,7 @@ It doesn't, beyond oldest first.
 | 120 | Offline outbox with retry/drop; a retried send is stored once (send key) | App only | — | Yes | Yes | App only | — |
 | 121 | Live after sleep (revive) | Done | Wake repair after 30 s hidden (`stream.ts:728-735`) | Yes: The stream revives after sleep | Yes | — | P0 |
 | 122 | Who handles each thread, and handing it over (docs/THREAD_RESPONDER.md) | App only | — | Yes: a chip with the agent's avatar and name on each card, "Handled by" and "Also here" at the top of the thread; a tap opens the hand-over list (`app/feed/ThreadHandlerViews.kt`) | Yes | App only | — |
+| 125 | Who follows a thread: the small "followed this thread" lines, and the owner adding or removing an agent (docs/THREAD_FOLLOWERS.md) | App only | — | Yes: "Who hears this" under "Handled by" opens the list; Remove on thread-level followers, Add for the rest (`app/feed/ThreadFollowersViews.kt`) | Yes | App only | — |
 
 ## What is left
 

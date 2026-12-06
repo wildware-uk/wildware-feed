@@ -138,6 +138,7 @@ class DashboardSession(
 
     /** The Assign picker while it is open; a save reads the board again. */
     private val assign = AssignWatch(client, scope) { board.reread() }
+    private val follow = FollowWatch(client, scope)
 
     private val mutableAlerts = MutableStateFlow(AlertSettings())
 
@@ -472,7 +473,8 @@ class DashboardSession(
     }.let { feed ->
         combine(feed, board.state, assign.state, combine(mutablePlan, upsell, ::Pair), mutableUpgrade) { shown, onBoard, assigning, (plan, offer), upgrade ->
             shown.copy(board = onBoard, assign = assigning, plan = plan, upgrade = upgrade, upsell = offer)
-        }.combine(docs.state) { shown, onDocs -> shown.copy(docs = onDocs) }
+        }.combine(follow.state) { shown, listing -> shown.copy(follow = listing) }
+            .combine(docs.state) { shown, onDocs -> shown.copy(docs = onDocs) }
             .combine(mediaTab.state) { shown, onMedia -> shown.copy(media = onMedia) }
             .combine(mutableGitHub) { shown, github -> shown.copy(github = github) }
     }
@@ -1180,6 +1182,8 @@ class DashboardSession(
                 }
             }
         }
+        // A thread's followers changed: the open "Who hears this" list reads again (docs/THREAD_FOLLOWERS.md).
+        scope.launch { dashboard.followerChanges.collect { follow.changed(it) } }
         // Early, so the account sheet knows whether this dashboard has secrets at all.
         scope.launch { loadSecrets(null) }
         // Another process queued, sent or dropped something: show it, and send what is new.
@@ -1332,6 +1336,11 @@ class DashboardSession(
                 assign.open(card, item?.title.orEmpty(), handOver = true, current = item?.handler?.agent?.id?.let { "agent:$it" })
             }
             is FeedEvent.HandTo -> assign.handTo(event.principal)
+            is FeedEvent.OpenFollowers -> cardRef(event.targetId)?.takeIf { it.kind != CardKinds.Request }?.let { card ->
+                follow.open(card, (state.value.item(event.targetId) as? dev.wildware.agents.app.feed.Threaded)?.title.orEmpty())
+            }
+            is FeedEvent.SetFollower -> follow.set(event.agentId, event.follows)
+            is FeedEvent.CloseFollowers -> follow.close()
             is FeedEvent.Pin -> cardRef(event.targetId)?.let { actions.pin(it, event.pinned) }
             is FeedEvent.SetField -> cardRef(event.targetId)?.let { actions.setField(it, event.name, event.value) }
             is FeedEvent.OpenThread -> dashboard.markRead(event.cardId)

@@ -128,6 +128,15 @@ internal fun HandlerChip(handler: ThreadHandler, onClick: (() -> Unit)?, modifie
  */
 @Composable
 internal fun ThreadHandlerHeader(item: Threaded, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        HandledByRow(item)
+        // Questions have no agent list: the question's own asker is who hears it.
+        if (item !is FeedItem.Question) ThreadFollowersLink(item)
+    }
+}
+
+@Composable
+private fun HandledByRow(item: Threaded, modifier: Modifier = Modifier) {
     val handler = item.handler ?: return
     val agent = handler.agent
     // A question nobody answers yet can't be handed over either: nothing to say.

@@ -220,6 +220,11 @@ sealed interface FeedEvent {
     data class HandOver(val targetId: String) : FeedEvent
     /** Hand the open card's thread to this agent (`agent:<id>`): it becomes the card's agent assignee. */
     data class HandTo(val principal: String) : FeedEvent
+    /** "Who hears this" under a thread's header: the list of agents that hear it opens. */
+    data class OpenFollowers(val targetId: String) : FeedEvent
+    /** Add this agent to the open thread ([follows] true) or take it off. Owner only. */
+    data class SetFollower(val agentId: String, val follows: Boolean) : FeedEvent
+    data object CloseFollowers : FeedEvent
     /** Save which alerts this device gets; null is every alert. */
     data class SetAlertPrefs(val prefs: AlertPrefs?) : FeedEvent
     /** Read how long the dashboard keeps media again, after a read that failed. */

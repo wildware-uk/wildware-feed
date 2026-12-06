@@ -805,6 +805,8 @@ data class FeedState(
     val board: BoardState = BoardState(),
     /** The Assign picker, while open (server migration 074). */
     val assign: AssignState? = null,
+    /** The "Who hears this" list, while open (docs/THREAD_FOLLOWERS.md). */
+    val follow: FollowState? = null,
     /** The Docs tab, while it is on screen: the channel's linked docs (server migration 076). */
     val docs: DocsState = DocsState(),
     /** The Media tab, while it is on screen: the channel's pictures, videos and files. */

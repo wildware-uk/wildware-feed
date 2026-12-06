@@ -481,7 +481,7 @@ internal class FeedMapper(
                 sending = line.sending,
                 uploaded = line.uploaded,
                 voice = line.message.isVoice,
-                assignment = line.message.source == "assignment" || line.message.source == "status" || line.message.source == GitHubAuthor,
+                assignment = line.message.source == "assignment" || line.message.source == "status" || line.message.source == "follow" || line.message.source == GitHubAuthor,
                 undoUntil = line.undoUntil,
                 words = line.words,
                 questions = line.questions.map { it.toQuestion(agents, project, index) },

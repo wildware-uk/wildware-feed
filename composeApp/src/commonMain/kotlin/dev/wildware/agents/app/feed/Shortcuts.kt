@@ -140,7 +140,7 @@ fun keyboardShortcuts(mac: Boolean, web: Boolean): List<ShortcutGroup> {
 /** Whether a sheet, menu, picker or dialog is over the feed. */
 internal val FeedUi.overlayOpen: Boolean
     get() = tour.on || viewer != null || playing != null || commandOpen || bellOpen || alertsOpen || retentionOpen || githubOpen ||
-        devicesOpen || secretsOpen || feedbackOpen || peopleOpen || connectOpen || statusPick != null || state.assign != null || menu != null || selecting != null || boardMenu != null ||
+        devicesOpen || secretsOpen || feedbackOpen || peopleOpen || connectOpen || statusPick != null || state.assign != null || state.follow != null || menu != null || selecting != null || boardMenu != null ||
         tagging != null || deleting != null || editing != null || projectDialog != null || agentOpen != null || personOpen != null || shortcutsOpen ||
         boardCard != null
 
@@ -157,6 +157,7 @@ internal fun FeedUi.closeTopOverlay(): Boolean {
         bellOpen -> bellOpen = false
         statusPick != null -> statusPick = null
         state.assign != null -> emit(FeedEvent.CloseAssign)
+        state.follow != null -> emit(FeedEvent.CloseFollowers)
         boardMenu != null -> boardMenu = null
         tagging != null -> tagging = null
         alertsOpen -> alertsOpen = false

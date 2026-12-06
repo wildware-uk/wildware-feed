@@ -76,6 +76,8 @@ class FakeServer {
         """{"principal":"member:founder","kind":"person","id":"founder","name":"Shaun","handle":"shaun","canRead":true},""" +
         """{"principal":"agent:a1","kind":"agent","id":"a1","name":"forge","canRead":true},""" +
         """{"principal":"agent:a2","kind":"agent","id":"a2","name":"lumen","canRead":false}],"max":5}"""
+    /** `GET /api/cards/{kind}/{id}/agents` (docs/THREAD_FOLLOWERS.md): who hears a thread, and who could be added. */
+    @Volatile var followers: String = """{"card":{"kind":"update","id":"u1"},"followers":[],"candidates":[]}"""
     /** Who answers each thread, as the snapshot ends with it (docs/THREAD_RESPONDER.md). */
     var responders = listOf<dev.wildware.agents.ResponderView>()
     /** Questions answered lately, as a team's `GET /api/snapshot/requests` lists them (migration 055). */
@@ -323,6 +325,7 @@ class FakeServer {
                 seq, notifications = notifications, unseen = notifications.count { it.seenAt == null },
             )))
             else -> (if (Regex("^/api/cards/[a-z]+/[^/]+/assignees$").matches(path)) ok(assignees) else null)
+                ?: (if (Regex("^/api/cards/[a-z]+/[^/]+/agents$").matches(path)) ok(followers) else null)
                 ?: threads[path.removePrefix("/api/threads/")]?.takeIf { path.startsWith("/api/threads/") }?.let { ok(it) }
                 ?: ok("""{"error":"not_found"}""", HttpStatusCode.NotFound)
         }

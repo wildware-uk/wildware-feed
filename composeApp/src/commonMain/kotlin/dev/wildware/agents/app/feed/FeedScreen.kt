@@ -271,6 +271,7 @@ private fun FeedScreenBody(
             if (ui.bellOpen) NotificationPanel(ui, if (phone) safeArea else SafeArea()) { path -> scope.launch { ui.goTo(OpenCard.fromPath(path)) } }
             ui.statusPick?.let { StatusPicker(ui, it, if (phone) safeArea else SafeArea()) }
             AssignPickerHost(ui, if (phone) safeArea else SafeArea())
+            FollowersPickerHost(ui, if (phone) safeArea else SafeArea())
             if (ui.shortcutsOpen) ShortcutsSheet(ui, if (phone) safeArea else SafeArea())
             ui.deleting?.let { DeleteConfirm(ui, it) }
             ui.editing?.let { EditMessageDialog(ui, it) }
