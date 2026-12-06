@@ -3141,7 +3141,7 @@
   ],
   "why": "Lean docs (Kotlin only): read_doc gives one section or just the outline of a long doc.",
   "replace": "Keep the version: edit_doc needs it as base_version.",
-  "with": "Keep the version: edit_doc needs it as base_version.\n\nLong doc? Pass `outline: true` for just its headings, each with its size in characters,\nthen `section: \"<heading>\"` for one heading and its text, up to the next heading of the\nsame or a higher level (any case, any level). An unknown heading answers invalid_argument\nand lists the headings. With section or outline, links and linked_from are left out unless\nyou pass `links: true`."
+  "with": "Keep the version: edit_doc needs it as base_version.\n\nLong doc? Pass `outline: true` for just its headings, each with its size in characters,\nthen `section: \"<heading>\"` for one heading and its text, up to the next heading of the\nsame or a higher level (any case, any level; the second heading with one title is \"Title#2\"). An unknown heading answers invalid_argument\nand lists the headings. With section or outline, links and linked_from are left out unless\nyou pass `links: true`."
  },
  {
   "tool": "read_doc",
