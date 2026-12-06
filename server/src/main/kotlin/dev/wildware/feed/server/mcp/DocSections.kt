@@ -14,6 +14,7 @@ object DocSections {
 
     private val ATX = Regex("^ {0,3}(#{1,6})(?:[ \\t]+(.*?))?(?:[ \\t]+#+)?[ \\t]*$")
     private val SETEXT = Regex("^ {0,3}(=+|-+)[ \\t]*$")
+    private val ORDERED = Regex("^\\d{1,9}[.)](\\s|$)")
     private val FENCE = Regex("^ {0,3}(`{3,}|~{3,})(.*)$")
 
     /** Every heading in [body], in order. A section runs to the next heading of its level or a higher one (or the end). */
@@ -24,8 +25,18 @@ object DocSections {
         var offset = 0
         // The text line just above, if it can be a setext heading's text.
         var paragraph: Raw? = null
+        var first = true
+        var frontMatter = false
         for (full in body.split("\n")) {
             val line = full.trimEnd('\r')
+            // YAML front matter: from a first line of --- to the next --- or ..., none of it is text.
+            if (frontMatter) {
+                if (line.trim() == "---" || line.trim() == "...") frontMatter = false
+                offset += full.length + 1
+                continue
+            }
+            if (first && line.trim() == "---" && closesFrontMatter(body)) { first = false; frontMatter = true; offset += full.length + 1; continue }
+            first = false
             val open = fence
             val f = FENCE.matchEntire(line)
             if (open != null) {
@@ -50,7 +61,7 @@ object DocSections {
                     }
                     line.isBlank() -> paragraph = null
                     // A list item, a quote or an indented code line is not a setext heading's text.
-                    line.startsWith("    ") || line.startsWith("\t") || line.trimStart().let { it.startsWith(">") || it.startsWith("- ") || it.startsWith("* ") || it.startsWith("+ ") } -> paragraph = null
+                    line.startsWith("    ") || line.startsWith("\t") || line.trimStart().let { it.startsWith(">") || it.startsWith("- ") || it.startsWith("* ") || it.startsWith("+ ") || ORDERED.containsMatchIn(it) } -> paragraph = null
                     else -> paragraph = if (paragraph == null) Raw(0, line.trim(), offset) else paragraph
                 }
             }
@@ -64,9 +75,16 @@ object DocSections {
         }
     }
 
+    /** Whether the doc opens with front matter: a first line of --- and a later line of --- or .... */
+    private fun closesFrontMatter(body: String): Boolean = body.split("\n").drop(1).any { it.trim() == "---" || it.trim() == "..." }
+
     /** The heading asked for by [name]: its title (the first with that title, any case), or its ref ("title#2"). */
     fun find(headings: List<Heading>, name: String): Heading? {
-        val want = name.trim().trimStart('#').trim().lowercase()
-        return headings.firstOrNull { it.ref.lowercase() == want } ?: headings.firstOrNull { it.title.lowercase() == want }
+        val exact = name.trim().lowercase()
+        // "## Goals" is accepted too, but a title that itself starts with # ("#2 priority") matches as given first.
+        val stripped = name.trim().replace(Regex("^#{1,6}\\s+"), "").trim().lowercase()
+        return headings.firstOrNull { it.ref.lowercase() == exact } ?: headings.firstOrNull { it.title.lowercase() == exact }
+            ?: headings.firstOrNull { it.ref.lowercase() == stripped } ?: headings.firstOrNull { it.title.lowercase() == stripped }
+            ?: name.trim().trimStart('#').trim().lowercase().let { bare -> headings.firstOrNull { it.ref.lowercase() == bare } ?: headings.firstOrNull { it.title.lowercase() == bare } }
     }
 }

@@ -359,4 +359,41 @@ class LeanMcpTest {
         assertEquals(headings[3], dev.wildware.feed.server.mcp.DocSections.find(headings, "twice#2"))
         assertEquals(headings[2], dev.wildware.feed.server.mcp.DocSections.find(headings, "Twice"))
     }
+
+    @Test
+    fun `doc headings skip front matter and numbered items, and find titles that start with a hash`() {
+        val body = "---\ntitle: x\n---\n# Real\n1. item\n---\n## #2 priority\ntext"
+        val headings = dev.wildware.feed.server.mcp.DocSections.parse(body)
+        assertEquals(listOf("Real", "#2 priority"), headings.map { it.title })
+        assertEquals(headings[1], dev.wildware.feed.server.mcp.DocSections.find(headings, "#2 priority"))
+        assertEquals(headings[1], dev.wildware.feed.server.mcp.DocSections.find(headings, "## #2 priority"))
+    }
+
+    @Test
+    fun `an all-fyi page still says how much is unread, and mark_read false says nothing was marked`() = withApp { app ->
+        val (rover, _) = app.agents.mint("rover")
+        val (scout, _) = app.agents.mint("scout")
+        app.feed.projects.create("Web", null, null)
+        tool(app, rover, "subscribe", "channel" to "web")
+        tool(app, scout, "subscribe", "channel" to "web")
+        val first = human(app, "scout, please look")
+        tool(app, scout, "acknowledge", "message_id" to first.id, "state" to "thinking")
+        repeat(3) { human(app, "more") }
+        val page = tool(app, rover, "get_messages", "only_mine" to true, "limit" to 1, "mark_read" to false)
+        assertEquals("0", page.structured["count"]!!.s)
+        assertTrue("still unread" in page.text(), page.text())
+        assertFalse("marked read" in page.text(), page.text())
+    }
+
+    @Test
+    fun `skip_to_now says at least when more was skipped than it checked`() = withApp { app ->
+        val (rover, _) = app.agents.mint("rover")
+        val (scout, _) = app.agents.mint("scout")
+        app.feed.projects.create("Web", null, null)
+        tool(app, rover, "subscribe", "channel" to "web")
+        repeat(210) { app.feed.messages.post(Messages.Post(author = "agent:${scout.id}", body = "noise $it", project = "web")) }
+        val skipped = tool(app, rover, "get_messages", "skip_to_now" to true)
+        assertEquals("true", skipped.structured["needs_you_at_least"]!!.s)
+        assertTrue("some could not be checked" in skipped.text(), skipped.text())
+    }
 }

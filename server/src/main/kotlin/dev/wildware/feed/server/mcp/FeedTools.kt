@@ -318,14 +318,16 @@ fun ToolRegistry.registerFeedTools(app: App) {
             val need = app.work.needing(call.agent.id, waiting)
             val needIds = waiting.filter { it.id in need.ids }.map { it.id }
             val skipped = messages.skipToNow(call.agent.id)
-            val caution = if (need.ids.isEmpty() && need.exact) "" else
-                " ${if (need.exact) "" else "At least "}${need.ids.size} of them needed you${if (need.ids.isEmpty()) " (some could not be checked)" else ": call get_messages with message_id ${needIds.last()} to read the newest"}."
+            // Only the newest lines were checked: with more skipped than that, the count is a floor.
+            val exact = need.exact && skipped.skipped <= waiting.size
+            val caution = if (need.ids.isEmpty() && exact) "" else
+                " ${if (exact) "" else "At least "}${need.ids.size} of them needed you${if (need.ids.isEmpty()) " (some could not be checked)" else ": call get_messages with message_id ${needIds.last()} to read the newest"}."
             return@register ToolResult.ok(
                 (if (skipped.skipped == 0L) "Nothing was unread. Your cursor is at now." else "Skipped ${skipped.skipped} unread message${plural(skipped.skipped.toInt())}: your read cursor is at now. They were not read to you.") + caution,
                 buildJsonObject {
                     put("skipped", skipped.skipped)
                     put("needs_you_skipped", need.ids.size)
-                    if (!need.exact) put("needs_you_at_least", true)
+                    if (!exact) put("needs_you_at_least", true)
                     put("needs_you_message_ids", JsonArray(needIds.takeLast(10).map { JsonPrimitive(it) }))
                     put("cursor", skipped.cursor)
                     put("unread", skipped.unread)
@@ -352,7 +354,8 @@ fun ToolRegistry.registerFeedTools(app: App) {
         val shared = if (brief) emptyMap() else CardSecrets(app.db, app.clock).on("message", shown.map { it.id })
         val read = when {
             count == 0 && fyi.isEmpty() -> "No new messages. Carry on."
-            count == 0 -> "No new messages for you: ${fyi.size} fyi line${plural(fyi.size)} left out and marked read."
+            count == 0 -> "No new messages for you: ${fyi.size} fyi line${plural(fyi.size)} left out" + (if (page.markedRead) " and marked read." else ".") +
+                (if (page.unread > 0) " ${page.unread} still unread; call again for the rest." else "")
             page.unread == 0L -> "$count new message${plural(count)}, oldest first."
             else -> "$count new message${plural(count)}, oldest first. ${page.unread} still unread; call again for the rest."
         }
