@@ -238,7 +238,8 @@ class FeedTest {
 
         val deleted = feed.messages.delete(post.id, "human")
         assertEquals(now, deleted.deletedAt)
-        assertEquals(JsonPrimitive(2), events.single().payload["replies"])
+        // The two replies, and the line saying @Scout followed the thread.
+        assertEquals(JsonPrimitive(3), events.single().payload["replies"])
         events.clear()
         feed.messages.delete(post.id, "human")
         assertEquals(emptyList(), types())
