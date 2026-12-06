@@ -21,7 +21,9 @@ class FollowLinesTest {
         marks.seed("u1", listOf(line("m1", 100)))
         val comments = listOf(line("m1", 100), line("m2", 200, source = "follow"), line("m3", 300))
         assertEquals(1, marks.unread("u1", comments))
-        marks.markUnread("u1", listOf(line("m1", 100), line("m2", 900, source = "follow")))
-        assertEquals(0, marks.unread("u1", listOf(line("m1", 100), line("m2", 900, source = "follow"))))
+        // Marking unread looks only at real lines: a card with only follow lines has nothing to mark.
+        marks.markRead("u1", comments)
+        marks.markUnread("u1", listOf(line("m2", 900, source = "follow")))
+        assertEquals(0, marks.unread("u1", comments))
     }
 }
