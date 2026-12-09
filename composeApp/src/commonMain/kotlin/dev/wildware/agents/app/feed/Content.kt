@@ -30,6 +30,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -513,8 +514,21 @@ fun MediaGrid(images: List<Attachment>, modifier: Modifier = Modifier, onOpen: (
     }
     val gap = 4.dp
     val shape = AgentTheme.shapes.medium
+    // Pictures all open in the viewer, which pages through them; a video from the fourth on can only be reached by spreading the grid.
+    val hiddenVideo = images.drop(3).any { it.video != null }
+    var spread by remember(images) { mutableStateOf(false) }
     Column(modifier.widthIn(max = 560.dp).fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().aspectRatio(if (images.size == 2) 2f else 4f / 3f).clip(shape)) {
+        if (spread && images.size > 4) {
+            // Every tile at once, two to a row. Videos still wait for a tap to play, one at a time.
+            Column(Modifier.fillMaxWidth().clip(shape), verticalArrangement = Arrangement.spacedBy(gap)) {
+                images.chunked(2).forEachIndexed { row, pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        pair.indices.forEach { col -> GridTile(images, row * 2 + col, Modifier.weight(1f).aspectRatio(4f / 3f), slot, open) }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        } else Box(Modifier.fillMaxWidth().aspectRatio(if (images.size == 2) 2f else 4f / 3f).clip(shape)) {
             when (images.size) {
                 2 -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     GridTile(images, 0, Modifier.weight(1f).fillMaxHeight(), slot, open)
@@ -532,7 +546,8 @@ fun MediaGrid(images: List<Attachment>, modifier: Modifier = Modifier, onOpen: (
                         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                             for (col in 0..1) {
                                 val i = row * 2 + col
-                                GridTile(images, i, Modifier.weight(1f).fillMaxHeight(), slot, open, more = if (i == 3) images.size - 4 else 0)
+                                val more = if (i == 3) images.size - 4 else 0
+                                GridTile(images, i, Modifier.weight(1f).fillMaxHeight(), slot, if (more > 0 && hiddenVideo) { _ -> spread = true } else open, more = more)
                             }
                         }
                     }
