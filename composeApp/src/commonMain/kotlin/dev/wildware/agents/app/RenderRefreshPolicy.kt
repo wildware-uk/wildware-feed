@@ -22,7 +22,10 @@ package dev.wildware.agents.app
  *   the first two miss.
  *
  * The first two stay until a new screen is built, so a rebuild skipped once (a picker was open) is
- * asked for again next time. A long trip away is used up when the app comes back, rebuilt or not.
+ * asked for again the next time the app comes from the background. They are acted on only then: the
+ * app also becomes active again after Control Centre, Face ID or a permission prompt, and a rebuild
+ * there would lose the open thread mid-use. A long trip away is used up when the app comes back,
+ * rebuilt or not.
  *
  * The cost is what only the screen holds: the open channel, thread and scroll position. Words typed
  * but not sent, the sign-in and the outbox all survive.
@@ -41,11 +44,19 @@ class RenderRefreshPolicy(
     private var leftAtMs: Long? = null
     private var builtInBackgroundAtMs: Long? = null
     private var drewInBackground = false
+    private var fromBackground = false
 
     /** A new screen was built at [nowMs]. It replaces the old one, so what the old one did is forgotten. */
     fun screenBuilt(nowMs: Long, inBackground: Boolean) {
         builtInBackgroundAtMs = if (inBackground) nowMs else null
         drewInBackground = false
+        // Built in the background: its first time active is a coming forward, as after willEnterForeground.
+        if (inBackground) fromBackground = true
+    }
+
+    /** The app is leaving the background (willEnterForeground). */
+    fun comingForward() {
+        fromBackground = true
     }
 
     /**
@@ -69,11 +80,13 @@ class RenderRefreshPolicy(
     fun returned(nowMs: Long): Reason? {
         val away = leftAtMs?.let { nowMs - it }
         leftAtMs = null
+        val fromBackground = this.fromBackground
+        this.fromBackground = false
         // Came to the front in time: a normal launch, and the screen is fine.
-        builtInBackgroundAtMs?.let { if (nowMs - it < backgroundBuildMs) builtInBackgroundAtMs = null }
+        builtInBackgroundAtMs?.let { if (fromBackground && nowMs - it < backgroundBuildMs) builtInBackgroundAtMs = null }
         return when {
-            drewInBackground -> Reason.DrewInBackground
-            builtInBackgroundAtMs != null -> Reason.BuiltInBackground
+            fromBackground && drewInBackground -> Reason.DrewInBackground
+            fromBackground && builtInBackgroundAtMs != null -> Reason.BuiltInBackground
             away != null && away >= awayThresholdMs -> Reason.LongAway
             else -> null
         }

@@ -74,7 +74,8 @@ struct RootView: View {
             // scene is no longer in the background when the screen joins the window.
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 // Always ask, so a long trip is used up even when the rebuild is skipped. A screen built or
-                // drawn in the background is asked about again until it is rebuilt. It can say yes the
+                // drawn in the background is asked about again, each time the app comes from the background
+                // (not after Control Centre or Face ID), until it is rebuilt. It can say yes the
                 // first time the app is active, with no trip away, if the screen was built in the background.
                 let rebuild = IosRenderRefreshKt.renderRefreshOnReturn()
                 // A system screen (photo or file picker, share sheet) would outlive the rebuild and hand

@@ -40,7 +40,9 @@ class RenderRefreshTest {
         val policy = RenderRefreshPolicy()
         policy.screenBuilt(start, inBackground = true)
         assertEquals(RenderRefreshPolicy.Reason.BuiltInBackground, policy.returned(start + backgroundBuild), "no trip away is needed")
+        policy.comingForward()
         assertEquals(RenderRefreshPolicy.Reason.BuiltInBackground, policy.returned(start + 2 * backgroundBuild), "a skipped rebuild is asked for again")
+        policy.comingForward()
         policy.screenBuilt(start + 2 * backgroundBuild, inBackground = false)
         assertNull(policy.returned(start + 3 * backgroundBuild), "until a new screen is built")
     }
@@ -86,10 +88,34 @@ class RenderRefreshTest {
         policy.left(start)
         assertTrue(policy.drew(start + backgroundDraw, inBackground = true))
         assertFalse(policy.drew(start + backgroundDraw + 1, inBackground = true), "counted once")
+        policy.comingForward()
         assertEquals(RenderRefreshPolicy.Reason.DrewInBackground, policy.returned(start + backgroundDraw + 2))
+        policy.comingForward()
         assertEquals(RenderRefreshPolicy.Reason.DrewInBackground, policy.returned(start + backgroundDraw + 3), "a skipped rebuild is asked for again")
         policy.screenBuilt(start + backgroundDraw + 4, inBackground = false)
+        policy.comingForward()
         assertNull(policy.returned(start + backgroundDraw + 5))
+    }
+
+    @Test
+    fun aRememberedReasonWaitsForTheNextComingForward() {
+        val policy = RenderRefreshPolicy()
+        policy.screenBuilt(start, inBackground = false)
+        policy.left(start)
+        policy.drew(start + backgroundDraw, inBackground = true)
+        policy.comingForward()
+        assertEquals(RenderRefreshPolicy.Reason.DrewInBackground, policy.returned(start + backgroundDraw + 1), "skipped: a picker was open")
+        assertNull(policy.returned(start + backgroundDraw + 2), "Control Centre closing makes the app active without leaving the background")
+        policy.comingForward()
+        assertEquals(RenderRefreshPolicy.Reason.DrewInBackground, policy.returned(start + backgroundDraw + 3))
+    }
+
+    @Test
+    fun aLaunchFirstActiveLateIsRebuiltOnlyThen() {
+        val policy = RenderRefreshPolicy()
+        policy.screenBuilt(start, inBackground = true)
+        assertEquals(RenderRefreshPolicy.Reason.BuiltInBackground, policy.returned(start + backgroundBuild))
+        assertNull(policy.returned(start + 2 * backgroundBuild), "not again until the app comes from the background")
     }
 
     @Test

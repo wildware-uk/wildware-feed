@@ -49,6 +49,8 @@ fun MainViewController(
             // Off: all drawing stays on the main thread. Encoding frames on a thread of its own is
             // experimental, and a suspect in the blank-letters bug (JetBrains CMP-5978, see
             // RenderRefreshPolicy.kt). With it off, that bug has one cause fewer to look at.
+            // renderRefreshDrew (IosRenderRefresh.kt) counts only frames drawn on the main thread, so
+            // turning this back on stops it counting.
             parallelRendering = false
         },
     ) {

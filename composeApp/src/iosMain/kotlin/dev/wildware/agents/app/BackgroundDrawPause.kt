@@ -5,8 +5,6 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.ref.WeakReference
-import platform.UIKit.UIGraphicsImageRenderer
-import platform.UIKit.UIImageView
 import platform.UIKit.UIView
 import platform.UIKit.UIViewAutoresizingFlexibleHeight
 import platform.UIKit.UIViewAutoresizingFlexibleWidth
@@ -77,8 +75,9 @@ internal object BackgroundDrawPause {
     }
 
     /**
-     * A picture of what [view] shows now, put just above it. Copied from what is already on screen, so
-     * Compose draws nothing for it. None if the view isn't on screen yet.
+     * A picture of what [view] shows now, put just above it. A snapshot view: iOS copies what is
+     * already on screen, so Compose draws nothing for it and the app holds no full-size bitmap of
+     * its own. None if the view isn't on screen yet.
      */
     private fun takeStillPicture(view: UIView): UIView? {
         val parent = view.superview ?: return null
@@ -86,10 +85,7 @@ internal object BackgroundDrawPause {
         val bounds = view.bounds
         val empty = bounds.useContents { size.width <= 0.0 || size.height <= 0.0 }
         if (empty) return null
-        val image = UIGraphicsImageRenderer(bounds = bounds).imageWithActions { _ ->
-            view.drawViewHierarchyInRect(bounds, afterScreenUpdates = false)
-        }
-        val picture = UIImageView(image = image)
+        val picture = view.snapshotViewAfterScreenUpdates(false) ?: return null
         picture.setFrame(view.frame)
         picture.autoresizingMask = UIViewAutoresizingFlexibleWidth or UIViewAutoresizingFlexibleHeight
         picture.userInteractionEnabled = false

@@ -6,6 +6,7 @@ import org.jetbrains.skia.Graphics
 import platform.Foundation.NSDate
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSThread
 import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
@@ -56,6 +57,7 @@ private fun watchAppState() {
     // the app comes to the front without it, as a launch may.
     center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, main) { _ ->
         backgroundNow = false
+        renderRefresh.comingForward()
         BackgroundDrawPause.resume()
     }
     center.addObserverForName(UIApplicationDidBecomeActiveNotification, null, main) { _ ->
@@ -72,8 +74,13 @@ internal fun renderRefreshScreenBuilt() {
 
 private fun note(message: String) = CrashReporting.note("render", message)
 
-/** The screen is drawing a frame (Compose draws on the main thread). Cheap when the app is in front. */
+/**
+ * The screen is drawing a frame. Cheap when the app is in front. The state here is main-thread
+ * only, and Compose draws on the main thread while `parallelRendering` is off (MainViewController.kt);
+ * a frame drawn anywhere else is not counted.
+ */
 internal fun renderRefreshDrew() {
+    if (!NSThread.isMainThread) return
     if (!appInBackground()) return
     if (renderRefresh.drew(nowMs(), inBackground = true)) note("the screen drew in the background")
 }
