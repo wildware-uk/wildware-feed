@@ -24,7 +24,7 @@ jobs:
     env:
       BUNDLE_ID: dev.wildware.agents
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set What to Test
         timeout-minutes: 22
         env:
