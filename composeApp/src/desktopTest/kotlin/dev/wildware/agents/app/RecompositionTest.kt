@@ -95,9 +95,8 @@ class RecompositionTest {
         // 443 once the sidebar gained its "New project" row (channels grouped into projects).
         // 460 once the header gained the free plan's "files nearly full" note: it checks the offer
         // and draws nothing, a call or so each time the header redraws.
-        // 470 once a reply could carry a voice-note fix bar: it checks for a fix and draws nothing.
         println("one reply redrew ${calls.values.sum()} composables")
-        assertTrue(calls.values.sum() < 470, "one reply redrew ${calls.values.sum()} composables: ${calls.entries.sortedByDescending { it.value }}")
+        assertTrue(calls.values.sum() < 466, "one reply redrew ${calls.values.sum()} composables: ${calls.entries.sortedByDescending { it.value }}")
     }
 
     @Test

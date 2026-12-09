@@ -28,8 +28,7 @@ import dev.wildware.agents.app.design.pressable
 /** The note, and while the fix is open its Decline and Edit buttons. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TranscriptFixBar(fix: TranscriptFix?, body: String, modifier: Modifier = Modifier) {
-    if (fix == null) return
+fun TranscriptFixBar(fix: TranscriptFix, body: String, modifier: Modifier = Modifier) {
     val ui = LocalFeedUi.current
     val colors = AgentTheme.colors
     var showOriginal by remember(fix.messageId) { mutableStateOf(false) }
