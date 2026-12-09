@@ -83,10 +83,13 @@ fun AttachmentImage(
     }
     val auth = LocalMediaAuth.current
     val context = LocalPlatformContext.current
-    val request = remember(url, auth) {
+    val request = remember(url, auth, animate) {
         ImageRequest.Builder(context)
             .data(url)
             .apply {
+                // A still tile gets the plain decoder, and its own memory-cache entry, so it never
+                // hands the viewer a still picture of a GIF.
+                if (!animate) stillOnly()
                 val key = auth?.authorization
                 if (key != null && url.startsWith(auth.serverUrl)) {
                     httpHeaders(NetworkHeaders.Builder().set("Authorization", key).build())

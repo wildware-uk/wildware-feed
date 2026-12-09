@@ -3,30 +3,37 @@ package dev.wildware.agents.app.feed
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import coil3.Canvas
 import coil3.ComponentRegistry
 import coil3.Image
 import coil3.ImageLoader
-import coil3.asImage
 import coil3.decode.DecodeResult
 import coil3.decode.Decoder
+import coil3.decode.SkiaImageDecoder
 import coil3.fetch.SourceFetchResult
+import coil3.request.ImageRequest
 import coil3.request.Options
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.coroutineContext
-import okio.buffer
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Codec
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.ImageInfo
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Image as SkiaImage
 
 /** Skia reads GIFs and animated WebPs frame by frame; Coil has no animated decoder here, so this is it. */
 internal actual fun ComponentRegistry.Builder.addAnimatedImageDecoders() {
     add(AnimatedSkiaDecoder.Factory())
+}
+
+internal actual fun ImageRequest.Builder.stillOnly() {
+    decoderFactory(SkiaImageDecoder.Factory())
+    memoryCacheKeyExtra("still", "1")
 }
 
 /** True for a GIF, or a WebP whose header says it has more than one frame. */
@@ -37,13 +44,18 @@ internal fun looksAnimated(head: ByteArray): Boolean {
 }
 
 internal class AnimatedSkiaDecoder(private val result: SourceFetchResult) : Decoder {
-    override suspend fun decode(): DecodeResult {
-        val bytes = result.source.source().readByteArray()
-        val codec = Codec.makeFromData(Data.makeFromBytes(bytes))
-        val image = if (codec.frameCount > 1) {
+    /** Null (so the still decoder takes over) for a one-frame file, or one that won't open. */
+    override suspend fun decode(): DecodeResult? {
+        val image = try {
+            // Peek, so a null answer leaves the bytes for the still decoder.
+            val bytes = result.source.source().peek().readByteArray()
+            val codec = Codec.makeFromData(Data.makeFromBytes(bytes))
+            if (codec.frameCount <= 1) return null
             AnimatedSkiaImage(codec)
-        } else {
-            Bitmap().also { codec.readPixels(it) }.asImage()
+        } catch (failed: CancellationException) {
+            throw failed
+        } catch (failed: Throwable) {
+            return null
         }
         return DecodeResult(image = image, isSampled = false)
     }
@@ -60,7 +72,8 @@ internal class AnimatedSkiaDecoder(private val result: SourceFetchResult) : Deco
 
 /**
  * One frame in memory at a time: the codec decodes the next one into a single reused bitmap when
- * its turn comes. It only ticks inside [play], so a picture that is not on screen does nothing.
+ * its turn comes. It only ticks inside [play], on the frame clock, so a picture that is not on
+ * screen, or not being drawn, does nothing. A damaged frame stops it on the last good one.
  */
 internal class AnimatedSkiaImage(private val codec: Codec) : Image, PlayableImage {
     private val bitmap = Bitmap().apply { allocPixels(ImageInfo.makeN32Premul(codec.width, codec.height)) }
@@ -69,6 +82,9 @@ internal class AnimatedSkiaImage(private val codec: Codec) : Image, PlayableImag
 
     /** What draw paints. Read while drawing, so a new one repaints the picture. */
     private var current by mutableStateOf(show(0))
+    // Pictures are closed a frame late, so one being drawn right now is never freed under it.
+    private var lastShown: SkiaImage? = null
+    private var retired: SkiaImage? = null
 
     override val width: Int get() = codec.width
     override val height: Int get() = codec.height
@@ -76,7 +92,9 @@ internal class AnimatedSkiaImage(private val codec: Codec) : Image, PlayableImag
     override val shareable: Boolean get() = false
 
     override fun draw(canvas: Canvas) {
-        canvas.drawImage(current, 0f, 0f)
+        val picture = current
+        val area = Rect.makeWH(width.toFloat(), height.toFloat())
+        canvas.drawImageRect(picture, area, area, SamplingMode.LINEAR, Paint(), true)
     }
 
     private fun show(index: Int): SkiaImage {
@@ -88,15 +106,38 @@ internal class AnimatedSkiaImage(private val codec: Codec) : Image, PlayableImag
     }
 
     override suspend fun play() {
-        while (coroutineContext.isActive) {
-            val shown = frame
-            val wait = codec.getFrameInfo(shown).duration
+        var started = -1L
+        var loops = 0
+        while (true) {
+            val wait = codec.getFrameInfo(frame).duration
             // Browsers treat 0 and 10 ms frames as 100 ms; so does this.
-            delay(if (wait < 20) 100L else wait.toLong())
-            val next = (shown + 1) % codec.frameCount
-            val picture = withContext(Dispatchers.Default) { show(next) }
+            val due = (if (wait < 20) 100L else wait.toLong()) * 1_000_000
+            // The frame clock only ticks while something is drawn, so this idles when nothing is.
+            val now = withFrameNanos { it }
+            if (started < 0) started = now
+            if (now - started < due) continue
+            started = now
+            var next = frame + 1
+            if (next >= codec.frameCount) {
+                // The file says how many times to go round: -1 is for ever.
+                loops++
+                if (codec.repetitionCount in 0 until loops) return
+                next = 0
+            }
+            val picture = try {
+                withContext(Dispatchers.Default) { show(next) }
+            } catch (failed: CancellationException) {
+                throw failed
+            } catch (failed: Throwable) {
+                // A damaged frame: stay on the last good one.
+                return
+            }
             frame = next
+            val old = current
             current = picture
+            retired?.close()
+            retired = lastShown
+            lastShown = old
         }
     }
 }
