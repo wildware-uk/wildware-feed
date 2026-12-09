@@ -28,6 +28,8 @@ import kotlin.test.assertTrue
 /** A 4x4 GIF of two frames, 100 ms each. */
 private const val OneFrameGif = "R0lGODdhBAAEAIEAAP8AAAAAAAAAAAAAACwAAAAABAAEAAAICQABCBxIsCCAgAA7"
 
+private const val ThreeFrameGif = "R0lGODlhEAAQAIEAAP8AAAD/AAAA/wAAACH5BAQKAAAALAAAAAAQABAAAAhuAAEICBBgoACBBwEQLHhw4EIBCQsiFAgAYQCEDQsuJHjwokKFDDtCVNhRokaDAiVCDJnyokiGHiWSrDiy4sWHI09ybNmSo0GIAytSpEkw5VCbQomuzBlz5kqKRYOWdBjVJcmaVG1GpJkQqEyCAQEAIfkEBQoAAwAsAAAAABAAEACB/wAAAP8AAAD/AAAACHwAAwwYCKBgAIEHBwgYIFBAgIICHAI4WJAhgAEAJCrE+FBigIUDBUwc+BAjR4UFMxo0+LAiQ4ooN468eHGjTIYcF7IsqXMgx4sgHYokmbGlSoIpWS6MWPLlS5AKlyp82BRnUIIHO6Kk+ZTmUKsYRbokuDRiSKYTBTq1KSAgACH5BAUKAAMALAAAAAAQABAAgf8AAAD/AAAA/wAAAAiBAAUEECBwgAAABwEoNChgwAAAAwJEdOhQIsWIChsalHhQYwCEAiUCGMjQYMUAIh02TBhRI0GEKkeO3Ejwo0OIAxFaJGmyJcmcAw/arNhw4EeCNSm6XKkR4syGCKMaRRmR48qJCzdyvLiw5kuIBB+uHCkRZU2wFas+LGsTpMWZNgMCADs="
+
 private const val TwoFrameGif =
     "R0lGODlhBAAEAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAABAAEAAAICQABCBxIsCCAgAAh" +
         "+QQBCgABACwAAAAABAAEAIEAAP8AAAAAAAAAAAAICQABCBxIsCCAgAA7"
@@ -67,11 +69,11 @@ class AnimatedGifTest {
 
     @Test
     fun aDamagedGifDoesNotCrash(): Unit = runBlocking {
-        // The second frame is cut short: either it won't open, or playing stops on the first frame.
-        val cut = gif.copyOf(gif.size - 20)
-        val decoder = AnimatedSkiaDecoder.Factory().create(fetched(cut), Options(PlatformContext.INSTANCE), ImageLoader(PlatformContext.INSTANCE))!!
-        val image = decoder.decode()?.image as? PlayableImage
-        if (image != null) withContext(clock) { withTimeout(2000) { withContext(clock) { image.play() } } }
+        // Three frames, no loop: the last frame's data is wrecked, so playing hits it and must stop quietly.
+        val damaged = Base64.getDecoder().decode(ThreeFrameGif).also { for (i in it.size - 25 until it.size - 3) it[i] = 0xFF.toByte() }
+        val decoder = AnimatedSkiaDecoder.Factory().create(fetched(damaged), Options(PlatformContext.INSTANCE), ImageLoader(PlatformContext.INSTANCE))!!
+        val image = assertNotNull(decoder.decode()).image as PlayableImage
+        withContext(clock) { withTimeout(3000) { image.play() } }
     }
 
     @Test

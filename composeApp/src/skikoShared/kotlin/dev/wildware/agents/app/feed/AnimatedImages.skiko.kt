@@ -16,6 +16,7 @@ import coil3.request.ImageRequest
 import coil3.request.Options
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Codec
@@ -50,7 +51,8 @@ internal class AnimatedSkiaDecoder(private val result: SourceFetchResult) : Deco
             // Peek, so a null answer leaves the bytes for the still decoder.
             val bytes = result.source.source().peek().readByteArray()
             val codec = Codec.makeFromData(Data.makeFromBytes(bytes))
-            if (codec.frameCount <= 1) return null
+            // Big ones go to the still decoder, which scales them down; every frame here is full size.
+            if (codec.frameCount <= 1 || codec.width.toLong() * codec.height > 4_000_000) return null
             AnimatedSkiaImage(codec)
         } catch (failed: CancellationException) {
             throw failed
@@ -77,6 +79,9 @@ internal class AnimatedSkiaDecoder(private val result: SourceFetchResult) : Deco
  */
 internal class AnimatedSkiaImage(private val codec: Codec) : Image, PlayableImage {
     private val bitmap = Bitmap().apply { allocPixels(ImageInfo.makeN32Premul(codec.width, codec.height)) }
+    /** How long each frame stays, in milliseconds. Browsers treat 0 and 10 ms as 100 ms; so does this. */
+    private val waits = LongArray(codec.frameCount) { codec.getFrameInfo(it).duration.let { ms -> if (ms < 20) 100L else ms.toLong() } }
+    private val paint = Paint()
     private var decoded = -1
     private var frame = 0
 
@@ -94,7 +99,7 @@ internal class AnimatedSkiaImage(private val codec: Codec) : Image, PlayableImag
     override fun draw(canvas: Canvas) {
         val picture = current
         val area = Rect.makeWH(width.toFloat(), height.toFloat())
-        canvas.drawImageRect(picture, area, area, SamplingMode.LINEAR, Paint(), true)
+        canvas.drawImageRect(picture, area, area, SamplingMode.LINEAR, paint, true)
     }
 
     private fun show(index: Int): SkiaImage {
@@ -106,38 +111,41 @@ internal class AnimatedSkiaImage(private val codec: Codec) : Image, PlayableImag
     }
 
     override suspend fun play() {
-        var started = -1L
-        var loops = 0
-        while (true) {
-            val wait = codec.getFrameInfo(frame).duration
-            // Browsers treat 0 and 10 ms frames as 100 ms; so does this.
-            val due = (if (wait < 20) 100L else wait.toLong()) * 1_000_000
-            // The frame clock only ticks while something is drawn, so this idles when nothing is.
-            val now = withFrameNanos { it }
-            if (started < 0) started = now
-            if (now - started < due) continue
-            started = now
-            var next = frame + 1
-            if (next >= codec.frameCount) {
-                // The file says how many times to go round: -1 is for ever.
-                loops++
-                if (codec.repetitionCount in 0 until loops) return
-                next = 0
+        try {
+            var loops = 0
+            while (true) {
+                // Wait out the frame's own time, then take one tick of the frame clock to swap it in:
+                // the window redraws once per picture frame, not at the display's rate.
+                delay(waits[frame])
+                withFrameNanos { }
+                var next = frame + 1
+                if (next >= codec.frameCount) {
+                    // The file says how many times to go round: -1 is for ever.
+                    loops++
+                    if (codec.repetitionCount in 0 until loops) return
+                    next = 0
+                }
+                val picture = try {
+                    withContext(Dispatchers.Default) { show(next) }
+                } catch (failed: CancellationException) {
+                    throw failed
+                } catch (failed: Throwable) {
+                    // A damaged frame: stay on the last good one.
+                    return
+                }
+                frame = next
+                val old = current
+                current = picture
+                retired?.close()
+                retired = lastShown
+                lastShown = old
             }
-            val picture = try {
-                withContext(Dispatchers.Default) { show(next) }
-            } catch (failed: CancellationException) {
-                throw failed
-            } catch (failed: Throwable) {
-                // A damaged frame: stay on the last good one.
-                return
-            }
-            frame = next
-            val old = current
-            current = picture
+        } finally {
+            // Never `current`: it is still on screen.
             retired?.close()
-            retired = lastShown
-            lastShown = old
+            lastShown?.close()
+            retired = null
+            lastShown = null
         }
     }
 }
