@@ -231,7 +231,7 @@ internal fun VideoBadge(video: VideoSource, small: Boolean = false) {
 internal fun VideoFace(tile: Attachment, modifier: Modifier, small: Boolean = false) {
     val video = tile.video ?: return
     Box(modifier.background(Color(0xFF14161A))) {
-        if (tile.url != null) AttachmentImage(tile, Modifier.fillMaxSize())
+        if (tile.url != null) AttachmentImage(tile, Modifier.fillMaxSize(), animate = false)
         VideoBadge(video, small)
     }
 }

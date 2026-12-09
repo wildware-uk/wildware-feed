@@ -2,6 +2,10 @@ package dev.wildware.agents.app.feed
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -35,7 +39,10 @@ val LocalMediaAuth = staticCompositionLocalOf<MediaAuth?> { null }
  */
 fun agentsImageLoader(context: PlatformContext, engine: () -> HttpClientEngine, cacheDir: String?): ImageLoader =
     ImageLoader.Builder(context)
-        .components { add(KtorNetworkFetcherFactory(httpClient = { HttpClient(engine()) })) }
+        .components {
+            add(KtorNetworkFetcherFactory(httpClient = { HttpClient(engine()) }))
+            addAnimatedImageDecoders()
+        }
         .apply {
             if (cacheDir != null) {
                 diskCache { DiskCache.Builder().directory(cacheDir.toPath()).maxSizeBytes(256L * 1024 * 1024).build() }
@@ -56,6 +63,8 @@ fun AttachmentImage(
     contentScale: ContentScale = ContentScale.Crop,
     /** Told the loaded picture's size in pixels, for the viewer when the dashboard didn't measure it. */
     onLoaded: ((androidx.compose.ui.geometry.Size) -> Unit)? = null,
+    /** Lets a GIF play. Off for small tiles, which stay still. */
+    animate: Boolean = true,
 ) {
     // Removed by the owner's media retention: say so where it was, and never ask for it.
     attachment.removedAfterDays?.let { days ->
@@ -85,6 +94,9 @@ fun AttachmentImage(
             }
             .build()
     }
+    var moving by remember(request) { mutableStateOf<PlayableImage?>(null) }
+    // Plays while this is on screen: leaving composition cancels it, so a GIF scrolled away stops.
+    moving?.let { image -> LaunchedEffect(image) { image.play() } }
     AsyncImage(
         model = request,
         contentDescription = null,
@@ -92,7 +104,10 @@ fun AttachmentImage(
         contentScale = contentScale,
         placeholder = ColorPainter(AgentTheme.colors.surfaceSunken),
         error = ColorPainter(AgentTheme.colors.surfaceSunken),
-        onSuccess = onLoaded?.let { told -> { state -> told(state.painter.intrinsicSize) } },
+        onSuccess = { state ->
+            if (animate) moving = state.result.image as? PlayableImage
+            onLoaded?.invoke(state.painter.intrinsicSize)
+        },
     )
 }
 

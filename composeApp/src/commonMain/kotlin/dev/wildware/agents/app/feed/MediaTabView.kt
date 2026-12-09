@@ -237,7 +237,7 @@ private fun MediaTile(ui: FeedUi, item: MediaTabItem, tile: Attachment, pictures
         }
     }
     Box(Modifier.aspectRatio(1f).clip(shape).background(AgentTheme.colors.surfaceSunken).then(press)) {
-        if (video != null) VideoFace(thumb, Modifier.fillMaxSize(), small = true) else AttachmentImage(thumb, Modifier.fillMaxSize())
+        if (video != null) VideoFace(thumb, Modifier.fillMaxSize(), small = true) else AttachmentImage(thumb, Modifier.fillMaxSize(), animate = false)
         GoToMessage(ui, item, Modifier.align(Alignment.BottomStart), overPicture = true)
     }
 }

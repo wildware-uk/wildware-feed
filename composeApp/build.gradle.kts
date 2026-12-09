@@ -180,6 +180,7 @@ kotlin {
         val desktopMain by getting {
             // The crash report setup the desktop and Android share: both run Sentry's Java SDK.
             kotlin.srcDir("src/jvmShared/kotlin")
+            kotlin.srcDir("src/skikoShared/kotlin")
             // The window icon is the installers' own picture, so the two never drift apart.
             resources.srcDir("packaging/icons")
             kotlin.srcDir(generateAppVersion)
@@ -213,9 +214,17 @@ kotlin {
         }
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
+            // Animated GIFs and WebPs: the platform's decoder from Android 9, Coil's own before that.
+            implementation(libs.coil.gif)
+        }
+        wasmJsMain {
+            kotlin.srcDir("src/skikoShared/kotlin")
         }
         wasmJsMain.dependencies {
             implementation(libs.ktor.client.js)
+        }
+        iosMain {
+            kotlin.srcDir("src/skikoShared/kotlin")
         }
         iosMain.dependencies {
             // `api` so the framework can export it to Swift.
