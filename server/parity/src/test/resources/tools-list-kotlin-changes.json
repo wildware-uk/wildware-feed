@@ -3208,6 +3208,9 @@
  },
  {
   "tool": "get_messages",
+  "path": [
+   "description"
+  ],
   "why": "A voice note's words are fixed with fix_transcript, not read back first.",
   "replace": "Your first reply says back what you\nunderstood, in plain words (\"Here's what I heard: \u2026\"), before you act; ask if something\nis unclear. That line is yours alone: your owner never sees it, so don't quote it back.",
   "with": "If the words are wrong, fix them with\nfix_transcript, then act; ask your owner only if something is truly unclear. That line is yours alone:\nyour owner never sees it, so don't quote it back."
