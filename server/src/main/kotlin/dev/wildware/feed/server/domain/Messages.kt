@@ -315,6 +315,8 @@ class Messages(private val feed: Feed) {
      */
     fun fixTranscript(messageId: String, agentId: String, text: String): MessageRow = feed.op {
         val message = find(messageId)?.takeIf { it.deletedAt == null } ?: throw notFound("no such message: $messageId")
+        // The stored fix as it was when the note was read: the guarded write below must find it unchanged.
+        val readFix = rawFix(message.id)
         if (!feed.mayReadCard(agentId, CardRef("message", message.id))) throw notFound("no such message: $messageId")
         feed.access.requirePost(message.projectId) { notFound("no such message: $messageId") }
         if (message.source != VOICE || message.author != HUMAN) throw invalid("only a voice note can be fixed")
@@ -338,7 +340,7 @@ class Messages(private val feed: Feed) {
         val changed = db.update(
             "UPDATE messages SET body = ?, transcript_fix = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL " +
                 "AND body = ? AND edited_at IS NULL AND COALESCE(transcript_fix, '') = ?",
-            clean, Wire.encode(fix), message.id, message.body, rawFix(message.id),
+            clean, Wire.encode(fix), message.id, message.body, readFix,
         )
         if (changed == 0) throw invalid("that voice note changed while you were fixing it; read it again")
         fixed(message.id)
