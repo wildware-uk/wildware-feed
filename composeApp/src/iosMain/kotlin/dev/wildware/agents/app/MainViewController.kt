@@ -1,6 +1,10 @@
 package dev.wildware.agents.app
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.uikit.OnFocusBehavior
 import androidx.compose.ui.window.ComposeUIViewController
 import dev.wildware.agents.app.feed.AppNavigator
@@ -34,21 +38,30 @@ fun MainViewController(
     voiceInput: VoiceInput? = null,
 ): UIViewController {
     renderRefreshNewScreen(navigator)
+    renderRefreshScreenBuilt()
     // The screen can be rebuilt while the app runs: unsent words are kept past it.
     navigator.keepsDrafts = true
     val platform = iosPlatform(sessions, dataDir, outboxDir, photoPicker, documentPicker, cameraPicker, voiceInput)
-    return ComposeUIViewController(
+    val controller = ComposeUIViewController(
         configure = {
             // The screens move their own text boxes above the keyboard, through the safe area below.
             onFocusBehavior = OnFocusBehavior.DoNothing
-            // Encodes each frame's Metal commands off the main thread, so the main thread has the
-            // whole 8 ms of a 120 Hz frame for touches, layout and drawing.
-            parallelRendering = true
+            // Off: all drawing stays on the main thread. Encoding frames on a thread of its own is
+            // experimental, and a suspect in the blank-letters bug (JetBrains CMP-5978, see
+            // RenderRefreshPolicy.kt). With it off, that bug has one cause fewer to look at.
+            parallelRendering = false
         },
     ) {
         // One safe area for the app's life. The keyboard moves its bottom every frame while it
         // slides; only the padding that reads it moves, nothing redraws.
         val safeArea = rememberSystemSafeArea()
-        if (sample) AgentsPreview(safeArea = safeArea) else AgentsApp(platform, safeArea = safeArea, navigator = navigator, onClose = ::renderRefreshScreenOpened)
+        // Tells RenderRefreshPolicy whenever the screen draws, so a frame drawn in the background
+        // gets the screen rebuilt on the way back.
+        Box(Modifier.fillMaxSize().drawWithContent { renderRefreshDrew(); drawContent() }, propagateMinConstraints = true) {
+            if (sample) AgentsPreview(safeArea = safeArea) else AgentsApp(platform, safeArea = safeArea, navigator = navigator, onClose = ::renderRefreshScreenOpened)
+        }
     }
+    // Hidden while the app is in the background, so Compose can't draw there.
+    BackgroundDrawPause.attach(controller.view)
+    return controller
 }

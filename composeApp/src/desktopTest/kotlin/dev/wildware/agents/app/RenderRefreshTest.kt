@@ -32,6 +32,51 @@ class RenderRefreshTest {
         assertFalse(RenderRefreshPolicy().returned(start))
     }
 
+    private val backgroundBuild = RenderRefreshPolicy.DefaultBackgroundBuildMs
+
+    @Test
+    fun aScreenBuiltInTheBackgroundIsRebuiltTheFirstTimeTheAppComesForward() {
+        val policy = RenderRefreshPolicy()
+        policy.screenBuilt(start, inBackground = true)
+        assertTrue(policy.returned(start + backgroundBuild), "no trip away is needed")
+        assertFalse(policy.returned(start + 2 * backgroundBuild), "once")
+    }
+
+    @Test
+    fun aLaunchThatComesForwardAtOnceKeepsItsScreen() {
+        val policy = RenderRefreshPolicy()
+        policy.screenBuilt(start, inBackground = true)
+        assertFalse(policy.returned(start + backgroundBuild - 1))
+    }
+
+    @Test
+    fun aScreenBuiltInFrontIsKept() {
+        val policy = RenderRefreshPolicy()
+        policy.screenBuilt(start, inBackground = false)
+        policy.drew(inBackground = false)
+        assertFalse(policy.returned(start + backgroundBuild))
+    }
+
+    @Test
+    fun aScreenThatDrewInTheBackgroundIsRebuiltEvenAfterAQuickTrip() {
+        val policy = RenderRefreshPolicy()
+        policy.screenBuilt(start, inBackground = false)
+        policy.left(start)
+        policy.drew(inBackground = true)
+        policy.drew(inBackground = false)
+        assertTrue(policy.returned(start + 1))
+        assertFalse(policy.returned(start + 2), "once")
+    }
+
+    @Test
+    fun aNewScreenForgetsWhatTheOldOneDid() {
+        val policy = RenderRefreshPolicy()
+        policy.screenBuilt(start, inBackground = true)
+        policy.drew(inBackground = true)
+        policy.screenBuilt(start + 1, inBackground = false)
+        assertFalse(policy.returned(start + backgroundBuild + 1))
+    }
+
     @Test
     fun aCardOpenedThisTripIsOpenedAgainOnce() {
         val navigator = AppNavigator()
