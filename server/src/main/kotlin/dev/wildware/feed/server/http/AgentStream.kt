@@ -2,6 +2,7 @@ package dev.wildware.feed.server.http
 
 import dev.wildware.feed.server.App
 import dev.wildware.feed.server.db.Tenant
+import dev.wildware.feed.server.domain.feed
 import dev.wildware.feed.server.domain.AgentWork
 import dev.wildware.feed.server.domain.Agents
 import dev.wildware.feed.server.domain.Messages
@@ -292,7 +293,7 @@ internal fun messageItem(app: App, m: AgentWork.Line, agentId: String): JsonObje
         // thread. The line saying so goes in the words too, so a bridge from before roles shows it.
         val delivery = Responders(app.db).delivery(agentId, Responders.Line.of(m))
         val note = Responders.note(delivery, agentId)
-        put("body", JsonPrimitive(Messages.forAgents(m.body, m.source) + listOfNotNull(hint, note).joinToString("") { "\n\n$it" }))
+        put("body", JsonPrimitive(Messages.forAgents(m.body, m.source, m.source == Messages.VOICE && app.feed.messages.isSettled(m.id)) + listOfNotNull(hint, note).joinToString("") { "\n\n$it" }))
         delivery?.let { d ->
             put("role", JsonPrimitive(d.role))
             d.responder?.let { put("responder", JsonPrimitive(it.name)) }

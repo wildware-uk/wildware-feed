@@ -363,6 +363,11 @@ data class TranscriptFix(
     val original: String,
     val agentName: String,
     val byOwner: Boolean,
+    /** Who the speaker's own edit is credited to: "you" for the speaker's device, else their name. */
+    val editor: String = "you",
+    /** Whether this viewer may decline (the speaker, an owner or an admin) or edit (the speaker only). */
+    val canDecline: Boolean = true,
+    val canEdit: Boolean = true,
 ) {
     val open: Boolean get() = !byOwner
 }

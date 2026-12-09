@@ -337,7 +337,7 @@ internal class FeedMapper(
             blocks = post.blocks.cardBlocks(CardKinds.Message, id),
             secrets = post.secrets.shared(CardKinds.Message, id),
             quickReplies = post.message.replies?.quick(id),
-            transcriptFix = post.message.transcriptFix?.fix(id),
+            transcriptFix = post.message.transcriptFix?.fix(id, post.message),
             statuses = liveStatuses(statuses, agents),
                 handler = handlerOf(responder, agents, handOver = true),
         ) }
@@ -500,7 +500,7 @@ internal class FeedMapper(
                 blocks = line.blocks.cardBlocks(CardKinds.Message, line.message.id),
                 secrets = line.secrets.shared(CardKinds.Message, line.message.id),
                 quickReplies = line.message.replies?.quick(line.message.id),
-                transcriptFix = line.message.transcriptFix?.fix(line.message.id),
+                transcriptFix = line.message.transcriptFix?.fix(line.message.id, line.message),
             )
         }
     }
@@ -570,9 +570,20 @@ internal class FeedMapper(
     private fun List<SharedSecretView>.shared(kind: String, cardId: String): List<SharedSecret> =
         map { SharedSecret(kind, cardId, it.name, it.available) }
 
-    /** An agent's fix to the voice note [id]'s words, as the screen draws it. */
-    private fun dev.wildware.agents.TranscriptFixView.fix(id: String): dev.wildware.agents.app.feed.TranscriptFix =
-        dev.wildware.agents.app.feed.TranscriptFix(id, original, byName ?: "An agent", byOwner = state == "owner")
+    /** An agent's fix to the voice note [id]'s words, as the screen draws it; a declined one leaves nothing to show. */
+    private fun dev.wildware.agents.TranscriptFixView.fix(id: String, message: dev.wildware.agents.MessageView): dev.wildware.agents.app.feed.TranscriptFix? {
+        if (state == "declined") return null
+        val speaker = message.personId ?: dev.wildware.agents.FounderId
+        val me = team.me?.id ?: dev.wildware.agents.FounderId
+        val mine = speaker == me
+        val role = team.me?.role ?: "owner"
+        return dev.wildware.agents.app.feed.TranscriptFix(
+            id, original, byName ?: "An agent", byOwner = state == "owner",
+            editor = if (mine) "you" else team.people.firstOrNull { it.id == speaker }?.name ?: "the speaker",
+            canDecline = mine || role == "owner" || role == "admin",
+            canEdit = mine,
+        )
+    }
 
     /** Quick replies on message [id], with who you are, so the screen knows your answer. */
     private fun dev.wildware.agents.QuickRepliesView.quick(id: String): dev.wildware.agents.app.feed.QuickReplies {

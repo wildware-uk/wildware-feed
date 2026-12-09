@@ -4,6 +4,7 @@ import dev.wildware.feed.server.App
 import dev.wildware.feed.server.Config
 import dev.wildware.feed.server.db.Database
 import dev.wildware.feed.server.domain.Agents
+import dev.wildware.feed.server.domain.People
 import dev.wildware.feed.server.domain.feed
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
@@ -67,8 +68,17 @@ class FixTranscriptTest {
 
     private val http = HttpClient.newHttpClient()
 
-    private fun Ctx.owner(method: String, path: String, body: String? = null): Pair<Int, JsonObject> {
-        val request = HttpRequest.newBuilder(URI.create("$base$path")).header("Authorization", "Bearer $key")
+    private fun Ctx.owner(method: String, path: String, body: String? = null): Pair<Int, JsonObject> = asKey(key, method, path, body)
+
+    /** A person joins the team in [role]; their phone key. */
+    private fun Ctx.join(role: People.Role, name: String): Pair<People.Person, String> {
+        val (_, token) = app.people.invite(app.people.find(People.FOUNDER)!!, role, "${name.lowercase()}@example.test")
+        val person = app.people.accept(token, name, "${name.lowercase()}@example.test", "password for $name")
+        return person to app.devices.mint("$name phone", person.id).second
+    }
+
+    private fun Ctx.asKey(who: String, method: String, path: String, body: String? = null): Pair<Int, JsonObject> {
+        val request = HttpRequest.newBuilder(URI.create("$base$path")).header("Authorization", "Bearer $who")
             .header("Content-Type", "application/json")
             .method(method, body?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody()).build()
         val response = http.send(request, HttpResponse.BodyHandlers.ofString())
@@ -153,7 +163,7 @@ class FixTranscriptTest {
         val (status, declined) = owner("POST", "/api/messages/$id/transcript/decline")
         assertEquals(200, status, declined.toString())
         assertEquals("send the wafer to Kathy", declined.o("message").s("body"))
-        assertNull(declined.o("message")["transcriptFix"])
+        assertEquals("declined", declined.o("message").o("transcriptFix").s("state"))
         assertEquals("send the wafer to Kathy", shown(id).s("body"))
 
         val told = unread(alpha)
@@ -197,5 +207,81 @@ class FixTranscriptTest {
         val id = voice("untouched")
         assertEquals(409, owner("POST", "/api/messages/$id/transcript/decline").first)
         assertEquals("untouched", shown(id).s("body"))
+    }
+
+    @Test
+    fun `a read-only agent cannot fix a note`() = withServer {
+        join()
+        val id = voice("hello there")
+        assertEquals(200, owner("PUT", "/api/projects/web/access/agent/${alpha.id}", """{"level":"read"}""").first)
+        refused(alpha, """{"message_id":"$id","text":"x"}""", "forbidden", "you can read this channel but not post in it: ask someone who manages it for Post")
+        assertEquals("hello there", shown(id).s("body"))
+    }
+
+    @Test
+    fun `decline is for the speaker or an admin and edit for the speaker alone`() = withServer {
+        join()
+        val (sam, samKey) = join(People.Role.MEMBER, "Sam")
+        val (_, rinKey) = join(People.Role.MEMBER, "Rin")
+        val (_, adaKey) = join(People.Role.ADMIN, "Ada")
+        val said = { text: String -> asKey(samKey, "POST", "/api/messages", """{"project":"web","body":"$text","source":"voice"}""").second.o("message").s("id")!! }
+        val id = said("send the wafer")
+        ok(alpha, "fix_transcript", """{"message_id":"$id","text":"send the waiver"}""")
+        assertEquals(403, asKey(rinKey, "POST", "/api/messages/$id/transcript/decline").first)
+        assertEquals(403, asKey(rinKey, "POST", "/api/messages/$id/transcript/edit", """{"text":"x"}""").first)
+        assertEquals(403, asKey(adaKey, "POST", "/api/messages/$id/transcript/edit", """{"text":"x"}""").first)
+        assertEquals(403, owner("POST", "/api/messages/$id/transcript/edit", """{"text":"x"}""").first)
+        assertEquals("send the waiver", shown(id).s("body"))
+        assertEquals(200, asKey(adaKey, "POST", "/api/messages/$id/transcript/decline").first)
+        assertEquals("send the wafer", shown(id).s("body"))
+
+        val second = said("send the wafer again")
+        ok(alpha, "fix_transcript", """{"message_id":"$second","text":"send the waiver"}""")
+        assertEquals(200, asKey(samKey, "POST", "/api/messages/$second/transcript/edit", """{"text":"send the waiver"}""").first)
+        assertEquals(sam.id, shown(second).s("userId"))
+    }
+
+    @Test
+    fun `after a decline or the owner's edit no agent can fix the note again`() = withServer {
+        join()
+        val declined = voice("one")
+        ok(alpha, "fix_transcript", """{"message_id":"$declined","text":"won"}""")
+        assertEquals(200, owner("POST", "/api/messages/$declined/transcript/decline").first)
+        refused(bravo, """{"message_id":"$declined","text":"won"}""", "invalid_argument", "the owner declined a fix to this note")
+        assertEquals("one", shown(declined).s("body"))
+        assertTrue(!unread(bravo).any { "fix_transcript" in it }, "no hint once it is settled")
+
+        val edited = voice("two")
+        ok(alpha, "fix_transcript", """{"message_id":"$edited","text":"too"}""")
+        assertEquals(200, owner("POST", "/api/messages/$edited/transcript/edit", """{"text":"to"}""").first)
+        refused(bravo, """{"message_id":"$edited","text":"too"}""", "invalid_argument", "your owner edited this voice note themselves, so it stays as they wrote it")
+    }
+
+    @Test
+    fun `the hint to fix goes away once a note is fixed, and a person's own edit settles it`() = withServer {
+        join()
+        val open = voice("three")
+        assertTrue(unread(alpha).any { "fix_transcript" in it })
+        ok(alpha, "fix_transcript", """{"message_id":"$open","text":"free"}""")
+        assertEquals(200, owner("PATCH", "/api/messages/$open", """{"body":"my own words"}""").first)
+        val fix = shown(open).o("transcriptFix")
+        assertEquals("owner", fix.s("state"))
+        assertEquals(409, owner("POST", "/api/messages/$open/transcript/decline").first)
+        refused(bravo, """{"message_id":"$open","text":"free"}""", "invalid_argument", "your owner edited this voice note themselves, so it stays as they wrote it")
+
+        val plain = voice("four")
+        assertEquals(200, owner("PATCH", "/api/messages/$plain", """{"body":"4"}""").first)
+        refused(alpha, """{"message_id":"$plain","text":"for"}""", "invalid_argument", "your owner edited this voice note themselves, so it stays as they wrote it")
+    }
+
+    @Test
+    fun `an owner's edit or decline works out mentions, an agent's fix does not`() = withServer {
+        join()
+        val id = voice("ask the team")
+        ok(alpha, "fix_transcript", """{"message_id":"$id","text":"ask @charlie"}""")
+        val count = { app.db.one("SELECT COUNT(*) FROM message_mentions WHERE team_id = :team AND message_id = ?", id) { it.getInt(1) }!! }
+        assertEquals(0, count(), "an agent cannot pull others in under the person's name")
+        assertEquals(200, owner("POST", "/api/messages/$id/transcript/edit", """{"text":"ask @charlie now"}""").first)
+        assertEquals(1, count())
     }
 }

@@ -71,4 +71,25 @@ class TranscriptFixTest {
         onNodeWithText("Decline").assertDoesNotExist()
         assertTrue(events.isEmpty())
     }
+
+    @Test
+    fun othersSeeWhoEditedAndOnlyTheButtonsTheyMayUse() = runDesktopComposeUiTest(390, 2000) {
+        show(fix.copy(byOwner = true, editor = "Sam"))
+        onNodeWithText("Edited by Sam", substring = true).performScrollTo().assertExists()
+    }
+
+    @Test
+    fun anAdminMayDeclineButNotEdit() = runDesktopComposeUiTest(390, 2000) {
+        show(fix.copy(canEdit = false))
+        onNodeWithText("Decline").performScrollTo().assertExists()
+        onNodeWithText("Edit").assertDoesNotExist()
+    }
+
+    @Test
+    fun aMemberWhoDidNotSpeakSeesNoButtons() = runDesktopComposeUiTest(390, 2000) {
+        show(fix.copy(canDecline = false, canEdit = false))
+        onNodeWithText("Fixed by forge", substring = true).performScrollTo().assertExists()
+        onNodeWithText("Decline").assertDoesNotExist()
+        onNodeWithText("Edit").assertDoesNotExist()
+    }
 }

@@ -34,7 +34,12 @@ fun TranscriptFixBar(fix: TranscriptFix?, body: String, modifier: Modifier = Mod
     val colors = AgentTheme.colors
     var showOriginal by remember(fix.messageId) { mutableStateOf(false) }
     var editing by remember(fix.messageId) { mutableStateOf(false) }
-    val note = if (fix.byOwner) "Edited by you" else "Fixed by ${fix.agentName}"
+    var failed by remember(fix.messageId) { mutableStateOf(false) }
+    val note = if (fix.byOwner) "Edited by ${fix.editor}" else "Fixed by ${fix.agentName}"
+    fun answer(event: ((Boolean) -> Unit) -> FeedEvent) {
+        failed = false
+        ui?.emit(event { ok -> if (!ok) failed = true })
+    }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         MetaText(
             note + if (showOriginal) " · hide what was heard" else " · see what was heard",
@@ -44,14 +49,15 @@ fun TranscriptFixBar(fix: TranscriptFix?, body: String, modifier: Modifier = Mod
         if (showOriginal) {
             MetaText("Heard: ${fix.original}", color = colors.textFaint)
         }
-        if (fix.open) {
+        if (fix.open && (fix.canDecline || fix.canEdit)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppButton("Decline", ButtonTone.Secondary) { ui?.emit(FeedEvent.DeclineFix(fix.messageId)) }
-                AppButton("Edit", ButtonTone.Secondary) { editing = true }
+                if (fix.canDecline) AppButton("Decline", ButtonTone.Secondary) { answer { sent -> FeedEvent.DeclineFix(fix.messageId, sent) } }
+                if (fix.canEdit) AppButton("Edit", ButtonTone.Secondary) { editing = true }
             }
         }
+        if (failed) MetaText("That didn't go through. It may be answered already, or not yours to answer.", color = colors.error)
     }
-    if (editing) EditFixDialog(fix, body, onClose = { editing = false }) { text -> ui?.emit(FeedEvent.EditFix(fix.messageId, text)) }
+    if (editing) EditFixDialog(fix, body, onClose = { editing = false }) { text -> answer { sent -> FeedEvent.EditFix(fix.messageId, text, sent) } }
 }
 
 /** The fixed words in a box to change, with Cancel and Save. */

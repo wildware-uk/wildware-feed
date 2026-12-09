@@ -377,15 +377,18 @@ class Dashboard internal constructor(
      * The owner's answer to an agent's fix of a voice note's transcript: decline it (the original comes
      * back) or, with [text], replace it with their own. The change returns through the live stream.
      */
-    fun answerTranscriptFix(messageId: String, text: String?) {
+    fun answerTranscriptFix(messageId: String, text: String?, sent: (Boolean) -> Unit = {}) {
         confined.launch {
-            try {
+            val ok = try {
                 if (text == null) client.declineTranscript(messageId) else client.editTranscript(messageId, text)
+                true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
-                // Offline or already answered: the next read shows how it stands.
+                // Offline, refused (not yours to answer) or answered already: the screen says so.
+                false
             }
+            sent(ok)
         }
     }
 

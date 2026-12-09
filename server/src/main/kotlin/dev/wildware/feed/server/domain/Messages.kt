@@ -2,6 +2,7 @@ package dev.wildware.feed.server.domain
 
 import dev.wildware.feed.server.db.Ulid
 import dev.wildware.feed.server.db.Viewer
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import dev.wildware.feed.server.http.Wire
@@ -288,6 +289,11 @@ class Messages(private val feed: Feed) {
         val card = CardRef("message", message.id)
         val newRefs = refs?.let { cardRefs.check(by, it, self = card, kept = cardRefs.on(card)) }
         db.update("UPDATE messages SET body = ?, edited_at = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", clean, feed.now(), message.id)
+        // The person's own words on a voice note an agent fixed settle it: Decline and Edit go.
+        message.transcriptFix?.takeIf { it.state() == FIX_AGENT }?.let { fix ->
+            val mine = buildJsonObject { for ((k, v) in fix) put(k, v); put("state", FIX_OWNER) }
+            db.update("UPDATE messages SET transcript_fix = ? WHERE team_id = :team AND id = ?", Wire.encode(mine), message.id)
+        }
         if (newRefs != null) cardRefs.set(card, newRefs)
         val saved = find(message.id)!!
         followLines(saved, Mentions.record(db, saved.id, saved.body, saved.author, feed.now()))
@@ -310,12 +316,15 @@ class Messages(private val feed: Feed) {
     fun fixTranscript(messageId: String, agentId: String, text: String): MessageRow = feed.op {
         val message = find(messageId)?.takeIf { it.deletedAt == null } ?: throw notFound("no such message: $messageId")
         if (!feed.mayReadCard(agentId, CardRef("message", message.id))) throw notFound("no such message: $messageId")
+        feed.access.requirePost(message.projectId) { notFound("no such message: $messageId") }
         if (message.source != VOICE || message.author != HUMAN) throw invalid("only a voice note can be fixed")
         val clean = requiredText(text, "text", BODY_MAX)
         val before = message.transcriptFix
-        if (before?.get("state")?.jsonPrimitive?.contentOrNull == FIX_OWNER) {
-            throw invalid("your owner edited this voice note themselves, so it stays as they wrote it")
+        when (before?.state()) {
+            FIX_OWNER -> throw invalid("your owner edited this voice note themselves, so it stays as they wrote it")
+            FIX_DECLINED -> throw invalid("the owner declined a fix to this note")
         }
+        if (message.editedAt != null) throw invalid("your owner edited this voice note themselves, so it stays as they wrote it")
         val name = db.one("SELECT name FROM agents WHERE team_id = :team AND id = ?", agentId) { it.getString(1) } ?: throw notFound("no such agent: $agentId")
         val original = before?.get("original")?.jsonPrimitive?.contentOrNull ?: message.body
         val fix = buildJsonObject {
@@ -325,9 +334,25 @@ class Messages(private val feed: Feed) {
             put("at", feed.now())
             put("state", FIX_AGENT)
         }
-        db.update("UPDATE messages SET body = ?, transcript_fix = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", clean, Wire.encode(fix), message.id)
+        // Only if nothing moved since it was read: an owner's edit or decline in between wins.
+        val changed = db.update(
+            "UPDATE messages SET body = ?, transcript_fix = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL " +
+                "AND body = ? AND edited_at IS NULL AND COALESCE(transcript_fix, '') = ?",
+            clean, Wire.encode(fix), message.id, message.body, rawFix(message.id),
+        )
+        if (changed == 0) throw invalid("that voice note changed while you were fixing it; read it again")
         fixed(message.id)
     }
+
+    /** Whether the voice note [id] was fixed, declined, or edited by a person: agents are no longer told to fix it. */
+    fun isSettled(id: String): Boolean =
+        db.one("SELECT transcript_fix IS NOT NULL OR edited_at IS NOT NULL FROM messages WHERE team_id = :team AND id = ?", id) { it.getBoolean(1) } ?: false
+
+    private fun JsonObject.state(): String? = get("state")?.jsonPrimitive?.contentOrNull
+
+    /** The stored fix exactly as written, for a guarded update. */
+    private fun rawFix(id: String): String =
+        db.one("SELECT transcript_fix FROM messages WHERE team_id = :team AND id = ?", id) { it.getString(1) } ?: ""
 
     /**
      * The owner declines an agent's fix ([edit] false): the transcript as first heard comes back and the
@@ -338,25 +363,44 @@ class Messages(private val feed: Feed) {
     fun answerFix(messageId: String, person: People.Person, edit: Boolean, text: String? = null): MessageRow = feed.op {
         val message = find(messageId)?.takeIf { it.deletedAt == null } ?: throw notFound("no such message: $messageId")
         feed.access.requirePost(message.projectId) { notFound("no such message: $messageId") }
-        if (person.role.rank < People.Role.ADMIN.rank && message.userId != person.id) {
-            throw forbidden("only who spoke a voice note, or an owner or an admin, can answer a fix to it")
+        val speaker = (message.userId ?: People.FOUNDER) == person.id
+        if (edit) {
+            if (!speaker) throw forbidden("only the person who spoke a voice note can edit it")
+        } else if (!speaker && person.role.rank < People.Role.ADMIN.rank) {
+            throw forbidden("only who spoke a voice note, or an owner or an admin, can decline a fix to it")
         }
-        val fix = message.transcriptFix?.takeIf { it["state"]?.jsonPrimitive?.contentOrNull == FIX_AGENT }
+        val fix = message.transcriptFix?.takeIf { it.state() == FIX_AGENT }
             ?: throw conflict("that voice note has no fix waiting for an answer")
         val original = fix["original"]!!.jsonPrimitive.content
         val agentId = fix["by"]!!.jsonPrimitive.content
-        if (edit) {
+        val raw = rawFix(message.id)
+        val changed = if (edit) {
             val clean = requiredText(text.orEmpty(), "text", BODY_MAX)
             val mine = buildJsonObject {
                 for ((k, v) in fix) put(k, v)
                 put("state", FIX_OWNER)
                 put("at", feed.now())
             }
-            db.update("UPDATE messages SET body = ?, transcript_fix = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", clean, Wire.encode(mine), message.id)
+            db.update(
+                "UPDATE messages SET body = ?, transcript_fix = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL AND COALESCE(transcript_fix, '') = ?",
+                clean, Wire.encode(mine), message.id, raw,
+            )
         } else {
-            db.update("UPDATE messages SET body = ?, transcript_fix = NULL WHERE team_id = :team AND id = ? AND deleted_at IS NULL", original, message.id)
+            // Kept, marked declined, so no agent fixes this note again.
+            val declined = buildJsonObject {
+                for ((k, v) in fix) put(k, v)
+                put("state", FIX_DECLINED)
+                put("at", feed.now())
+            }
+            db.update(
+                "UPDATE messages SET body = ?, transcript_fix = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL AND COALESCE(transcript_fix, '') = ?",
+                original, Wire.encode(declined), message.id, raw,
+            )
         }
+        if (changed == 0) throw conflict("that voice note has no fix waiting for an answer")
         val saved = fixed(message.id)
+        // The person's words may name someone: worked out as an edit does. An agent's fix never does.
+        followLines(saved, Mentions.record(db, saved.id, saved.body, saved.author, feed.now()))
         fixLine(saved, person, agentId, edit)
         saved
     }
@@ -653,6 +697,7 @@ class Messages(private val feed: Feed) {
         /** Whose words a fixed voice note's body holds (migration 087): an agent's fix, or what the owner wrote. */
         const val FIX_AGENT = "agent"
         const val FIX_OWNER = "owner"
+        const val FIX_DECLINED = "declined"
         private const val LINE_QUOTE = 600
 
         /** A line the server writes in a card's thread when its assignees change (migration 074). */
@@ -685,6 +730,10 @@ class Messages(private val feed: Feed) {
                 "(message_id, text), then act. Ask your owner only if something is truly unclear.)"
 
         /** [body] as an agent reads it: a voice note's words with [VOICE_HINT] under them; anything else as it is. */
-        fun forAgents(body: String, source: String?): String = if (source == VOICE) "$body\n\n$VOICE_HINT" else body
+        fun forAgents(body: String, source: String?, settled: Boolean = false): String =
+            if (source == VOICE && !settled) "$body\n\n$VOICE_HINT" else body
+
+        /** A voice note an agent fixed, the owner declined or edited, or a person edited: no longer open to fixing. */
+        fun settled(m: MessageRow): Boolean = m.transcriptFix != null || m.editedAt != null
     }
 }
