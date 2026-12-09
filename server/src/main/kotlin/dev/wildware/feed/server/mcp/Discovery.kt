@@ -38,7 +38,7 @@ object Discovery {
 
     /** Areas in the order list_tools shows them. A tool missing here is listed under "other". */
     val AREAS: Map<String, List<String>> = linkedMapOf(
-        "messages" to listOf("get_messages", "catch_up", "acknowledge", "post_message", "edit_message", "delete_message", "react"),
+        "messages" to listOf("get_messages", "catch_up", "acknowledge", "post_message", "edit_message", "fix_transcript", "delete_message", "react"),
         "updates" to listOf("post_update", "edit_update", "delete_update", "update_block", "get_blocks"),
         "work" to listOf("set_status", "set_thread_status", "list_work", "assign_work", "link_pr", "list_tags", "tag_card", "set_card_field", "get_card_fields"),
         "requests" to listOf("request_input", "edit_request", "withdraw_request"),

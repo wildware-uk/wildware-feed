@@ -600,5 +600,12 @@
   "file": "086-member-groups.sql",
   "rebuildsTables": false,
   "checksum": "4cdd6c8a7fa09c62032abc7e250d8ccb4b63384cdfaa6a4ec5ac4d233b6de634"
+ },
+ {
+  "version": 87,
+  "name": "transcript-fixes",
+  "file": "087-transcript-fixes.sql",
+  "rebuildsTables": false,
+  "checksum": "d7520e861e019c87c94fbc5888a68d6e78f9c00f24eca57c4ff6c687df020d30"
  }
 ]

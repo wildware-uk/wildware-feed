@@ -348,7 +348,24 @@ data class Reply(
     val secrets: List<SharedSecret> = emptyList(),
     /** Buttons or a small form the agent put on it; a tap is your reply here. Null for none. */
     val quickReplies: QuickReplies? = null,
+    /** An agent's correction to a voice note's words, for the owner to decline or edit. Null for none. */
+    val transcriptFix: TranscriptFix? = null,
 )
+
+/**
+ * An agent's correction to a voice note's words. The message shows the fixed words; [original] is
+ * what was first heard. While [open] the owner may decline or edit it; saying nothing accepts it.
+ * [byOwner] once they changed the words themselves.
+ */
+@Immutable
+data class TranscriptFix(
+    val messageId: String,
+    val original: String,
+    val agentName: String,
+    val byOwner: Boolean,
+) {
+    val open: Boolean get() = !byOwner
+}
 
 /**
  * Quick-reply buttons, or a small form, an agent put on a message (docs/QUICK_REPLIES.md). Not a
@@ -732,6 +749,7 @@ sealed interface FeedItem {
         val secrets: List<SharedSecret> = emptyList(),
         /** Buttons or a small form the agent put on it; a tap is your reply under it. Null for none. */
         val quickReplies: QuickReplies? = null,
+        val transcriptFix: TranscriptFix? = null,
         override val statuses: List<LiveStatus> = emptyList(),
         override val handler: ThreadHandler? = null,
     ) : Threaded {

@@ -16,7 +16,7 @@ internal object Wipe {
     )
 
     fun message(db: Database, id: String) {
-        db.update("UPDATE messages SET body = '', replies = NULL, reply_value = NULL WHERE team_id = :team AND id = ?", id)
+        db.update("UPDATE messages SET body = '', replies = NULL, reply_value = NULL, transcript_fix = NULL WHERE team_id = :team AND id = ?", id)
         for (table in ON_A_CARD + listOf("message_mentions", "message_deliveries", "notifications")) {
             db.update("DELETE FROM $table WHERE team_id = :team AND message_id = ?", id)
         }

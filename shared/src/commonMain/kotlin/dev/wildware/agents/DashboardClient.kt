@@ -239,6 +239,20 @@ class DashboardClient(
             setBody(buildJsonObject { put("body", body) })
         }.decoded<MessageCreatedBody>().message
 
+    /** Declines an agent's fix to a voice note's transcript: the original words come back. */
+    @Throws(Exception::class)
+    suspend fun declineTranscript(messageId: String): MessageView =
+        http.post("api/messages/${messageId.encodeURLPathPart()}/transcript/decline") { authorise() }.decoded<MessageCreatedBody>().message
+
+    /** Replaces an agent's fix to a voice note's transcript with the owner's own [text]. */
+    @Throws(Exception::class)
+    suspend fun editTranscript(messageId: String, text: String): MessageView =
+        http.post("api/messages/${messageId.encodeURLPathPart()}/transcript/edit") {
+            authorise()
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("text", text) })
+        }.decoded<MessageCreatedBody>().message
+
     /** Takes back a post, a reply, or an agent's line. Deleting a post takes its replies with it. */
     @Throws(Exception::class)
     suspend fun deleteMessage(messageId: String) {

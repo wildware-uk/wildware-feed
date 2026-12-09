@@ -44,6 +44,10 @@ sealed interface FeedEvent {
         val sendKey: String,
         val sent: (Boolean) -> Unit,
     ) : FeedEvent
+    /** Decline an agent's fix to a voice note's words: the words first heard come back. */
+    data class DeclineFix(val messageId: String) : FeedEvent
+    /** Replace an agent's fix to a voice note's words with your own [text]. */
+    data class EditFix(val messageId: String, val text: String) : FeedEvent
     /** Let an agent that asked to join in, under [name]. */
     data class AllowAgent(val pairingId: String, val name: String) : FeedEvent
     /** Turn an agent that asked to join away. */

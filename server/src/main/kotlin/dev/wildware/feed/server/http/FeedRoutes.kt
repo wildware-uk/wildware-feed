@@ -181,6 +181,22 @@ fun Route.feedRoutes(app: App) {
         },
     )
 
+    // An agent's fix to a voice note's transcript (migration 087): the owner declines it, or writes their own words.
+    endpoint(
+        "/api/messages/{id}/transcript/decline",
+        HttpMethod.Post to {
+            call.respondOwner(200, buildJsonObject { put("message", app.feed.messages.answerFix(param("id"), call.person, edit = false).json) })
+        },
+    )
+    endpoint(
+        "/api/messages/{id}/transcript/edit",
+        HttpMethod.Post to {
+            val body = call.jsonObjectBody()
+            val text = text(body["text"], "text")
+            call.respondOwner(200, buildJsonObject { put("message", app.feed.messages.answerFix(param("id"), call.person, edit = true, text = text).json) })
+        },
+    )
+
     // Quick replies (migration 081, docs/QUICK_REPLIES.md): a tap on one of an agent's buttons, or its
     // small form sent, becomes this person's reply in the thread. One answer each; the same sendKey
     // again gets the same reply back.

@@ -238,5 +238,11 @@
   "name": "member-groups",
   "file": "086-member-groups.sql",
   "checksum": "773e908a75fef5fb910c0285ec1bcc71d58ba07f9cd863c03ba7002ad5c6d3fd"
+ },
+ {
+  "version": 87,
+  "name": "transcript-fixes",
+  "file": "087-transcript-fixes.sql",
+  "checksum": "3c7121c0805e1bcc622b4998ad4b45789b7f57c37d89d3839f8aa69d2119576b"
  }
 ]

@@ -258,7 +258,7 @@ class SqliteToPostgres(private val log: (String) -> Unit = {}) {
             fun onDeletedCard() = get("message_id") in messages || get("update_id") in updates
             return when (table) {
                 "messages" -> row.also { r ->
-                    messages[get("id")]?.let { deletedAt -> set("deleted_at", deletedAt); set("body", ""); set("replies", null); set("reply_value", null) }
+                    messages[get("id")]?.let { deletedAt -> set("deleted_at", deletedAt); set("body", ""); set("replies", null); set("reply_value", null); set("transcript_fix", null) }
                 }
                 "updates" -> row.also { if (get("id") in updates) { set("title", null); set("body", "") } }
                 "docs" -> row.also { if (get("id") in docs) { set("title", ""); set("body", "") } }

@@ -373,6 +373,22 @@ class Dashboard internal constructor(
         }
     }
 
+    /**
+     * The owner's answer to an agent's fix of a voice note's transcript: decline it (the original comes
+     * back) or, with [text], replace it with their own. The change returns through the live stream.
+     */
+    fun answerTranscriptFix(messageId: String, text: String?) {
+        confined.launch {
+            try {
+                if (text == null) client.declineTranscript(messageId) else client.editTranscript(messageId, text)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Offline or already answered: the next read shows how it stands.
+            }
+        }
+    }
+
     /** The blocks on [card] as the open feeds and questions last read them, or null when none holds it. */
     private fun heldBlocks(card: CardRef): List<BlockView>? = when (card.kind) {
         CardKinds.Request -> (requests.items + requests.answered).firstOrNull { it.id == card.id }?.blocks

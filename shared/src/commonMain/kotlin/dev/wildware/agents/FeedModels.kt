@@ -296,6 +296,23 @@ data class UpdateView(
  * Where it sits: [updateId] is a reply on an update, [replyTo] a reply on a post, [requestId] talk
  * about a question, [taskId] a task's thread. With none of those it is a post: a card of its own.
  */
+/**
+ * A voice note's transcript an agent corrected. The message body holds the fixed words; [original] is
+ * what was first heard. [state] is "agent" until the owner acts, then "owner" once they edited it
+ * themselves (declining takes the fix away altogether).
+ */
+@Serializable
+data class TranscriptFixView(
+    val original: String,
+    val by: String? = null,
+    val byName: String? = null,
+    val at: Long = 0,
+    val state: String = "agent",
+) {
+    /** The owner has not answered yet: Decline and Edit are on offer. */
+    val open: Boolean get() = state == "agent"
+}
+
 @Serializable
 data class MessageView(
     val id: String,
@@ -324,6 +341,8 @@ data class MessageView(
     val replyFor: String? = null,
     /** On a person's quick reply: what they chose, `{ button, values? }`. */
     val replyValue: JsonObject? = null,
+    /** On a voice note an agent corrected: the original words and who changed them. Null when nobody did. */
+    val transcriptFix: TranscriptFixView? = null,
 ) {
     /** Said aloud and transcribed, not typed: drawn with a small mic. */
     val isVoice: Boolean get() = source == VoiceNote.Source

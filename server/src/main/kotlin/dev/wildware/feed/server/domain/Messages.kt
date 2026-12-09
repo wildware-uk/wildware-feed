@@ -1,6 +1,9 @@
 package dev.wildware.feed.server.domain
 
 import dev.wildware.feed.server.db.Ulid
+import dev.wildware.feed.server.db.Viewer
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import dev.wildware.feed.server.http.Wire
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
@@ -298,6 +301,111 @@ class Messages(private val feed: Feed) {
     }
 
     /**
+     * An agent fixes what a voice note's transcript got wrong (`fix_transcript`, migration 087). Only a
+     * live voice note a person wrote, that reached [agentId] (the rule agents read it by). The body
+     * becomes [text], so everyone who reads the body sees the fix; the transcript as first heard is kept
+     * once, and a second fix replaces the first. Nothing waits on the owner: no answer means accepted.
+     * Once the owner has edited it themselves, it is theirs and stays as they wrote it.
+     */
+    fun fixTranscript(messageId: String, agentId: String, text: String): MessageRow = feed.op {
+        val message = find(messageId)?.takeIf { it.deletedAt == null } ?: throw notFound("no such message: $messageId")
+        if (!feed.mayReadCard(agentId, CardRef("message", message.id))) throw notFound("no such message: $messageId")
+        if (message.source != VOICE || message.author != HUMAN) throw invalid("only a voice note can be fixed")
+        val clean = requiredText(text, "text", BODY_MAX)
+        val before = message.transcriptFix
+        if (before?.get("state")?.jsonPrimitive?.contentOrNull == FIX_OWNER) {
+            throw invalid("your owner edited this voice note themselves, so it stays as they wrote it")
+        }
+        val name = db.one("SELECT name FROM agents WHERE team_id = :team AND id = ?", agentId) { it.getString(1) } ?: throw notFound("no such agent: $agentId")
+        val original = before?.get("original")?.jsonPrimitive?.contentOrNull ?: message.body
+        val fix = buildJsonObject {
+            put("original", original)
+            put("by", agentId)
+            put("byName", name)
+            put("at", feed.now())
+            put("state", FIX_AGENT)
+        }
+        db.update("UPDATE messages SET body = ?, transcript_fix = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", clean, Wire.encode(fix), message.id)
+        fixed(message.id)
+    }
+
+    /**
+     * The owner declines an agent's fix ([edit] false): the transcript as first heard comes back and the
+     * fix is cleared. Or edits the words themselves ([edit] true, [text] given): they become the body, marked
+     * as the owner's. Either way the agent that fixed it hears of it in a line only it reaches. [person]
+     * must be who spoke the note, or an owner or admin.
+     */
+    fun answerFix(messageId: String, person: People.Person, edit: Boolean, text: String? = null): MessageRow = feed.op {
+        val message = find(messageId)?.takeIf { it.deletedAt == null } ?: throw notFound("no such message: $messageId")
+        feed.access.requirePost(message.projectId) { notFound("no such message: $messageId") }
+        if (person.role.rank < People.Role.ADMIN.rank && message.userId != person.id) {
+            throw forbidden("only who spoke a voice note, or an owner or an admin, can answer a fix to it")
+        }
+        val fix = message.transcriptFix?.takeIf { it["state"]?.jsonPrimitive?.contentOrNull == FIX_AGENT }
+            ?: throw conflict("that voice note has no fix waiting for an answer")
+        val original = fix["original"]!!.jsonPrimitive.content
+        val agentId = fix["by"]!!.jsonPrimitive.content
+        if (edit) {
+            val clean = requiredText(text.orEmpty(), "text", BODY_MAX)
+            val mine = buildJsonObject {
+                for ((k, v) in fix) put(k, v)
+                put("state", FIX_OWNER)
+                put("at", feed.now())
+            }
+            db.update("UPDATE messages SET body = ?, transcript_fix = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", clean, Wire.encode(mine), message.id)
+        } else {
+            db.update("UPDATE messages SET body = ?, transcript_fix = NULL WHERE team_id = :team AND id = ? AND deleted_at IS NULL", original, message.id)
+        }
+        val saved = fixed(message.id)
+        fixLine(saved, person, agentId, edit)
+        saved
+    }
+
+    /** Tells apps (message.updated) that the message's words changed, and hands back the row. */
+    private fun fixed(messageId: String): MessageRow {
+        val saved = find(messageId)!!
+        feed.publish("message.updated", buildJsonObject {
+            put("messageId", saved.id)
+            put("projectId", saved.projectId)
+            put("author", saved.author)
+            threadKeys(saved)
+        })
+        return saved
+    }
+
+    /**
+     * The line in the thread that tells the agent its fix was declined or replaced. It names only that
+     * agent, as the lines about assigned work do ([STATUS_LINE]), so nobody else hears it, and it rings no bell.
+     */
+    private fun fixLine(message: MessageRow, person: People.Person, agentId: String, edit: Boolean) {
+        val name = db.one("SELECT name FROM agents WHERE team_id = :team AND id = ? AND revoked_at IS NULL", agentId) { it.getString(1) } ?: return
+        val thread = Subscriptions.threadOf(message) ?: return
+        fun cut(s: String) = Assignees.quiet(if (s.length > LINE_QUOTE) s.take(LINE_QUOTE - 1) + "…" else s)
+        val body = if (edit) {
+            "edited the words of a voice note you fixed\n\n@$name: your owner wrote their own text, so it stays as they wrote it. " +
+                "It now reads: \"${cut(message.body)}\" (message ${message.id}). Carry on from that."
+        } else {
+            "declined the fix to a voice note\n\n@$name: your owner declined your fix, so the voice note is back to what was heard: " +
+                "\"${cut(message.body)}\" (message ${message.id}). Carry on from that, or ask them if it is unclear."
+        }
+        runCatching {
+            Viewer.system {
+                post(
+                    Post(
+                        author = HUMAN,
+                        body = body,
+                        updateId = if (thread.kind == "update") thread.id else null,
+                        replyTo = if (thread.kind == "message") thread.id else null,
+                        requestId = if (thread.kind == "request") thread.id else null,
+                        userId = person.id,
+                        statusLine = true,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
      * Delete, for real (docs/DELETES.md): its words and everything on it are wiped ([Wipe]), and only
      * a tombstone row stays. An agent may unsend only its own; a person their own, and an owner or admin
      * anything ([person] null: the founder, as the one owner always could). A feed post takes its
@@ -542,6 +650,11 @@ class Messages(private val feed: Feed) {
         /** A voice note (migration 065): said aloud and transcribed on the phone, then sent as said. */
         const val VOICE = "voice"
 
+        /** Whose words a fixed voice note's body holds (migration 087): an agent's fix, or what the owner wrote. */
+        const val FIX_AGENT = "agent"
+        const val FIX_OWNER = "owner"
+        private const val LINE_QUOTE = 600
+
         /** A line the server writes in a card's thread when its assignees change (migration 074). */
         const val ASSIGNMENT = "assignment"
 
@@ -568,8 +681,8 @@ class Messages(private val feed: Feed) {
 
         /** The line agents read under a voice note's words. People never see it, and it is never stored. */
         const val VOICE_HINT =
-            "(Transcribed from a voice note, so it may contain mistakes. Before you act, start your reply with what you understood, " +
-                "in plain words (\"Here's what I heard: …\"), and ask if something is unclear.)"
+            "(Transcribed from a voice note, so it may contain mistakes. If the words are wrong, fix them with fix_transcript " +
+                "(message_id, text), then act. Ask your owner only if something is truly unclear.)"
 
         /** [body] as an agent reads it: a voice note's words with [VOICE_HINT] under them; anything else as it is. */
         fun forAgents(body: String, source: String?): String = if (source == VOICE) "$body\n\n$VOICE_HINT" else body

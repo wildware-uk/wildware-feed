@@ -431,6 +431,13 @@ fun ToolRegistry.registerFeedTools(app: App) {
         })
     }
 
+    register("fix_transcript") { call ->
+        val message = app.feed.messages.fixTranscript(call.text("message_id")!!, call.agent.id, call.text("text")!!)
+        ToolResult.ok("Fixed. The voice note now reads as you wrote it, and your owner can decline or edit it. Carry on: nothing waits on them.", buildJsonObject {
+            put("message", FeedViews.message(message))
+        })
+    }
+
     register("delete_update") { call ->
         val update = app.feed.updates.delete(call.text("update_id")!!, call.agent.id)
         ToolResult.ok("Deleted. The update is gone from your owner’s screen.", buildJsonObject {

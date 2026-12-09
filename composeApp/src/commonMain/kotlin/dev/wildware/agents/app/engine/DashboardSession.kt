@@ -1301,6 +1301,8 @@ class DashboardSession(
             is FeedEvent.CheckBlockItem -> dashboard.checkBlockItem(CardRef(event.cardKind, event.cardId), event.blockId, event.itemId, event.done)
             is FeedEvent.ClearStatus -> dashboard.clearThreadStatus(CardRef(event.cardKind, event.cardId), event.agentId)
             is FeedEvent.VoteBlock -> dashboard.voteBlock(CardRef(event.cardKind, event.cardId), event.blockId, event.options, mutableTeam.value.me?.id)
+            is FeedEvent.DeclineFix -> dashboard.answerTranscriptFix(event.messageId, null)
+            is FeedEvent.EditFix -> dashboard.answerTranscriptFix(event.messageId, event.text)
             is FeedEvent.QuickReply -> dashboard.quickReply(event.messageId, event.button, event.values, event.sendKey, event.sent)
             is FeedEvent.SendReply -> cardRef(event.threadId)?.let {
                 actions.reply(it, event.text.ifBlank { null }, answers = event.answers, files = event.files.map(::upload), voice = event.voice)

@@ -82,6 +82,9 @@ class MessageRow(val json: JsonObject) {
     /** On a person's quick reply: what they chose, `{ button, values? }`. */
     val replyValue get() = json["replyValue"] as? kotlinx.serialization.json.JsonObject
 
+    /** A voice note an agent fixed (migration 087): `{ original, by, byName, at, state }`, state "agent" or "owner". */
+    val transcriptFix get() = json["transcriptFix"] as? kotlinx.serialization.json.JsonObject
+
     /** The person who wrote it (migration 055), or null for an agent. */
     val userId: String? get() = json.text("userId") ?: People.FOUNDER.takeIf { author == "human" }
 

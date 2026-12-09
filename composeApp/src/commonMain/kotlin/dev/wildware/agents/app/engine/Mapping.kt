@@ -337,6 +337,7 @@ internal class FeedMapper(
             blocks = post.blocks.cardBlocks(CardKinds.Message, id),
             secrets = post.secrets.shared(CardKinds.Message, id),
             quickReplies = post.message.replies?.quick(id),
+            transcriptFix = post.message.transcriptFix?.fix(id),
             statuses = liveStatuses(statuses, agents),
                 handler = handlerOf(responder, agents, handOver = true),
         ) }
@@ -499,6 +500,7 @@ internal class FeedMapper(
                 blocks = line.blocks.cardBlocks(CardKinds.Message, line.message.id),
                 secrets = line.secrets.shared(CardKinds.Message, line.message.id),
                 quickReplies = line.message.replies?.quick(line.message.id),
+                transcriptFix = line.message.transcriptFix?.fix(line.message.id),
             )
         }
     }
@@ -567,6 +569,10 @@ internal class FeedMapper(
     /** The secrets an agent attached to a card, as chips. */
     private fun List<SharedSecretView>.shared(kind: String, cardId: String): List<SharedSecret> =
         map { SharedSecret(kind, cardId, it.name, it.available) }
+
+    /** An agent's fix to the voice note [id]'s words, as the screen draws it. */
+    private fun dev.wildware.agents.TranscriptFixView.fix(id: String): dev.wildware.agents.app.feed.TranscriptFix =
+        dev.wildware.agents.app.feed.TranscriptFix(id, original, byName ?: "An agent", byOwner = state == "owner")
 
     /** Quick replies on message [id], with who you are, so the screen knows your answer. */
     private fun dev.wildware.agents.QuickRepliesView.quick(id: String): dev.wildware.agents.app.feed.QuickReplies {

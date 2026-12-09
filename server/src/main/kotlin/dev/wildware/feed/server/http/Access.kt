@@ -50,6 +50,8 @@ object Access {
         "DELETE /api/messages/{id}" to M, // your own; anyone's for an admin (Messages.delete)
         "PATCH /api/messages/{id}" to M, // your own only, whatever your role (Messages.edit)
         "POST /api/messages/{id}/reactions" to M,
+        "POST /api/messages/{id}/transcript/decline" to M, // an agent's fix to a voice note: its speaker, or an admin (migration 087)
+        "POST /api/messages/{id}/transcript/edit" to M,
         "POST /api/messages/{id}/reply" to M, // a quick reply: one answer per person (migration 081)
         "POST /api/media" to M,
         "POST /api/media/uploads" to M, // a large file straight to the bucket (migration 085)
