@@ -33,7 +33,7 @@ jobs:
 
   compose-desktop:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -48,8 +48,9 @@ jobs:
       - name: Build the desktop app
         timeout-minutes: 10
         run: ./gradlew :composeApp:desktopJar
+      # Takes about 19.5 minutes now; 20 cut it off.
       - name: Draw the screenshots
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: ./gradlew :composeApp:desktopTest
       - if: always()
         uses: actions/upload-artifact@v4
