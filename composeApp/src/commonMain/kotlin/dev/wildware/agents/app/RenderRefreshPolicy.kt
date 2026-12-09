@@ -15,9 +15,14 @@ package dev.wildware.agents.app
  * - it was built while the app was in the background and stayed there [backgroundBuildMs] or more
  *   (iOS can start the app in the background for a push, a fetch or a prewarm). The wait is there
  *   because a normal launch may count as "background" for a moment before its window comes up;
- * - it drew anything while the app was in the background;
+ * - it drew while the app was in the background, [backgroundDrawMs] or more after the app left. A
+ *   draw soon after leaving is iOS taking the app-switcher picture, which is harmless, and a
+ *   rebuild then would lose the open thread on every quick switch between apps;
  * - the app was away [awayThresholdMs] or more. The oldest rule, kept as a backstop for whatever
  *   the first two miss.
+ *
+ * The first two stay until a new screen is built, so a rebuild skipped once (a picker was open) is
+ * asked for again next time. A long trip away is used up when the app comes back, rebuilt or not.
  *
  * The cost is what only the screen holds: the open channel, thread and scroll position. Words typed
  * but not sent, the sign-in and the outbox all survive.
@@ -28,7 +33,11 @@ package dev.wildware.agents.app
 class RenderRefreshPolicy(
     private val awayThresholdMs: Long = DefaultAwayThresholdMs,
     private val backgroundBuildMs: Long = DefaultBackgroundBuildMs,
+    private val backgroundDrawMs: Long = DefaultBackgroundDrawMs,
 ) {
+    /** Why the screen should be rebuilt. */
+    enum class Reason { DrewInBackground, BuiltInBackground, LongAway }
+
     private var leftAtMs: Long? = null
     private var builtInBackgroundAtMs: Long? = null
     private var drewInBackground = false
@@ -39,9 +48,16 @@ class RenderRefreshPolicy(
         drewInBackground = false
     }
 
-    /** The screen drew a frame. Drawing while [inBackground] may have left its letters blank. */
-    fun drew(inBackground: Boolean) {
-        if (inBackground) drewInBackground = true
+    /**
+     * The screen drew a frame at [nowMs]. Counts only while [inBackground], after the app really left
+     * ([left]), and [backgroundDrawMs] or more after that. True the first time a draw counts.
+     */
+    fun drew(nowMs: Long, inBackground: Boolean): Boolean {
+        if (!inBackground || drewInBackground) return false
+        val left = leftAtMs ?: return false
+        if (nowMs - left < backgroundDrawMs) return false
+        drewInBackground = true
+        return true
     }
 
     /** The app went to the background at [nowMs]. */
@@ -49,18 +65,18 @@ class RenderRefreshPolicy(
         leftAtMs = nowMs
     }
 
-    /**
-     * The app is back on screen at [nowMs]. True means rebuild the screen. Answers once: everything
-     * it knew is used up, even if the shell decides not to rebuild this time.
-     */
-    fun returned(nowMs: Long): Boolean {
-        val longAway = leftAtMs?.let { nowMs - it >= awayThresholdMs } ?: false
-        val builtInBackground = builtInBackgroundAtMs?.let { nowMs - it >= backgroundBuildMs } ?: false
-        val rebuild = longAway || builtInBackground || drewInBackground
+    /** The app is back on screen at [nowMs]. A reason means rebuild the screen; null means keep it. */
+    fun returned(nowMs: Long): Reason? {
+        val away = leftAtMs?.let { nowMs - it }
         leftAtMs = null
-        builtInBackgroundAtMs = null
-        drewInBackground = false
-        return rebuild
+        // Came to the front in time: a normal launch, and the screen is fine.
+        builtInBackgroundAtMs?.let { if (nowMs - it < backgroundBuildMs) builtInBackgroundAtMs = null }
+        return when {
+            drewInBackground -> Reason.DrewInBackground
+            builtInBackgroundAtMs != null -> Reason.BuiltInBackground
+            away != null && away >= awayThresholdMs -> Reason.LongAway
+            else -> null
+        }
     }
 
     companion object {
@@ -69,5 +85,8 @@ class RenderRefreshPolicy(
 
         /** Five seconds: far longer than a normal launch takes to come to the front. */
         const val DefaultBackgroundBuildMs: Long = 5 * 1000L
+
+        /** A minute: well past the app-switcher picture iOS takes as the app leaves. */
+        const val DefaultBackgroundDrawMs: Long = 60 * 1000L
     }
 }

@@ -16,65 +16,97 @@ class RenderRefreshTest {
     fun aQuickTripAwayKeepsTheScreen() {
         val policy = RenderRefreshPolicy()
         policy.left(start)
-        assertFalse(policy.returned(start + threshold - 1))
+        assertNull(policy.returned(start + threshold - 1))
     }
 
     @Test
     fun aLongTripAwayRebuildsTheScreenOnce() {
         val policy = RenderRefreshPolicy()
         policy.left(start)
-        assertTrue(policy.returned(start + threshold))
-        assertFalse(policy.returned(start + 2 * threshold))
+        assertEquals(RenderRefreshPolicy.Reason.LongAway, policy.returned(start + threshold))
+        assertNull(policy.returned(start + 2 * threshold), "used up even if the rebuild was skipped")
     }
 
     @Test
     fun comingBackWithoutHavingLeftNeverRebuilds() {
-        assertFalse(RenderRefreshPolicy().returned(start))
+        assertNull(RenderRefreshPolicy().returned(start))
     }
 
     private val backgroundBuild = RenderRefreshPolicy.DefaultBackgroundBuildMs
+    private val backgroundDraw = RenderRefreshPolicy.DefaultBackgroundDrawMs
 
     @Test
     fun aScreenBuiltInTheBackgroundIsRebuiltTheFirstTimeTheAppComesForward() {
         val policy = RenderRefreshPolicy()
         policy.screenBuilt(start, inBackground = true)
-        assertTrue(policy.returned(start + backgroundBuild), "no trip away is needed")
-        assertFalse(policy.returned(start + 2 * backgroundBuild), "once")
+        assertEquals(RenderRefreshPolicy.Reason.BuiltInBackground, policy.returned(start + backgroundBuild), "no trip away is needed")
+        assertEquals(RenderRefreshPolicy.Reason.BuiltInBackground, policy.returned(start + 2 * backgroundBuild), "a skipped rebuild is asked for again")
+        policy.screenBuilt(start + 2 * backgroundBuild, inBackground = false)
+        assertNull(policy.returned(start + 3 * backgroundBuild), "until a new screen is built")
     }
 
     @Test
     fun aLaunchThatComesForwardAtOnceKeepsItsScreen() {
         val policy = RenderRefreshPolicy()
         policy.screenBuilt(start, inBackground = true)
-        assertFalse(policy.returned(start + backgroundBuild - 1))
+        assertNull(policy.returned(start + backgroundBuild - 1))
+        policy.left(start + backgroundBuild)
+        assertNull(policy.returned(start + 2 * backgroundBuild), "and keeps it on later quick trips")
+    }
+
+    @Test
+    fun aBackgroundLaunchThatDrewAndCameForwardAtOnceKeepsItsScreen() {
+        val policy = RenderRefreshPolicy()
+        policy.screenBuilt(start, inBackground = true)
+        assertFalse(policy.drew(start, inBackground = true), "a launch has not left, so its draws don't count")
+        assertNull(policy.returned(start + backgroundBuild - 1))
     }
 
     @Test
     fun aScreenBuiltInFrontIsKept() {
         val policy = RenderRefreshPolicy()
         policy.screenBuilt(start, inBackground = false)
-        policy.drew(inBackground = false)
-        assertFalse(policy.returned(start + backgroundBuild))
+        policy.drew(start, inBackground = false)
+        assertNull(policy.returned(start + backgroundBuild))
     }
 
     @Test
-    fun aScreenThatDrewInTheBackgroundIsRebuiltEvenAfterAQuickTrip() {
+    fun aDrawSoonAfterLeavingKeepsTheScreen() {
         val policy = RenderRefreshPolicy()
         policy.screenBuilt(start, inBackground = false)
         policy.left(start)
-        policy.drew(inBackground = true)
-        policy.drew(inBackground = false)
-        assertTrue(policy.returned(start + 1))
-        assertFalse(policy.returned(start + 2), "once")
+        assertFalse(policy.drew(start + backgroundDraw - 1, inBackground = true), "the app-switcher picture")
+        assertNull(policy.returned(start + backgroundDraw))
+    }
+
+    @Test
+    fun aDrawLongAfterLeavingRebuildsTheScreenUntilANewOneIsBuilt() {
+        val policy = RenderRefreshPolicy()
+        policy.screenBuilt(start, inBackground = false)
+        policy.left(start)
+        assertTrue(policy.drew(start + backgroundDraw, inBackground = true))
+        assertFalse(policy.drew(start + backgroundDraw + 1, inBackground = true), "counted once")
+        assertEquals(RenderRefreshPolicy.Reason.DrewInBackground, policy.returned(start + backgroundDraw + 2))
+        assertEquals(RenderRefreshPolicy.Reason.DrewInBackground, policy.returned(start + backgroundDraw + 3), "a skipped rebuild is asked for again")
+        policy.screenBuilt(start + backgroundDraw + 4, inBackground = false)
+        assertNull(policy.returned(start + backgroundDraw + 5))
+    }
+
+    @Test
+    fun aDrawInFrontAfterALongTripDoesNotCount() {
+        val policy = RenderRefreshPolicy()
+        policy.left(start)
+        assertFalse(policy.drew(start + backgroundDraw, inBackground = false), "coming back draws before the app is active")
     }
 
     @Test
     fun aNewScreenForgetsWhatTheOldOneDid() {
         val policy = RenderRefreshPolicy()
         policy.screenBuilt(start, inBackground = true)
-        policy.drew(inBackground = true)
-        policy.screenBuilt(start + 1, inBackground = false)
-        assertFalse(policy.returned(start + backgroundBuild + 1))
+        policy.left(start)
+        policy.drew(start + backgroundDraw, inBackground = true)
+        policy.screenBuilt(start + backgroundDraw, inBackground = false)
+        assertNull(policy.returned(start + backgroundDraw + 1))
     }
 
     @Test

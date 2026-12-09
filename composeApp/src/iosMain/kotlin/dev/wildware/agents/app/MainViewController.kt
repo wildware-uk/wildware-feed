@@ -55,9 +55,15 @@ fun MainViewController(
         // One safe area for the app's life. The keyboard moves its bottom every frame while it
         // slides; only the padding that reads it moves, nothing redraws.
         val safeArea = rememberSystemSafeArea()
-        // Tells RenderRefreshPolicy whenever the screen draws, so a frame drawn in the background
-        // gets the screen rebuilt on the way back.
-        Box(Modifier.fillMaxSize().drawWithContent { renderRefreshDrew(); drawContent() }, propagateMinConstraints = true) {
+        // Tells RenderRefreshPolicy whenever the screen draws, so a frame drawn long into a trip in the
+        // background gets the screen rebuilt on the way back. Reading the redraw count makes each
+        // return from the background draw the whole screen afresh.
+        val root = Modifier.fillMaxSize().drawWithContent {
+            BackgroundDrawPause.redraws.intValue
+            renderRefreshDrew()
+            drawContent()
+        }
+        Box(root, propagateMinConstraints = true) {
             if (sample) AgentsPreview(safeArea = safeArea) else AgentsApp(platform, safeArea = safeArea, navigator = navigator, onClose = ::renderRefreshScreenOpened)
         }
     }

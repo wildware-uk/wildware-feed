@@ -1,5 +1,6 @@
 package dev.wildware.agents.app
 
+import dev.wildware.agents.app.crash.CrashReporting
 import dev.wildware.agents.app.feed.AppNavigator
 import org.jetbrains.skia.Graphics
 import platform.Foundation.NSDate
@@ -17,6 +18,9 @@ import platform.UIKit.UIApplicationWillEnterForegroundNotification
  * each frame it draws, with whether the app was in the background then. `AgentsApp.swift` calls the
  * rest when the app goes to the background and becomes active again, and rebuilds the screen when
  * [renderRefreshOnReturn] says so, calling [renderRefreshRebuilding] just before it does.
+ *
+ * Each draw that counts and each rebuild, with its reason, leaves a note in crash reports (category
+ * "render"), so real use shows how often each happens.
  */
 
 private val renderRefresh = RenderRefreshPolicy()
@@ -66,8 +70,13 @@ internal fun renderRefreshScreenBuilt() {
     renderRefresh.screenBuilt(nowMs(), appInBackground())
 }
 
-/** The screen is drawing a frame (Compose draws on the main thread). */
-internal fun renderRefreshDrew() = renderRefresh.drew(appInBackground())
+private fun note(message: String) = CrashReporting.note("render", message)
+
+/** The screen is drawing a frame (Compose draws on the main thread). Cheap when the app is in front. */
+internal fun renderRefreshDrew() {
+    if (!appInBackground()) return
+    if (renderRefresh.drew(nowMs(), inBackground = true)) note("the screen drew in the background")
+}
 
 /** The app went to the background. */
 fun renderRefreshLeft(navigator: AppNavigator) {
@@ -75,8 +84,16 @@ fun renderRefreshLeft(navigator: AppNavigator) {
     navigator.newTrip()
 }
 
+/** Why the screen is being rebuilt, from [renderRefreshOnReturn] to [renderRefreshRebuilding]. */
+private var rebuildReason: RenderRefreshPolicy.Reason? = null
+
 /** The app is active again. True means the shell should rebuild the screen now. */
-fun renderRefreshOnReturn(): Boolean = renderRefresh.returned(nowMs())
+fun renderRefreshOnReturn(): Boolean {
+    val reason = renderRefresh.returned(nowMs())
+    rebuildReason = reason
+    if (reason != null) note("rebuild wanted: $reason")
+    return reason != null
+}
 
 /** Closes the live screen's model; set by each new screen ([renderRefreshScreenOpened]). */
 private var closeLiveScreen: (() -> Unit)? = null
@@ -93,6 +110,7 @@ internal fun renderRefreshScreenOpened(close: () -> Unit) {
  * of drawn letters is emptied too.
  */
 fun renderRefreshRebuilding(navigator: AppNavigator) {
+    note("screen rebuilt: $rebuildReason")
     navigator.nextGeneration()
     closeLiveScreen?.invoke()
     closeLiveScreen = null

@@ -58,8 +58,8 @@ struct RootView: View {
     /// works around a Compose for iOS bug (JetBrains CMP-5978) where every letter can draw blank. The
     /// main fix keeps the screen from drawing in the background at all (BackgroundDrawPause.kt); this
     /// is the safety net. The screen is rebuilt as the app comes to the front if it was built in the
-    /// background (a launch for a push or a fetch), drew anything there, or the app was away ten
-    /// minutes. When, and what it costs: RenderRefreshPolicy.kt.
+    /// background (a launch for a push or a fetch), drew there a minute or more after the app left,
+    /// or the app was away ten minutes. When, and what it costs: RenderRefreshPolicy.kt.
     @State private var composeGeneration = 0
 
     var body: some View {
@@ -73,7 +73,8 @@ struct RootView: View {
             // DidBecomeActive, not WillEnterForeground: Compose only starts a new screen's drawing if the
             // scene is no longer in the background when the screen joins the window.
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-                // Always ask, so the trip is used up even when the rebuild is skipped. It can say yes the
+                // Always ask, so a long trip is used up even when the rebuild is skipped. A screen built or
+                // drawn in the background is asked about again until it is rebuilt. It can say yes the
                 // first time the app is active, with no trip away, if the screen was built in the background.
                 let rebuild = IosRenderRefreshKt.renderRefreshOnReturn()
                 // A system screen (photo or file picker, share sheet) would outlive the rebuild and hand

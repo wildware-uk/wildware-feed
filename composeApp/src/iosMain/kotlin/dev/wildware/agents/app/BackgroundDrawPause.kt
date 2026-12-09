@@ -1,5 +1,6 @@
 package dev.wildware.agents.app
 
+import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlin.experimental.ExperimentalNativeApi
@@ -60,12 +61,19 @@ internal object BackgroundDrawPause {
         hidden = view
     }
 
-    /** The app is coming back: show the screen again, which makes Compose draw a fresh frame. */
+    /**
+     * Read by the screen's root as it draws, and bumped by [resume]: a change makes Compose draw the
+     * whole screen again, as showing the view alone may not.
+     */
+    val redraws = mutableIntStateOf(0)
+
+    /** The app is coming back: show the screen again and draw a fresh frame. */
     fun resume() {
         stillPicture?.removeFromSuperview()
         stillPicture = null
         hidden?.hidden = false
         hidden = null
+        redraws.intValue++
     }
 
     /**
