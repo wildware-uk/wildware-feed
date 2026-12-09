@@ -665,7 +665,7 @@ class Dashboard internal constructor(
 
     /**
      * Someone in the team changed: "people.updated" (a person joined, left, or changed their name or
-     * profile), "agent.profile" or "agent.renamed" (an agent's), or a resync. Each is the event's type.
+     * profile), "agent.profile" or "agent.renamed", "agent.created" or "agent.revoked" (an agent's), or a resync. Each is the event's type.
      */
     val memberChanges: SharedFlow<String> = mutableMemberChanges.asSharedFlow()
 
@@ -1322,7 +1322,7 @@ internal fun docChange(event: StreamEvent): DocChange? {
 }
 
 /** The live events that change who is in the team or what their profiles say. */
-internal val MemberEvents = setOf("people.updated", "member_groups.updated", "agent.profile", "agent.renamed", StreamEvent.Resync)
+internal val MemberEvents = setOf("people.updated", "member_groups.updated", "agent.profile", "agent.renamed", "agent.created", "agent.revoked", StreamEvent.Resync)
 
 internal val BoardEvents = setOf(
     "update.created", "update.updated", "update.deleted", "message.created", "message.updated", "message.deleted",

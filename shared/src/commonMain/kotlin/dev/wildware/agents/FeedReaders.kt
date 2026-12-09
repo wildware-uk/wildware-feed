@@ -814,7 +814,7 @@ internal class PresenceReader(
     var agents: List<LiveAgentView> = emptyList(); private set
     var names: Map<String, String> = emptyMap(); private set
 
-    override val watched = setOf("agent.presence", StreamEvent.Resync)
+    override val watched = setOf("agent.presence", "agent.created", "agent.revoked", StreamEvent.Resync)
 
     override suspend fun load(replace: Boolean) = apply(client.liveAgents())
 

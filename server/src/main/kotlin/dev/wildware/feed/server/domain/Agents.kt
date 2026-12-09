@@ -5,6 +5,8 @@ import dev.wildware.feed.server.db.Database
 import dev.wildware.feed.server.db.Tenant
 import dev.wildware.feed.server.db.Ulid
 import dev.wildware.feed.server.db.longOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** Agents and their bearer tokens (spec/01-config-and-auth.md §7). */
 class Agents(private val db: Database, private val tokenSecret: String, private val clock: () -> Long = System::currentTimeMillis) {
@@ -22,6 +24,9 @@ class Agents(private val db: Database, private val tokenSecret: String, private 
     /** Refuses one more agent when the team's plan has no room ([Teams.checkAgent]); set by the app. */
     @Volatile var checkAgent: () -> Unit = {}
 
+    /** Told of each new agent once it is saved, so the app can tell the team's screens; set by the app. */
+    @Volatile var onCreated: (Agent) -> Unit = {}
+
     /** A new agent and its token. [createdBy] is the membership id of the person letting it in, if a person is. */
     fun mint(name: String, createdBy: String? = null): Pair<Agent, String> {
         val clean = checkName(name)
@@ -33,6 +38,7 @@ class Agents(private val db: Database, private val tokenSecret: String, private 
             "INSERT INTO agents (team_id, id, name, token_hash, created_at, created_by) VALUES (:team, ?, ?, ?, ?, ?)",
             agent.id, agent.name, Tokens.hash(token, tokenSecret), agent.createdAt, createdBy,
         )
+        onCreated(agent)
         return agent to token
     }
 
@@ -136,4 +142,10 @@ class Agents(private val db: Database, private val tokenSecret: String, private 
         rs.getString("id"), rs.getString("name"), rs.getLong("created_at"), rs.longOrNull("revoked_at"), rs.longOrNull("last_seen_at"),
         rs.getString("profile_role"), rs.getString("profile_description"), rs.getString("avatar_media_id"),
     )
+}
+
+/** The `agent.created` event's payload. */
+fun agentCreated(agentId: String, name: String): kotlinx.serialization.json.JsonObject = buildJsonObject {
+    put("agentId", agentId)
+    put("name", name)
 }

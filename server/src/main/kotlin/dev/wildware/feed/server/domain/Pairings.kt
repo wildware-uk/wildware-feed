@@ -123,6 +123,7 @@ class Pairings(
             ).also { if (it != 1) throw conflict("this pairing was already decided") }
         }
         check(decided == 1)
+        bus.publish("agent.created", agentCreated(agentId, chosen))
         return find(id)!!.also { bus.publish("pairing.updated", event(it)) }
     }
 
@@ -314,3 +315,4 @@ class Pairings(
         }
     }
 }
+

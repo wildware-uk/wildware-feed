@@ -1,6 +1,7 @@
 package dev.wildware.agents
 
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -423,6 +424,29 @@ class FeedEngineTest {
         advanceTimeBy(30_000)
         runCurrent()
         assertTrue(dashboard.online.value.isEmpty())
+    }
+
+    @Test
+    fun `a new or removed agent re-reads the agent list and tells the member lists`() = runTest {
+        val server = FakeDashboard(testScheduler)
+        val dashboard = started(server)
+        val seen = mutableListOf<String>()
+        val job = backgroundScope.launch { dashboard.memberChanges.collect { seen += it } }
+        runCurrent()
+        val reads = server.count("/api/snapshot/agents")
+
+        server.seq = 11
+        server.connections.single().event("agent.created", 11, payload("agentId" to "a9", "name" to "Fresh"))
+        runCurrent()
+        assertEquals(reads + 1, server.count("/api/snapshot/agents"))
+        assertEquals(listOf("agent.created"), seen)
+
+        server.seq = 12
+        server.connections.single().event("agent.revoked", 12, payload("agentId" to "a9"))
+        runCurrent()
+        assertEquals(reads + 2, server.count("/api/snapshot/agents"))
+        assertEquals(listOf("agent.created", "agent.revoked"), seen)
+        job.cancel()
     }
 
     @Test
