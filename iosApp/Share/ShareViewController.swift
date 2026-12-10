@@ -347,7 +347,8 @@ private enum SharedContent {
                     continuation.resume(returning: url.flatMap { PickedFile.read($0, name: name, typeIdentifier: type) })
                 }
             }
-            if let file { return file }
+            // Too big to send as itself: it goes as a JPEG, as it did before, rather than not at all.
+            if let file, file.refusal == nil { return file }
         }
         guard let item = try? await provider.loadItem(forTypeIdentifier: UTType.image.identifier) else { return nil }
         let image: UIImage?
@@ -376,7 +377,8 @@ private enum SharedContent {
                     })
                 }
             }
-            if let file { return file }
+            // Too big to send as itself: it goes as a JPEG, as it did before, rather than not at all.
+            if let file, file.refusal == nil { return file }
         }
         // Some apps hand over only where the file is.
         if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),

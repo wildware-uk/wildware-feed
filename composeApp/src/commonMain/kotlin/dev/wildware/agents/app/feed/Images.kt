@@ -115,6 +115,16 @@ fun AttachmentImage(
     )
 }
 
+/**
+ * A picture in a small tile, beside others: it stays still, and a GIF shows from its still copy
+ * rather than downloading itself. It plays where it is opened.
+ */
+@Composable
+fun StillPicture(attachment: Attachment, modifier: Modifier, contentScale: ContentScale = ContentScale.Crop) {
+    val still = remember(attachment) { attachment.still() }
+    AttachmentImage(still, modifier, contentScale, animate = false)
+}
+
 /** Where a member's picture is: the dashboard's small square of it. */
 fun avatarUrl(serverUrl: String, mediaId: String): String =
     serverUrl.trimEnd('/') + "/media/${mediaId.encodeURLPathPart()}/avatar"

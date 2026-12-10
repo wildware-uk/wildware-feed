@@ -829,7 +829,7 @@ internal class FeedMapper(
         val h = media.height
         // The dashboard's copies are one still frame, so a picture that can move shows as itself
         // and keeps a copy for where it stays still.
-        val moves = mayMove(media.mime, w) && "original" in media.variants
+        val moves = mayMove(media.mime, w, h, media.bytes) && "original" in media.variants
         val thumb = "thumb-1600" in media.variants
         val variant = if (thumb && !moves) "thumb-1600" else "original"
         val aspect = if (w != null && h != null && w > 0 && h > 0) (w.toFloat() / h).coerceIn(0.5f, 3f) else 16f / 9f
@@ -847,14 +847,20 @@ internal class FeedMapper(
     }
 
     /**
-     * Whether a picture of [mime] and [width] may move, so it is shown from its original: a GIF; or a
-     * WebP no wider than the feed's copy, which would gain nothing over the original. (A wider WebP
-     * shows its still copy: nothing says whether it moves, and most don't.)
+     * Whether a picture may move, so it is shown from its original: a GIF; or a WebP no wider than
+     * the feed's copy, which would gain nothing over the original. (A wider WebP shows its still
+     * copy: nothing says whether it moves, and most don't.) Only one small enough to play: up to
+     * [MaxMovingBytes], and [MaxMovingPixels] a frame, as the player takes no bigger. A bigger one,
+     * or one whose size isn't known, shows its still copy rather than a whole download of itself.
      */
-    internal fun mayMove(mime: String, width: Int?): Boolean = when (mime.substringBefore(';').trim().lowercase()) {
-        "image/gif" -> true
-        "image/webp" -> width != null && width in 1..1600
-        else -> false
+    internal fun mayMove(mime: String, width: Int?, height: Int?, bytes: Long): Boolean {
+        if (width == null || height == null || width <= 0 || height <= 0) return false
+        if (bytes !in 1..MaxMovingBytes || width.toLong() * height > MaxMovingPixels) return false
+        return when (mime.substringBefore(';').trim().lowercase()) {
+            "image/gif" -> true
+            "image/webp" -> width <= 1600
+            else -> false
+        }
     }
 
     /** An update with no title takes its first line as one, so every card has a headline. */
@@ -1107,3 +1113,9 @@ internal fun StreamStatus.toLink(): LinkStatus = when (this) {
 /** An ISO-8601 instant as milliseconds, or null when it isn't one. */
 @OptIn(ExperimentalTime::class)
 internal fun isoMillis(iso: String): Long? = runCatching { Instant.parse(iso).toEpochMilliseconds() }.getOrNull()
+
+/** The biggest moving picture shown as itself: a phone holds the whole file while it plays. */
+internal const val MaxMovingBytes = 8L * 1024 * 1024
+
+/** The most pixels a frame of a moving picture may have, as the player on iPhone and desktop allows. */
+internal const val MaxMovingPixels = 4_000_000L

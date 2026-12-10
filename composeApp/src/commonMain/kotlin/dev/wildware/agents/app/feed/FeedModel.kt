@@ -212,6 +212,9 @@ data class Attachment(
 
     /** Holds a placeholder rather than a picture or video: nothing to load, open or play. */
     val isPlaceholder: Boolean get() = isRemoved || notReady != null
+
+    /** This picture as a small tile shows it: a GIF from its still copy, everything else as it is. */
+    fun still(): Attachment = stillUrl?.let { copy(url = it) } ?: this
 }
 
 /** Why a picture or video has nothing to show yet, in the words its placeholder uses. */

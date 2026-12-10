@@ -659,7 +659,7 @@ fun QuestionCard(
                 },
             ) { i, m ->
                 val image = item.choices[i].image
-                if (image != null) AttachmentImage(image, m) else Box(m.background(colors.surfaceSunken))
+                if (image != null) StillPicture(image, m) else Box(m.background(colors.surfaceSunken))
             }
         }
         if (!item.hasPictures) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

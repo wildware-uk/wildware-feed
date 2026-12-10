@@ -597,8 +597,8 @@ class MappingTest {
 
     @Test
     fun aGifShowsFromItsOriginalSoItCanPlay() {
-        fun media(id: String, mime: String, width: Int, variants: List<String> = listOf("original", "thumb-640", "thumb-1600")) =
-            MediaView(id = id, kind = "image", status = "ready", variants = variants, bytes = 2048, mime = mime, width = width, height = 300)
+        fun media(id: String, mime: String, width: Int?, variants: List<String> = listOf("original", "thumb-640", "thumb-1600"), height: Int = 300, bytes: Long = 2048) =
+            MediaView(id = id, kind = "image", status = "ready", variants = variants, bytes = bytes, mime = mime, width = width, height = height)
         val shown = listOf(
             media("gif", "image/gif", 400),
             media("small-webp", "image/webp", 400),
@@ -606,6 +606,13 @@ class MappingTest {
             media("png", "image/png", 400),
             // A dashboard with no thumbnail maker: the original is its own still.
             media("bare-gif", "image/gif", 400, variants = listOf("original")),
+        )
+        // Too big to play: a phone would hold the whole file, or more pixels than the player takes.
+        // The still copy shows instead, so the file is never downloaded.
+        val tooBig = listOf(
+            media("heavy-gif", "image/gif", 400, bytes = 9L * 1024 * 1024),
+            media("wide-gif", "image/gif", 2100, height = 2000),
+            media("unmeasured-gif", "image/gif", null),
         )
         val card = update("u1", noon, "T", "B").let { it.copy(update = it.update.copy(media = shown)) }
         val tiles = (mapper.map(feed(listOf(card)), listOf(mega), emptyList(), emptyList(), null).sections.single().items.single() as FeedItem.Update).attachments
@@ -622,6 +629,12 @@ class MappingTest {
         )
         // A doc shows the same picture the same way.
         assertEquals("https://dash.test/media/gif/original", mapper.docMedia(shown[0]).tile?.url)
+        // A GIF too big to play shows its copy, and has no other still: it is one.
+        tooBig.forEach { media ->
+            val tile = mapper.docMedia(media).tile!!
+            assertEquals("https://dash.test/media/${media.id}/thumb-1600", tile.url, media.id)
+            assertEquals(null, tile.stillUrl, media.id)
+        }
     }
 
     @Test

@@ -524,7 +524,7 @@ private fun LogoPicker(ui: FeedUi, project: Project, slug: String) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 choices.forEachIndexed { i, choice ->
                     val picked = choice.mediaId == project.logoMediaId
-                    AttachmentImage(
+                    StillPicture(
                         choice.image,
                         Modifier
                             .size(48.dp)

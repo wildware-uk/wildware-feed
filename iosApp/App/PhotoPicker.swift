@@ -54,10 +54,13 @@ final class PhotoPicker: NSObject, FilePicker, PHPickerViewControllerDelegate {
     }
 
     /// The picture's own file, as [type], kept under [name] while the picker's copy still exists.
+    /// Nil for one too big to send as itself, which then goes as a JPEG.
     private static func file(from provider: NSItemProvider, type: String, name: String) async -> PendingFile? {
-        await withCheckedContinuation { continuation in
+        let most = Int(Attachable.shared.maxBytes(mimeType: Attachable.shared.typeOf(name: name)))
+        return await withCheckedContinuation { continuation in
             _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
-                continuation.resume(returning: url.flatMap { KeptFile.pending($0, name: name) })
+                let size = url.flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize } ?? 0
+                continuation.resume(returning: size > most ? nil : url.flatMap { KeptFile.pending($0, name: name) })
             }
         }
     }

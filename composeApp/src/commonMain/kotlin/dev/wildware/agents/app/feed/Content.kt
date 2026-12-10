@@ -584,7 +584,7 @@ private fun GridTile(images: List<Attachment>, index: Int, modifier: Modifier, s
         when {
             video != null && inline -> InlineVideo(video, Modifier.fillMaxSize())
             video != null -> VideoFace(image, Modifier.fillMaxSize(), small = true)
-            else -> GridPicture(image)
+            else -> StillPicture(image, Modifier.fillMaxSize())
         }
         // The "+N more" tile stands for the rest: it opens them, and saves none.
         if (!inline && more == 0) image.saveable?.let { SaveMediaButton(it, Modifier.align(Alignment.TopEnd), small = true) }
@@ -596,17 +596,6 @@ private fun GridTile(images: List<Attachment>, index: Int, modifier: Modifier, s
     }
 }
 
-/** A picture in a grid of several: a GIF stays still here, from its still copy, and plays in the viewer. */
-@Composable
-private fun GridPicture(image: Attachment) {
-    val still = image.stillUrl
-    if (still == null) {
-        AttachmentImage(image, Modifier.fillMaxSize())
-        return
-    }
-    val shown = remember(image) { image.copy(url = still) }
-    AttachmentImage(shown, Modifier.fillMaxSize(), animate = false)
-}
 
 @Composable
 internal fun SceneArt(scene: Scene, modifier: Modifier) {
