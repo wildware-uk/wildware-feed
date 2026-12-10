@@ -825,9 +825,13 @@ internal class FeedMapper(
     private fun List<dev.wildware.agents.EmbedView>.embeds() = map { dev.wildware.agents.app.feed.Embed(dev.wildware.agents.EmbedLook.resolve(it), serverUrl) }
 
     private fun image(media: MediaView): Attachment {
-        val variant = if ("thumb-1600" in media.variants) "thumb-1600" else "original"
         val w = media.width
         val h = media.height
+        // The dashboard's copies are one still frame, so a picture that can move shows as itself
+        // and keeps a copy for where it stays still.
+        val moves = mayMove(media.mime, w) && "original" in media.variants
+        val thumb = "thumb-1600" in media.variants
+        val variant = if (thumb && !moves) "thumb-1600" else "original"
         val aspect = if (w != null && h != null && w > 0 && h > 0) (w.toFloat() / h).coerceIn(0.5f, 3f) else 16f / 9f
         return Attachment(
             title = media.filename ?: "Image",
@@ -836,9 +840,21 @@ internal class FeedMapper(
             url = serverUrl.trimEnd('/') + "/" + media.path(variant),
             original = original(media),
             fullUrl = if ("original" in media.variants) url(media, "original") else null,
+            stillUrl = if (moves) url(media, if (thumb) "thumb-1600" else "original") else null,
             width = w?.takeIf { it > 0 },
             height = h?.takeIf { it > 0 },
         )
+    }
+
+    /**
+     * Whether a picture of [mime] and [width] may move, so it is shown from its original: a GIF; or a
+     * WebP no wider than the feed's copy, which would gain nothing over the original. (A wider WebP
+     * shows its still copy: nothing says whether it moves, and most don't.)
+     */
+    internal fun mayMove(mime: String, width: Int?): Boolean = when (mime.substringBefore(';').trim().lowercase()) {
+        "image/gif" -> true
+        "image/webp" -> width != null && width in 1..1600
+        else -> false
     }
 
     /** An update with no title takes its first line as one, so every card has a headline. */

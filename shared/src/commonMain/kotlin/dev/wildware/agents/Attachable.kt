@@ -101,6 +101,21 @@ object Attachable {
     /** A file the dashboard only offers to download. */
     private const val Download = "application/octet-stream"
 
+    /** A picture that goes up as its own bytes: [typeIdentifier] is the iPhone's name for its kind. */
+    data class KeptPicture(val typeIdentifier: String, val mimeType: String, val fileExtension: String)
+
+    /** Pictures that can move. Turned into a JPEG, as other photos are, they would freeze on their first frame. */
+    private val MovingPictures = listOf(
+        KeptPicture("com.compuserve.gif", "image/gif", "gif"),
+        KeptPicture("org.webmproject.webp", "image/webp", "webp"),
+    )
+
+    /**
+     * Of the kinds a picture from the iPhone's photo picker or share sheet comes in (its type
+     * identifiers), the one to send as it is, or null to send it as a JPEG.
+     */
+    fun keptPicture(typeIdentifiers: List<String>): KeptPicture? = MovingPictures.firstOrNull { it.typeIdentifier in typeIdentifiers }
+
     /**
      * Control, zero-width and text-direction characters, which the dashboard refuses in a name
      * (they can make `exe` read as `pdf`): Unicode's control and format characters.

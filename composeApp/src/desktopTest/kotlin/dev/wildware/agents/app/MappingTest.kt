@@ -596,6 +596,35 @@ class MappingTest {
     }
 
     @Test
+    fun aGifShowsFromItsOriginalSoItCanPlay() {
+        fun media(id: String, mime: String, width: Int, variants: List<String> = listOf("original", "thumb-640", "thumb-1600")) =
+            MediaView(id = id, kind = "image", status = "ready", variants = variants, bytes = 2048, mime = mime, width = width, height = 300)
+        val shown = listOf(
+            media("gif", "image/gif", 400),
+            media("small-webp", "image/webp", 400),
+            media("big-webp", "image/webp", 3000),
+            media("png", "image/png", 400),
+            // A dashboard with no thumbnail maker: the original is its own still.
+            media("bare-gif", "image/gif", 400, variants = listOf("original")),
+        )
+        val card = update("u1", noon, "T", "B").let { it.copy(update = it.update.copy(media = shown)) }
+        val tiles = (mapper.map(feed(listOf(card)), listOf(mega), emptyList(), emptyList(), null).sections.single().items.single() as FeedItem.Update).attachments
+
+        // The dashboard's copies are one still frame: a picture that can move is shown from its original.
+        assertEquals(
+            listOf("gif/original", "small-webp/original", "big-webp/thumb-1600", "png/thumb-1600", "bare-gif/original").map { "https://dash.test/media/$it" },
+            tiles.map { it.url },
+        )
+        // Its copy is kept for where it stays still; a picture that can't move needs none.
+        assertEquals(
+            listOf("gif/thumb-1600", "small-webp/thumb-1600", null, null, "bare-gif/original").map { it?.let { "https://dash.test/media/$it" } },
+            tiles.map { it.stillUrl },
+        )
+        // A doc shows the same picture the same way.
+        assertEquals("https://dash.test/media/gif/original", mapper.docMedia(shown[0]).tile?.url)
+    }
+
+    @Test
     fun postsAndRepliesCarryTheirPicturesVideosSoundsAndFiles() {
         fun media(id: String, kind: String, variants: List<String>, filename: String? = null, mime: String = "") =
             MediaView(id = id, kind = kind, status = "ready", variants = variants, filename = filename, bytes = 2048, mime = mime, width = 1280, height = 720, durationMs = 5_000)

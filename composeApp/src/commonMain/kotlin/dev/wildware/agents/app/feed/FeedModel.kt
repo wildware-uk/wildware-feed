@@ -194,6 +194,11 @@ data class Attachment(
     val original: FileAttachment? = null,
     /** The picture at full size, for the viewer when zoomed in; [url] is a smaller copy that loads fast. */
     val fullUrl: String? = null,
+    /**
+     * Set for a picture that can move (a GIF), whose [url] is then the original: a still of it, for
+     * where it stays still, as a small tile beside other pictures does.
+     */
+    val stillUrl: String? = null,
     /** The picture's own size in pixels, when the dashboard measured it. */
     val width: Int? = null,
     val height: Int? = null,

@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// The composer's paperclip, "Photos and videos": Apple's photo picker, which needs no photo library
 /// permission. Each picture is sent as a JPEG, so HEIC photos open everywhere the dashboard shows
-/// them; a video goes as the file it is.
+/// them, except a GIF or WebP, which goes as itself so it can still move; a video goes as the file it is.
 final class PhotoPicker: NSObject, FilePicker, PHPickerViewControllerDelegate {
     private static let limit = 4
     private var onPicked: (([PendingFile]) -> Void)?
@@ -34,6 +34,9 @@ final class PhotoPicker: NSObject, FilePicker, PHPickerViewControllerDelegate {
                 if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
                     guard let video = await Self.video(from: provider) else { continue }
                     files.append(video)
+                } else if let kept = Attachable.shared.keptPicture(typeIdentifiers: provider.registeredTypeIdentifiers),
+                          let picture = await Self.file(from: provider, type: kept.typeIdentifier, name: "photo-\(index + 1).\(kept.fileExtension)") {
+                    files.append(picture)
                 } else if let data = await Self.jpeg(from: provider) {
                     files.append(IosPlatformKt.pendingFile(name: "photo-\(index + 1).jpg", mimeType: "image/jpeg", data: data))
                 }
@@ -46,6 +49,15 @@ final class PhotoPicker: NSObject, FilePicker, PHPickerViewControllerDelegate {
         await withCheckedContinuation { continuation in
             provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
                 continuation.resume(returning: data.flatMap(UIImage.init(data:))?.jpegData(compressionQuality: 0.85))
+            }
+        }
+    }
+
+    /// The picture's own file, as [type], kept under [name] while the picker's copy still exists.
+    private static func file(from provider: NSItemProvider, type: String, name: String) async -> PendingFile? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+                continuation.resume(returning: url.flatMap { KeptFile.pending($0, name: name) })
             }
         }
     }

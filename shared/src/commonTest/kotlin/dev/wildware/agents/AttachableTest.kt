@@ -13,6 +13,15 @@ import kotlin.test.assertNull
 /** Any file from a phone's picker or share sheet goes up as itself, with a name and type the dashboard takes. */
 class AttachableTest {
     @Test
+    fun `a picked GIF or WebP goes up as itself and other pictures as JPEG`() {
+        val gif = Attachable.keptPicture(listOf("public.image", "com.compuserve.gif"))
+        assertEquals(Attachable.KeptPicture("com.compuserve.gif", "image/gif", "gif"), gif)
+        assertEquals("image/webp", Attachable.keptPicture(listOf("org.webmproject.webp"))?.mimeType)
+        assertNull(Attachable.keptPicture(listOf("public.heic", "public.jpeg")))
+        assertNull(Attachable.keptPicture(emptyList()))
+    }
+
+    @Test
     fun `a real type is kept and a vague or broken one gives way to the name`() {
         assertEquals("application/pdf", Attachable.mimeType("application/pdf", "report.pdf"))
         assertEquals("application/pdf", Attachable.mimeType("Application/PDF; charset=binary", "report"))

@@ -335,8 +335,20 @@ private enum SharedContent {
         return loaded
     }
 
-    /// Photos arrive as files, raw data or a UIImage depending on the app; send them all as JPEG.
+    /// Photos arrive as files, raw data or a UIImage depending on the app; send them all as JPEG,
+    /// except a GIF or WebP, which goes as itself so it can still move.
     private static func imageAttachment(from provider: NSItemProvider, index: Int) async -> PickedFile? {
+        let base = provider.suggestedName.map { ($0 as NSString).deletingPathExtension } ?? "shared-\(index + 1)"
+        if let kept = Attachable.shared.keptPicture(typeIdentifiers: provider.registeredTypeIdentifiers) {
+            let name = "\(base).\(kept.fileExtension)"
+            let type = kept.typeIdentifier
+            let file: PickedFile? = await withCheckedContinuation { continuation in
+                _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+                    continuation.resume(returning: url.flatMap { PickedFile.read($0, name: name, typeIdentifier: type) })
+                }
+            }
+            if let file { return file }
+        }
         guard let item = try? await provider.loadItem(forTypeIdentifier: UTType.image.identifier) else { return nil }
         let image: UIImage?
         switch item {
@@ -346,7 +358,6 @@ private enum SharedContent {
         default: image = nil
         }
         guard let data = image?.jpegData(compressionQuality: 0.85) else { return nil }
-        let base = provider.suggestedName.map { ($0 as NSString).deletingPathExtension } ?? "shared-\(index + 1)"
         return PickedFile(filename: Attachable.shared.fileName(raw: "\(base).jpg", fallback: "shared-\(index + 1).jpg"), mimeType: "image/jpeg", data: data)
     }
 
