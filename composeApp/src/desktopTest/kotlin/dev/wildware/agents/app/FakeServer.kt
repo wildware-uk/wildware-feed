@@ -70,6 +70,8 @@ class FakeServer {
     /** `GET /api/board`, as the dashboard answers it (migration 070). */
     /** Docs and media answers by "METHOD /path", or "METHOD /path?query" for one query only: status and body. */
     val docAnswers: MutableMap<String, Pair<Int, String>> = Collections.synchronizedMap(mutableMapOf())
+    /** A docs answer by "METHOD /path" waits for its gate here before it is sent: a slow upload, say. */
+    val docGates: MutableMap<String, kotlinx.coroutines.CompletableDeferred<Unit>> = Collections.synchronizedMap(mutableMapOf())
     @Volatile var board: String = """{"columns":[],"autoRemoveDays":7}"""
     /** `GET /api/cards/{kind}/{id}/assignees` (migration 074): who it is assigned to, and who could be. */
     @Volatile var assignees: String = """{"card":{"kind":"message","id":"m-post"},"assignees":[],"candidates":[""" +
@@ -184,6 +186,7 @@ class FakeServer {
         // One set for "METHOD /path?query" answers that query alone (the Media tab's pages and filters).
         val query = request.url.encodedQuery
         (docAnswers["${request.method.value} $path?$query"].takeIf { query.isNotEmpty() } ?: docAnswers["${request.method.value} $path"])?.let { (status, answer) ->
+            docGates["${request.method.value} $path"]?.await()
             if (request.method != HttpMethod.Get) writes += "${request.method.value} $path" to request.text()
             return ok(answer, HttpStatusCode.fromValue(status))
         }

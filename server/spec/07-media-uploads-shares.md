@@ -147,7 +147,7 @@ bytes are sniffed and must be the declared type, else `415 unsupported_type`. Ev
 the first throws the upload away: the object, the media row and the upload's row. On success the
 media row gets the real `bytes`, `sha256 = "s3-etag:<the object's ETag>"` (no SHA-256 is taken
 of bytes that never pass through the server; the tag stands in for it, in ETags too), and
-`created_at = now`, so the hour an unattached file is kept starts when it lands. `status` stays
+`created_at = now`, so the day an unattached file is kept starts when it lands. `status` stays
 `pending` and derivation runs as for any upload (§5). The upload's row is kept a day, then swept.
 
 Other statuses: `403 token_rejected` for an unknown, expired, aborted or forged token; `409
@@ -355,7 +355,7 @@ Mount `src/http/routes/api/updates/[id]/share/+server.ts:11-15`; handlers `src/h
 `startMediaSweeper()` (`src/hooks.server.ts:83`; `src/domain/media.ts:644-688`) → `sweepOrphanedMedia` (`src/media/sweeper.ts:70-99`).
 
 - `setInterval` every **15 min** (`MEDIA_SWEEP_INTERVAL_MS`); no run at boot — first sweep 15 min after start.
-- Selects up to **200** rows (`SWEEP_BATCH`) `ORDER BY seq` where: `update_id, message_id, request_id, task_id` all NULL; `status IN ('ready','pending','failed')`; `created_at < now - 3600000`; id not any `projects.theme` `$.logoMediaId`; id not any text value anywhere in `embeds.data` (`json_tree`) (`src/db/media.ts:384-425`).
+- Selects up to **200** rows (`SWEEP_BATCH`) `ORDER BY seq` where: `update_id, message_id, request_id, task_id` all NULL; `status IN ('ready','pending','failed')`; `created_at < now - 3600000` (Kotlin: a day, `now - 86400000`, so a doc open in an editor can still be saved with what it attached, docs/DOC_MEDIA.md); id not any `projects.theme` `$.logoMediaId`; id not any text value anywhere in `embeds.data` (`json_tree`) (`src/db/media.ts:384-425`).
 - For each: `rm -rf <DATA_DIR>/media/<id[0:2]>/<id>`, then `DELETE FROM media WHERE id=?` (cascades derivatives and upload_tokens).
 - Kotlin: a media row whose large upload (§3c) is still open is skipped; the multipart sweep owns it.
 - Then `DELETE FROM upload_tokens WHERE used_at IS NULL AND expires_at <= now` (`src/db/upload-tokens.ts:106-109`). Spent tokens are kept forever.
@@ -473,5 +473,5 @@ Black-box, against both servers with the same `TOKEN_SECRET`, `PUBLIC_BASE_URL`,
 14. **Video**: upload a `.mov` → ready with `poster` (jpeg) and `video` (h264 mp4 with even dims, faststart); an h264/aac `.mp4` → `poster` only, no `video` variant; `duration_ms` set. A 0.5 s clip → poster taken at 0.25 s and present.
 15. **Corrupt image** (valid PNG header, garbage after) → `status:"failed"`, `error.txt` present, every variant 404.
 16. **Share**: POST share → 200 `{url, share{id,update_id,created_at}}`, url = `<base>/s/<43 chars>`; GET url → 200 with `x-robots-tag: noindex, nofollow`, `cache-control: no-store`; views +1 per GET. `/s/<t>/media/<attached id>/original` → 200; another update's media id → 404. POST share again → first url 404, second 200. DELETE → `{"revoked":true}`, url → 404, media under it → 404; DELETE again → `{"revoked":false}`; DELETE on unknown update → 200 `{"revoked":false}`. POST on deleted update → 404.
-17. **Sweeper**: an unattached ready media with `created_at` > 1 h old is gone (row + directory) after the next 15-minute tick; a project logo and a media id inside `embeds.data` survive; expired unused token rows are deleted, spent ones kept.
+17. **Sweeper**: an unattached ready media with `created_at` > 1 h old (Kotlin: a day) is gone (row + directory) after the next 15-minute tick; a project logo and a media id inside `embeds.data` survive; expired unused token rows are deleted, spent ones kept.
 18. **Owner upload**: `POST /api/media?filename=a.png` with `Content-Type: image/png` → 201 `{"media":{…}}` key order per §3b, `author:"human"`, `agentId:null`; oversize → **400** (not 413); no body → 400 `the request carried no body`.

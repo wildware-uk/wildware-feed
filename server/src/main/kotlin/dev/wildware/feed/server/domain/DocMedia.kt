@@ -2,6 +2,8 @@ package dev.wildware.feed.server.domain
 
 import dev.wildware.feed.server.db.Viewer
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * Pictures, videos, sounds and files shown in docs (migration 088, docs/DOC_MEDIA.md).
@@ -10,8 +12,9 @@ import kotlinx.serialization.json.JsonObject
  * video or a sound, by the media's kind) or `[name](media:<id>)` (a file to open or download).
  * Each save checks every media it names: in this team, with bytes, and something the saver may
  * read. Each kept version records the media it names in `doc_media`, so:
- * - media named by any kept version is never swept or removed for its age, and restoring an old
- *   version still shows it;
+ * - media named by any kept version is never swept as an unused upload or removed for its age, and
+ *   restoring an old version still shows it. A file on a card still goes with the card: once the
+ *   card is deleted, docs list it as missing;
  * - whoever can read a doc's channel can fetch the media its kept versions name;
  * - deleting a doc drops its rows, and media nothing else holds is swept later.
  */
@@ -81,13 +84,34 @@ class DocMedia(private val feed: Feed) {
 
     /**
      * The media [body] names, in order, each as the apps' media JSON (the same shape a message's
-     * media has); media that is gone is left out.
+     * media has). Media that is gone (never there, swept, or on a deleted card, which is not served)
+     * is `{"id": …, "missing": true}`.
      */
     fun views(body: String): List<JsonObject> {
         val ids = DocMediaRefs.ids(body).take(MAX_MEDIA)
         if (ids.isEmpty()) return emptyList()
         val found = Reads(db, feed.clock).mediaForMany("id", ids)
-        return ids.mapNotNull { found[it]?.firstOrNull() }
+        val deleted = onDeletedCards(ids)
+        return ids.map { id ->
+            found[id]?.firstOrNull()?.takeIf { id !in deleted }
+                ?: buildJsonObject { put("id", id); put("missing", true) }
+        }
+    }
+
+    /**
+     * Which of [ids] are on an update or a message that was deleted. The media routes no longer serve
+     * them (a file goes with its card) and the sweeper takes them, doc or no doc.
+     */
+    fun onDeletedCards(ids: List<String>): Set<String> {
+        if (ids.isEmpty()) return emptySet()
+        return ids.distinct().chunked(500).flatMap { chunk ->
+            db.query(
+                "SELECT m.id FROM media AS m WHERE m.team_id = :team AND m.id IN (${chunk.joinToString(",") { "?" }}) AND (" +
+                    "EXISTS (SELECT 1 FROM updates AS u WHERE u.team_id = :team AND u.id = m.update_id AND u.deleted_at IS NOT NULL) OR " +
+                    "EXISTS (SELECT 1 FROM messages AS x WHERE x.team_id = :team AND x.id = m.message_id AND x.deleted_at IS NOT NULL))",
+                *chunk.toTypedArray(),
+            ) { it.getString(1) }
+        }.toSet()
     }
 
     companion object {

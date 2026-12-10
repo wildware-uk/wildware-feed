@@ -292,7 +292,8 @@ class Uploads(
     }
 
     /**
-     * The media sweeper (spec/07 §10): up to 200 unattached media over an hour old, that no project
+     * The media sweeper (spec/07 §10): up to 200 unattached media over a day old ([UNATTACHED_KEEP_MS],
+     * so a doc left open in an editor can still be saved with what it attached), that no project
      * logo, no embed, no kept doc version (migration 088) and nobody's picture names, and that no
      * large upload is still filling ([MultipartUploads]), lose their directory and row; so do up to 200 on an update or message
      * deleted over an hour ago. Then unused expired tokens go.
@@ -322,7 +323,7 @@ class Uploads(
                   AND id NOT IN (${embedStrings()})
                   AND id NOT IN (${dev.wildware.feed.server.domain.Profiles.AVATAR_IDS})
                 ORDER BY seq LIMIT 200""",
-            now - 3_600_000,
+            now - UNATTACHED_KEEP_MS,
         ) { it.getString(1) }
         for (id in ids) {
             runCatching { paths.store.deletePrefix(paths.folder(id)) }
@@ -381,6 +382,8 @@ class Uploads(
     )
 
     companion object {
+        /** How long an upload on nothing is kept before the sweeper takes it: a day, time to finish a doc. */
+        const val UNATTACHED_KEEP_MS = 24 * 3_600_000L
         const val FILENAME_MAX = 255
         const val TOKEN_TTL_MS = 15 * 60 * 1000L
         private const val MIME_HELP =

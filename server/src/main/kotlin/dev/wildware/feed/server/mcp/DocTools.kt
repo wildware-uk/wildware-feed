@@ -5,6 +5,7 @@ import dev.wildware.feed.server.domain.Docs
 import dev.wildware.feed.server.domain.DocLinks
 import dev.wildware.feed.server.domain.DocMedia
 import dev.wildware.feed.server.domain.DocMediaRefs
+import dev.wildware.feed.server.domain.docMedia
 import dev.wildware.feed.server.domain.JsText
 import dev.wildware.feed.server.domain.Js
 import dev.wildware.feed.server.domain.docs
@@ -69,8 +70,10 @@ fun ToolRegistry.registerDocTools(app: App) {
     /** Each media a doc names, as get_messages lists media: with download_url, or why it can't be fetched. */
     fun mediaList(refs: List<DocMediaRefs.Ref>): List<JsonObject> {
         val found = app.reads.mediaForMany("id", refs.map { it.id })
+        // A file on a deleted card goes with the card: listed as missing, not with a link that answers 404.
+        val deleted = app.feed.docMedia.onDeletedCards(refs.map { it.id })
         return refs.map { ref ->
-            val m = found[ref.id]?.firstOrNull()
+            val m = found[ref.id]?.firstOrNull()?.takeIf { ref.id !in deleted }
             buildJsonObject {
                 put("media_id", ref.id)
                 put("shown_as", if (ref.embed) "embed" else "file")

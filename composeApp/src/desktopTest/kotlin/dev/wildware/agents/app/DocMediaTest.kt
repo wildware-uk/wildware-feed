@@ -11,6 +11,8 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -27,6 +29,7 @@ import dev.wildware.agents.app.session.MemorySessionStore
 import dev.wildware.agents.app.session.SavedSession
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlinx.coroutines.CompletableDeferred
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -114,5 +117,39 @@ class DocMediaTest {
         waitForNode(hasText("Save") and hasClickAction()).performClick()
         val sent = waitForWrite("PUT", "/api/docs/d1")
         assertTrue(sent.contains("Steps.\\n![shot.png](media:up1)\\n See the list."), sent)
+    }
+
+    @Test
+    fun saveWaitsForAFileStillGoingUpThenSavesItsRef() = runDesktopComposeUiTest(width = 1440, height = 2400) {
+        val shot = PendingFile("shot.png", "image/png", byteArrayOf(1, 2, 3))
+        val landed = CompletableDeferred<Unit>()
+        server.docGates["POST /api/media"] = landed
+        server.docAnswers["POST /api/media"] = 201 to
+            """{"media":{"id":"up1","kind":"image","mime":"image/png","status":"ready","width":10,"height":10,"bytes":3,"filename":"shot.png","variants":["original"]}}"""
+        server.docAnswers["PUT /api/docs/d1"] = 200 to """{"doc":${doc("saved")},"backlinks":[],"canEdit":true}"""
+        app("Steps.", "", filePicker = FilePicker { picked -> picked(listOf(shot)) })
+        waitForNode(hasText("Edit") and hasClickAction()).performClick()
+        waitForNode(hasContentDescription("Attach files") and hasClickAction()).performClick()
+        // Still going up: Save is off, and says why.
+        waitForNode(hasText("Waiting for 1 upload"))
+        waitForNode(hasText("Save") and isNotEnabled())
+        landed.complete(Unit)
+        waitForNode(hasSetTextAction() and hasText("![shot.png](media:up1)", substring = true))
+        waitForNode(hasText("Save") and hasClickAction() and isEnabled()).performClick()
+        val sent = waitForWrite("PUT", "/api/docs/d1")
+        assertTrue(sent.contains("![shot.png](media:up1)"), sent)
+    }
+
+    @Test
+    fun aSaveRefusedForAGoneFileSaysSoAndTakesItsRefOut() = runDesktopComposeUiTest(width = 1440, height = 2400) {
+        server.docAnswers["PUT /api/docs/d1"] = 404 to
+            """{"error":"not_found","message":"no such media: old1. Upload it first (create_upload), then put media:<id> in the doc"}"""
+        app("Steps.\\n![Old](media:old1)\\nEnd.", "")
+        waitForNode(hasText("Edit") and hasClickAction()).performClick()
+        waitForNode(hasSetTextAction() and hasText("media:old1", substring = true))
+        waitForNode(hasText("Save") and hasClickAction()).performClick()
+        waitForNode(hasText("That file is gone. Attach it again."))
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasSetTextAction() and hasText("media:old1", substring = true)).fetchSemanticsNodes().isEmpty() }
+        waitForNode(hasSetTextAction() and hasText("End.", substring = true))
     }
 }

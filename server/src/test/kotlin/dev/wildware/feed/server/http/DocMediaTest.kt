@@ -232,15 +232,57 @@ class DocMediaTest {
     }
 
     @Test
+    fun `a member or agent who can't read the card's channel can't put its media in a doc`() = withTeam { client ->
+        app.feed.projects.create("Dev", null, null)
+        suspend fun onOps(): String = client.upload(ownerKey).also {
+            client.json(ownerKey, "POST", "/api/messages", """{"project":"ops","body":"a picture","mediaIds":["$it"]}""", status = 201)
+        }
+        val before = onOps()
+        val after = onOps()
+
+        // While they read ops, both may show its pictures in a doc in dev.
+        client.json(samKey, "POST", "/api/projects/dev/docs", """{"title":"Sam's","body":${body("![p](media:$before)")}}""", status = 201)
+        val ok = client.tool(roverToken, "create_doc", args("channel" to "dev", "title" to "Rover's", "body" to "![p](media:$before)"))
+        assertNull(ok["error"], ok.toString())
+
+        // Sam is cut off from ops, and so is rover (its threads.mayFetch is now false).
+        client.json(ownerKey, "PUT", "/api/projects/ops/access/member/${sam.id}", """{"level":"none"}""")
+        client.json(ownerKey, "PUT", "/api/projects/ops/access/agent/${rover.id}", """{"level":"none"}""")
+        val bySam = client.json(samKey, "POST", "/api/projects/dev/docs", """{"title":"Sam 2","body":${body("![p](media:$after)")}}""", status = 404)
+        assertEquals("not_found", bySam.text("error"))
+        assertContains(bySam.text("message"), after)
+        val byRover = client.tool(roverToken, "create_doc", args("channel" to "dev", "title" to "Rover 2", "body" to "[f](media:$after)"))
+        assertEquals("not_found", byRover.text("error"))
+        assertContains(byRover.text("message"), after)
+    }
+
+    @Test
+    fun `media on a deleted card is listed missing, with no download`() = withTeam { client ->
+        val pic = client.upload(ownerKey)
+        val msg = client.json(ownerKey, "POST", "/api/messages", """{"project":"ops","body":"a picture","mediaIds":["$pic"]}""", status = 201)
+        val msgId = (msg["message"]?.jsonObject ?: msg).text("id")
+        val id = client.json(ownerKey, "POST", "/api/projects/ops/docs", """{"title":"Pics","body":${body("![p](media:$pic)")}}""", status = 201).doc().text("id")
+        client.json(ownerKey, "DELETE", "/api/messages/$msgId")
+
+        val page = client.json(ownerKey, "GET", "/api/docs/$id")["media"]!!.jsonArray.single().jsonObject
+        assertEquals(pic, page.text("id"))
+        assertEquals("true", page.text("missing"))
+        val read = client.tool(roverToken, "read_doc", args("doc_id" to id))["media"]!!.jsonArray.single().jsonObject
+        assertEquals(pic, read.text("media_id"))
+        assertEquals("true", read.text("missing"))
+        assertFalse("download_url" in read, "the file went with its card")
+    }
+
+    @Test
     fun `the sweeper keeps media an old version shows, and takes it once the doc is deleted`() = withTeam { client ->
         val pic = client.upload(ownerKey)
         val id = client.json(ownerKey, "POST", "/api/projects/ops/docs", """{"title":"Old","body":${body("![p](media:$pic)")}}""", status = 201).doc().text("id")
         client.json(ownerKey, "PUT", "/api/docs/$id", """{"baseVersion":1,"body":"no picture now"}""")
         fun exists() = app.db.one("SELECT 1 FROM media WHERE team_id = :team AND id = ?", pic) { it.getInt(1) } != null
 
-        now += 2 * 3_600_000
+        now += 25 * 3_600_000L
         app.uploads.sweep()
-        assertTrue(exists(), "version 1 still shows it")
+        assertTrue(exists(), "version 1 still shows it, past the day an upload on nothing is kept")
         val restored = client.json(ownerKey, "POST", "/api/docs/$id/restore", """{"version":1,"baseVersion":2}""")
         assertEquals(listOf(pic), restored.mediaIds(), "restoring the old version shows it again")
         assertEquals(200, client.call(ownerKey, "GET", "/media/$pic/original").status.value)

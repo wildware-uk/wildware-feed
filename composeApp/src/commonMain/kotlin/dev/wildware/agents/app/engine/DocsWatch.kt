@@ -105,6 +105,7 @@ class DocsWatch(
             is DocsAction.Inserted -> openDoc { it.copy(attached = it.attached.filter { a -> a.key != action.key }) }
             is DocsAction.CancelUpload -> cancelUpload(action.key)
             is DocsAction.RetryUpload -> retryUpload(action.key)
+            is DocsAction.Stripped -> openDoc { it.copy(gone = it.gone - action.ids) }
             DocsAction.DismissProblem -> {
                 mutable.value = mutable.value.copy(problem = null, missing = null)
                 openDoc { it.copy(problem = null) }
@@ -260,6 +261,8 @@ class DocsWatch(
 
     private fun save(title: String, body: String, baseVersion: Long) {
         val open = mutable.value.open ?: return
+        // Saving closes the editor, which would cancel a file still going up: Save waits for it.
+        if (open.waitingUploads > 0) return
         if (open.draft) return saveDraft(title, body)
         openDoc { it.copy(saving = true, problem = null) }
         scope.launch {
@@ -283,7 +286,7 @@ class DocsWatch(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Throwable) {
-                openDoc { it.copy(saving = false, problem = problemOf(failed, "save it")) }
+                saveFailed(failed)
             }
         }
     }
@@ -299,7 +302,7 @@ class DocsWatch(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Throwable) {
-                openDoc { it.copy(saving = false, problem = problemOf(failed, "save it")) }
+                saveFailed(failed)
             }
         }
     }
@@ -409,7 +412,8 @@ class DocsWatch(
         if (keep?.history != null) history(true)
     }
 
-    private fun mediaOf(media: List<MediaView>): Map<String, DocMediaItem> = media.associate { it.id to mediaItem(it) }
+    /** The page's media by id. Media that is gone is left out, so its ref is drawn as unavailable. */
+    private fun mediaOf(media: List<MediaView>): Map<String, DocMediaItem> = media.filterNot { it.missing }.associate { it.id to mediaItem(it) }
 
     /** Sends [file] up for the doc being edited. */
     private fun attach(file: PendingFile) {
@@ -484,6 +488,16 @@ class DocsWatch(
         DocItem(d.id, d.title, nameOf(d.updatedBy), d.updatedBy?.kind == "agent", ago(d.updatedAtMillis), d.size, index = isIndexTitle(d.title))
 
     private fun nameOf(who: DocAuthor?) = who?.name?.ifBlank { null } ?: "Someone"
+
+    /**
+     * A save was refused. One naming media that is gone (swept, or never there) says so in plain
+     * words, and the editor takes its ref out, so the next save goes through.
+     */
+    private fun saveFailed(failed: Throwable) {
+        val gone = (failed as? DashboardException)?.message?.let(DocMediaRefs::refusedId)
+        if (gone != null) openDoc { it.copy(saving = false, problem = "That file is gone. Attach it again.", gone = it.gone + gone) }
+        else openDoc { it.copy(saving = false, problem = problemOf(failed, "save it")) }
+    }
 
     private fun problemOf(failed: Throwable, what: String) =
         if (failed is DashboardException) "Couldn't $what. ${failed.message}" else "Couldn't $what. Check the connection and try again."

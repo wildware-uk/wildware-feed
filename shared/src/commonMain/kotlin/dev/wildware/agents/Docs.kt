@@ -313,6 +313,11 @@ object DocMediaRefs {
     }
 
     private val ref = Regex("""(!?)\[([^\[\]\r\n]*)]\(media:([0-9A-Za-z]{1,64})(?:\s+"[^"\r\n]*")?\)""")
+    private val id = Regex("[0-9A-Za-z]{1,64}")
+    private val refused = Regex("no such media: ([0-9A-Za-z]{1,64})")
+    private val listItem = Regex("""^\s*([-*+]|\d{1,9}[.)])(\s|$)""")
+    private val quote = Regex("""^\s*>""")
+    private val definition = Regex("""(?m)^ {0,3}\[[^\]\r\n]+]:[ \t]*\S.*$""")
 
     /** Whether [markdown] may hold a ref, cheaply. */
     fun mayHold(markdown: String): Boolean = markdown.contains("](media:")
@@ -323,33 +328,129 @@ object DocMediaRefs {
         return DocLinks.pieces(markdown).filter { !it.second }.flatMap { (part, _) -> ref.findAll(part).map(::refOf).toList() }
     }
 
+    /** The address scheme a ref drawn in place links to: `wildware-media:<id>`. */
+    const val LINK_SCHEME = "wildware-media:"
+
+    /** The media id a link drawn in place by [split] points at, or null for any other link. */
+    fun linkedId(uri: String): String? =
+        uri.takeIf { it.startsWith(LINK_SCHEME) }?.removePrefix(LINK_SCHEME)?.takeIf { id.matches(it) }
+
+    /** The media id a save was refused for ("no such media: <id>"), or null for any other refusal. */
+    fun refusedId(message: String): String? = refused.find(message)?.groupValues?.get(1)
+
     /**
-     * [markdown] cut at each ref outside code: the text between, and each ref on its own, in order.
-     * Blank text between two refs is dropped, so refs on lines of their own stack with nothing between.
+     * [markdown] as pieces to draw. A ref alone on its own line, outside code and outside a list,
+     * table or quote, is a [Piece.Media] block; the text around it is [Piece.Text]. Every other ref
+     * stays where it is, drawn as a link to `wildware-media:<id>` called [label], so a list, table or
+     * paragraph with a ref in it stays whole. When the text is cut, each text piece also gets the
+     * doc's link reference definitions, so a `[x][ref]` link still finds its address.
      */
-    fun split(markdown: String): List<Piece> {
+    fun split(markdown: String, label: (Ref) -> String = { it.text }): List<Piece> {
         if (!mayHold(markdown)) return listOf(Piece.Text(markdown))
-        val out = ArrayList<Piece>()
-        val text = StringBuilder()
-        fun flush() {
-            if (text.isNotBlank()) out += Piece.Text(text.toString())
-            text.clear()
+        val code = codeRanges(markdown)
+        fun inCode(i: Int) = code.any { i in it }
+        val blocks = ArrayList<Pair<IntRange, Ref>>()
+        var container = false
+        var prevBlank = true
+        var start = 0
+        while (start < markdown.length) {
+            val end = markdown.indexOf('\n', start).let { if (it < 0) markdown.length else it }
+            val line = markdown.substring(start, end).removeSuffix("\r")
+            if (line.isBlank()) {
+                prevBlank = true
+            } else {
+                val indent = line.length - line.trimStart().length
+                val whole = if (inCode(start)) null else ref.matchEntire(line.trim())
+                val opens = !inCode(start) && whole == null && opensContainer(line)
+                if (container && prevBlank && indent < 2 && !opens) container = false
+                if (whole != null && indent <= 3 && !container) {
+                    blocks += (start until minOf(end + 1, markdown.length)) to refOf(whole)
+                } else if (opens) {
+                    container = true
+                }
+                prevBlank = false
+            }
+            start = end + 1
         }
-        for ((part, code) in DocLinks.pieces(markdown)) {
-            if (code) {
-                text.append(part)
+        if (blocks.isEmpty()) return listOf(Piece.Text(linkInPlace(markdown, label)))
+
+        val defs = definition.findAll(markdown).filter { !inCode(it.range.first) }.joinToString("\n") { it.value.trimEnd('\r') }
+        val out = ArrayList<Piece>()
+        var at = 0
+        fun text(until: Int) {
+            val chunk = markdown.substring(at, until)
+            if (definition.replace(chunk, "").isBlank()) return
+            val drawn = linkInPlace(chunk, label)
+            out += Piece.Text(if (defs.isEmpty()) drawn else "$drawn\n\n$defs")
+        }
+        for ((range, r) in blocks) {
+            text(range.first)
+            out += Piece.Media(r)
+            at = range.last + 1
+        }
+        text(markdown.length)
+        return out
+    }
+
+    /**
+     * [markdown] without its refs to [ids], outside code: a ref alone on its line goes with its line,
+     * any other just leaves its place.
+     */
+    fun without(markdown: String, ids: Set<String>): String {
+        if (ids.isEmpty() || !mayHold(markdown)) return markdown
+        val out = StringBuilder()
+        var offset = 0
+        for ((part, isCode) in DocLinks.pieces(markdown)) {
+            if (isCode) {
+                out.append(part)
+                offset += part.length
                 continue
             }
             var at = 0
             for (m in ref.findAll(part)) {
-                text.append(part, at, m.range.first)
-                flush()
-                out += Piece.Media(refOf(m))
-                at = m.range.last + 1
+                if (m.groupValues[3] !in ids) continue
+                var from = m.range.first
+                var to = m.range.last + 1
+                val lineStart = part.lastIndexOf('\n', from - 1) + 1
+                val lineEnd = part.indexOf('\n', to).let { if (it < 0) part.length else it }
+                val startsLine = lineStart > 0 || offset == 0 || markdown[offset - 1] == '\n'
+                val endsLine = lineEnd < part.length || offset + part.length == markdown.length
+                if (startsLine && endsLine && lineStart >= at && part.substring(lineStart, from).isBlank() && part.substring(to, lineEnd).isBlank()) {
+                    from = lineStart
+                    to = if (lineEnd < part.length) lineEnd + 1 else lineEnd
+                }
+                out.append(part, at, from)
+                at = to
             }
-            text.append(part, at, part.length)
+            out.append(part, at, part.length)
+            offset += part.length
         }
-        flush()
+        return out.toString()
+    }
+
+    /** Each ref in [markdown] outside code, as a link to `wildware-media:<id>` called [label]. */
+    private fun linkInPlace(markdown: String, label: (Ref) -> String): String {
+        if (!mayHold(markdown)) return markdown
+        return DocLinks.pieces(markdown).joinToString("") { (part, isCode) ->
+            if (isCode) part else ref.replace(part) { m ->
+                val r = refOf(m)
+                val words = label(r).replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]").ifBlank { if (r.embed) "media" else "file" }
+                "[$words]($LINK_SCHEME${r.id})"
+            }
+        }
+    }
+
+    /** Whether [line] starts a list item or a quote, or is a table row: a ref on it stays in place. */
+    private fun opensContainer(line: String): Boolean = listItem.containsMatchIn(line) || quote.containsMatchIn(line) || '|' in line
+
+    /** Where [markdown]'s code is: fenced blocks and inline spans. */
+    private fun codeRanges(markdown: String): List<IntRange> {
+        val out = ArrayList<IntRange>()
+        var at = 0
+        for ((part, isCode) in DocLinks.pieces(markdown)) {
+            if (isCode) out += at until at + part.length
+            at += part.length
+        }
         return out
     }
 

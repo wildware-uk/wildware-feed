@@ -261,12 +261,45 @@ private fun Problem(open: OpenDoc) {
     }
 }
 
+/** Why Save is off: a file is still going up, and saving now would lose it. */
+@Composable
+private fun WaitingForUploads(open: OpenDoc) {
+    val n = open.waitingUploads
+    if (n == 0) return
+    MetaText(
+        if (n == 1) "Waiting for 1 upload" else "Waiting for $n uploads",
+        Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        color = AgentTheme.colors.textMuted,
+    )
+}
+
+/**
+ * Keeps [text] in step with the uploads: a file that is up goes in where the cursor is, on a line
+ * of its own, and a file a save was refused for as gone comes out.
+ */
+@Composable
+private fun TakeUploadsIn(ui: FeedUi, open: OpenDoc, text: TextFieldState) {
+    LaunchedEffect(open.attached) {
+        for (done in open.attached) {
+            text.insertOnOwnLine(done.markdown)
+            ui.emit(FeedEvent.Docs(DocsAction.Inserted(done.key)))
+        }
+    }
+    LaunchedEffect(open.gone) {
+        if (open.gone.isEmpty()) return@LaunchedEffect
+        val now = text.text.toString()
+        val kept = DocMediaRefs.without(now, open.gone)
+        if (kept != now) text.edit { replace(0, length, kept) }
+        ui.emit(FeedEvent.Docs(DocsAction.Stripped(open.gone)))
+    }
+}
+
 /** The doc as it reads, with its links, its files, and the docs that link to it. */
 @Composable
 private fun DocReader(ui: FeedUi, open: OpenDoc) {
     val colors = AgentTheme.colors
     var confirmDelete by remember(open.id) { mutableStateOf(false) }
-    val pieces = remember(open.body) { DocMediaRefs.split(open.body) }
+    val pieces = rememberDocPieces(open.body, open.media)
     LazyColumn(Modifier.fillMaxSize()) {
         item(key = "head") {
             Column {
@@ -344,15 +377,9 @@ private fun DocEditor(ui: FeedUi, open: OpenDoc, phone: Boolean) {
     var preview by remember(open.id) { mutableStateOf(open.body) }
     LaunchedEffect(body) { snapshotFlow { body.text.toString() }.debounce(200).collect { preview = it } }
     var tab by remember { mutableStateOf("Write") }
-    val save = { if (!open.saving) ui.emit(FeedEvent.Docs(DocsAction.Save(title.text.toString(), body.text.toString(), base))) }
+    val save = { if (!open.saving && open.waitingUploads == 0) ui.emit(FeedEvent.Docs(DocsAction.Save(title.text.toString(), body.text.toString(), base))) }
     val attach = { files: List<PendingFile> -> if (files.isNotEmpty()) ui.emit(FeedEvent.Docs(DocsAction.Attach(files))) }
-    // A file that is up goes in where the cursor is, on a line of its own.
-    LaunchedEffect(open.attached) {
-        for (done in open.attached) {
-            body.insertOnOwnLine(done.markdown)
-            ui.emit(FeedEvent.Docs(DocsAction.Inserted(done.key)))
-        }
-    }
+    TakeUploadsIn(ui, open, body)
     val keys = Modifier.onPreviewKeyEvent { e ->
         if (e.type == KeyEventType.KeyDown && e.key == Key.S && (e.isMetaPressed || e.isCtrlPressed)) { save(); true } else false
     }
@@ -365,9 +392,10 @@ private fun DocEditor(ui: FeedUi, open: OpenDoc, phone: Boolean) {
             Spacer(Modifier.width(6.dp))
             LocalFilePicker.current?.let { photos -> AttachButton(photos, LocalDocumentPicker.current, LocalCameraPicker.current, attach) }
             Spacer(Modifier.width(4.dp))
-            AppButton(if (open.saving) "Saving…" else "Save", ButtonTone.Primary, enabled = !open.saving && title.text.isNotBlank()) { save() }
+            AppButton(if (open.saving) "Saving…" else "Save", ButtonTone.Primary, enabled = !open.saving && open.waitingUploads == 0 && title.text.isNotBlank()) { save() }
             AppButton("Cancel", ButtonTone.Quiet) { ui.emit(FeedEvent.Docs(DocsAction.Edit(false))) }
         }
+        WaitingForUploads(open)
         open.newerVersion?.let {
             MetaText(
                 "Someone saved version $it while you were editing. Saving will show both, to merge.",
@@ -435,7 +463,7 @@ private fun EditorBox(
 private fun PreviewBox(markdown: String, media: Map<String, DocMediaItem>, uploads: List<FileTransfer>, modifier: Modifier) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.medium
-    val pieces = remember(markdown) { DocMediaRefs.split(markdown) }
+    val pieces = rememberDocPieces(markdown, media)
     LazyColumn(modifier.clip(shape).border(1.dp, colors.border, shape).padding(12.dp).semantics { paneTitle = "Preview" }) {
         item(key = "label") {
             Column {
@@ -499,8 +527,10 @@ private fun ConflictMerge(ui: FeedUi, open: OpenDoc, conflict: DocConflict, phon
         }
         Spacer(Modifier.height(6.dp))
         EditorBox(merged, Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 480.dp))
+        TakeUploadsIn(ui, open, merged)
+        WaitingForUploads(open)
         Row(Modifier.padding(top = 10.dp, bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppButton(if (open.saving) "Saving…" else "Save merged", ButtonTone.Primary, enabled = !open.saving) {
+            AppButton(if (open.saving) "Saving…" else "Save merged", ButtonTone.Primary, enabled = !open.saving && open.waitingUploads == 0) {
                 ui.emit(FeedEvent.Docs(DocsAction.Save(title.text.toString(), merged.text.toString(), conflict.theirsVersion)))
             }
             AppButton("Drop mine, keep theirs", ButtonTone.Secondary) {
@@ -561,7 +591,7 @@ private fun HistoryList(ui: FeedUi, open: OpenDoc) {
 @Composable
 private fun VersionReader(ui: FeedUi, open: OpenDoc, v: ViewedVersion) {
     val colors = AgentTheme.colors
-    val pieces = remember(v.body) { DocMediaRefs.split(v.body) }
+    val pieces = rememberDocPieces(v.body, v.media)
     LazyColumn(Modifier.fillMaxSize()) {
         item(key = "head") {
             Column {

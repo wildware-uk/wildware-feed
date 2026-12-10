@@ -41,9 +41,14 @@ together, linked to each other by title. The apps show them in the channel's **D
   sent with feedback (else `invalid_argument`), and be something the saver can read: on a card
   they can read, in a doc they can read, or uploaded by them and on nothing yet. At most 200 per doc.
 - Each kept version records the media it names (`doc_media`). Media any kept version names is
-  never swept and never removed for its age; whoever can read the doc's channel can fetch it
-  (`/media/{id}/{variant}`, and for agents `/api/agent/media/{id}`). A file on a deleted card
-  stays gone. Deleting a doc drops its rows, so the sweeper takes what nothing else holds.
+  never swept as an unused upload and never removed for its age; whoever can read the doc's
+  channel can fetch it (`/media/{id}/{variant}`, and for agents `/api/agent/media/{id}`). One
+  exception: a file on a card goes with the card. Once the card is deleted it is not served and
+  is swept an hour later, doc or no doc; the doc then lists it `missing`. Deleting a doc drops its
+  rows, so the sweeper takes what nothing else holds.
+- An upload on nothing is kept a day (not the TS hour), so an editor left open can still save it.
+- `GET /api/docs/{id}`, its versions and `read_doc` list each named media; one that is gone (never
+  there, swept, or on a deleted card) is `{"id": …, "missing": true}` (`media_id` in `read_doc`).
 - See `docs/DOC_MEDIA.md`.
 
 ## 4. The Index

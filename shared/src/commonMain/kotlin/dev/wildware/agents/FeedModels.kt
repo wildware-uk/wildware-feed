@@ -95,6 +95,8 @@ data class MediaView(
     val variants: List<String> = emptyList(),
     /** Set once the owner's media retention took the bytes away. Nothing is left to load: [variants] is empty. */
     val removed: Removed? = null,
+    /** A doc's ref to media that is gone (never there, swept, or on a deleted card): nothing to show. */
+    val missing: Boolean = false,
 ) {
     val isReady: Boolean get() = status == "ready"
 

@@ -103,7 +103,12 @@ data class OpenDoc(
     val uploads: List<dev.wildware.agents.FileTransfer> = emptyList(),
     /** Uploads that finished, waiting for the editor to put their refs in at the cursor. */
     val attached: List<DocAttached> = emptyList(),
-)
+    /** Media a save was refused for because it is gone: the editor takes their refs out of the text. */
+    val gone: Set<String> = emptySet(),
+) {
+    /** Uploads still going up or not yet in the text. Saving now would lose them, so Save waits. */
+    val waitingUploads: Int get() = uploads.count { it.state is dev.wildware.agents.TransferState.Running } + attached.size
+}
 
 @Immutable
 data class ViewedVersion(
@@ -162,5 +167,7 @@ sealed interface DocsAction {
     data class Inserted(val key: String) : DocsAction
     data class CancelUpload(val key: String) : DocsAction
     data class RetryUpload(val key: String) : DocsAction
+    /** The editor took the refs to gone media [ids] out of its text. */
+    data class Stripped(val ids: Set<String>) : DocsAction
     data object DismissProblem : DocsAction
 }

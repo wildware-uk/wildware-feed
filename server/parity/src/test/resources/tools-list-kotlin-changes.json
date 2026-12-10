@@ -3277,7 +3277,7 @@
   ],
   "why": "Docs show uploaded pictures, videos, sounds and files (migration 088).",
   "replace": "[[Doc name|shown text]]; a link to a doc nobody has written yet is fine.\n",
-  "with": "[[Doc name|shown text]]; a link to a doc nobody has written yet is fine. Show a picture,\n  video or sound with ![caption](media:<id>), or a file with [name](media:<id>): upload it\n  first with create_upload, then use its media_id.\n"
+  "with": "[[Doc name|shown text]]; a link to a doc nobody has written yet is fine. Show a picture,\n  video or sound with ![caption](media:<id>), or a file with [name](media:<id>): upload it\n  first with create_upload, then use its media_id, and save within a day of uploading.\n"
  },
  {
   "tool": "create_doc",
@@ -3329,5 +3329,14 @@
   "why": "Docs show uploaded pictures, videos, sounds and files (migration 088).",
   "replace": "At most 1 MB.",
   "with": "At most 1 MB. Show uploaded media with ![caption](media:<id>)."
+ },
+ {
+  "tool": "create_upload",
+  "path": [
+   "description"
+  ],
+  "why": "Docs show uploaded pictures, videos, sounds and files (migration 088).",
+  "replace": "3. Pass the media_id to post_update as media_ids (or to attach_media if the update is\n   already posted).",
+  "with": "3. Pass the media_id to post_update as media_ids (or to attach_media if the update is\n   already posted), or put it in a doc: ![caption](media:<id>) or [name](media:<id>) in\n   create_doc or edit_doc. An upload on nothing is cleared after a day, so save the doc by then."
  }
 ]
