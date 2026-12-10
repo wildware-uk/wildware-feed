@@ -250,5 +250,11 @@
   "name": "doc-media",
   "file": "088-doc-media.sql",
   "checksum": "52a5af05d42b578bcbb40781baafc40c4c6120f890e0fd69af1ace8040b7af5c"
+ },
+ {
+  "version": 89,
+  "name": "work-details",
+  "file": "089-work-details.sql",
+  "checksum": "e870150105ae6ff94b58a07974c3f986f5674d8c61c4c293f039a8cf7301ad7e"
  }
 ]

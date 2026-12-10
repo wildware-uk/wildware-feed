@@ -39,7 +39,9 @@ class SchemaTest {
     @Test
     fun `an enum says invalid option whatever it got, missing and null included`() {
         val statuses = "Invalid option: expected one of \"todo\"|\"in_progress\"|\"blocked\"|\"done\"|\"cancelled\" at status"
-        assertEquals(listOf(statuses), issues("set_status", "{}"))
+        assertEquals(listOf(statuses), issues("set_status", """{"status":"later"}"""))
+        // status may be left out since work details (migration 089): the tool says what is missing.
+        assertEquals(emptyList(), issues("set_status", "{}"))
         assertEquals(listOf(statuses), issues("set_status", """{"status":3}"""))
         assertEquals(listOf("Invalid option: expected one of \"thinking\"|\"read\"|\"done\" at state"), issues("acknowledge", "{}"))
         assertEquals(listOf("Invalid option: expected one of \"low\"|\"medium\"|\"high\"|\"critical\" at priority"),

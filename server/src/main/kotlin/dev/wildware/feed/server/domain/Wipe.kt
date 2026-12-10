@@ -43,6 +43,10 @@ internal object Wipe {
     private fun card(db: Database, kind: String, id: String) {
         db.update("DELETE FROM card_secrets WHERE team_id = :team AND card_kind = ? AND card_id = ?", kind, id)
         db.update("DELETE FROM card_assignees WHERE team_id = :team AND card_kind = ? AND card_id = ?", kind, id)
+        // Its size and due date, and every link it is on (migration 089), as the waiting card or as the blocker.
+        db.update("DELETE FROM card_work WHERE team_id = :team AND card_kind = ? AND card_id = ?", kind, id)
+        db.update("DELETE FROM card_dependencies WHERE team_id = :team AND card_kind = ? AND card_id = ?", kind, id)
+        db.update("DELETE FROM card_dependencies WHERE team_id = :team AND blocker_kind = ? AND blocker_id = ?", kind, id)
         // Its live statuses (migration 084): a thread that is gone has nobody working in it.
         db.update("DELETE FROM thread_statuses WHERE team_id = :team AND thread_kind = ? AND thread_id = ?", kind, id)
     }

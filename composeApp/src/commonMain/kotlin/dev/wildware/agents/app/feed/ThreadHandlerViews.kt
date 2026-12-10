@@ -127,11 +127,13 @@ internal fun HandlerChip(handler: ThreadHandler, onClick: (() -> Unit)?, modifie
  * opens the hand-over list, where the thread can be handed over. Nothing before the dashboard says.
  */
 @Composable
-internal fun ThreadHandlerHeader(item: Threaded, modifier: Modifier = Modifier) {
+internal fun ThreadHandlerHeader(item: Threaded, modifier: Modifier = Modifier, details: Boolean = true) {
     Column(modifier) {
         HandledByRow(item)
         // Questions have no agent list: the question's own asker is who hears it.
         if (item !is FeedItem.Question) ThreadFollowersLink(item)
+        // Work: its size, due date and what it waits on, to change here (docs/WORK_DETAILS.md).
+        if (details && item.workState != null) WorkDetailsSection(item, Modifier.padding(top = 6.dp))
     }
 }
 

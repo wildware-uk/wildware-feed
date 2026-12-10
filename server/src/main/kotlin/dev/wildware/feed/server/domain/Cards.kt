@@ -81,6 +81,8 @@ class Cards(private val feed: Feed) {
         announce(card, saved)
         // Assigned work that moved: the agents waiting on it hear it in its thread (migration 074).
         Viewer.currentOrNull?.principal?.let { by -> feed.assignees.moved(card, saved.status, by) }
+        // Cards waiting on this one count their open blockers again; one now ready is told (migration 089).
+        feed.work.moved(card, row.status, saved.status, Viewer.currentOrNull?.principal)
         saved.status
     }
 
@@ -155,7 +157,15 @@ class Cards(private val feed: Feed) {
      * `listWorkInScope`: [projectIds] null is every project. An agent [reader] (`agent:<id>`) is not
      * shown a message another agent @named other agents in, as get_messages does not show it one.
      */
-    fun listWork(projectIds: List<String>?, statuses: List<String>?, limit: Int, reader: String = Messages.HUMAN, assignedTo: String? = null): List<WorkItem> {
+    fun listWork(
+        projectIds: List<String>?,
+        statuses: List<String>?,
+        limit: Int,
+        reader: String = Messages.HUMAN,
+        assignedTo: String? = null,
+        ready: Boolean = false,
+        query: String? = null,
+    ): List<WorkItem> {
         for (status in statuses.orEmpty()) if (status !in STATUSES) throw invalid("${JsText.quote(status)} is not a work state")
         if (projectIds != null && projectIds.isEmpty()) return emptyList()
         val states = statuses ?: STATUSES
@@ -164,6 +174,8 @@ class Cards(private val feed: Feed) {
         // Only what the reader can read; [assignedTo] (migration 074) keeps the cards assigned to them.
         val assigned = assignedTo?.let { " AND " + Assignees.assignedToSql("id") } ?: ""
         val scope = (projectIds?.let { ids -> "AND project_id IN (${ids.joinToString(", ") { "?" }})" } ?: "") + feed.access.notHidden("project_id") + assigned
+        // Words in its title or text (the owner's dependency picker), any case.
+        val pattern = query?.jsTrim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let { "%" + it.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" }
         val params = states + projectIds.orEmpty() + listOfNotNull(assignedTo)
         // A card assigned to the reader is theirs to read, whoever else it @names.
         val (audience, heard) = if (reader == Messages.HUMAN || (assignedTo != null && assignedTo == reader)) {
@@ -173,13 +185,22 @@ class Cards(private val feed: Feed) {
                 "OR id IN (SELECT mm.message_id FROM message_mentions AS mm WHERE mm.team_id = :team AND mm.agent_id = ?))" to
                 listOf(reader, reader.removePrefix("agent:"))
         }
+        // [ready] (migration 089): no blocker still open.
+        fun readyOnly(table: String) = if (!ready) "" else " AND NOT EXISTS (SELECT 1 FROM card_dependencies AS d WHERE d.team_id = :team " +
+            "AND d.card_kind = '${if (table == "updates") "update" else "message"}' AND d.card_id = $table.id AND (" +
+            "(d.blocker_kind = 'update' AND d.blocker_id IN (SELECT b.id FROM updates AS b WHERE b.team_id = :team AND b.deleted_at IS NULL AND b.status IN ($OPEN_SQL))) OR " +
+            "(d.blocker_kind = 'message' AND d.blocker_id IN (SELECT b.id FROM messages AS b WHERE b.team_id = :team AND b.deleted_at IS NULL AND b.status IN ($OPEN_SQL)))))"
+        val matchUpdate = if (pattern == null) "" else " AND (lower(COALESCE(title, '')) LIKE ? ESCAPE '\\' OR lower(body) LIKE ? ESCAPE '\\')"
+        val matchMessage = if (pattern == null) "" else " AND lower(body) LIKE ? ESCAPE '\\'"
+        val updateParams = params + listOfNotNull(pattern, pattern)
+        val messageParams = params + listOfNotNull(pattern) + heard
         return db.query(
             "SELECT 'update' AS kind, id, project_id, status, status_at, created_at, title, body, 'agent:' || agent_id AS author, " +
-                "COALESCE(status_at, created_at) AS moved_at FROM updates WHERE team_id = :team AND status IN ($marks) AND deleted_at IS NULL $scope " +
+                "COALESCE(status_at, created_at) AS moved_at FROM updates WHERE team_id = :team AND status IN ($marks) AND deleted_at IS NULL $scope${readyOnly("updates")}$matchUpdate " +
                 "UNION ALL SELECT 'message' AS kind, id, project_id, status, status_at, created_at, NULL AS title, body, author, " +
-                "COALESCE(status_at, created_at) AS moved_at FROM messages WHERE team_id = :team AND status IN ($marks) AND deleted_at IS NULL $scope$audience " +
+                "COALESCE(status_at, created_at) AS moved_at FROM messages WHERE team_id = :team AND status IN ($marks) AND deleted_at IS NULL $scope${readyOnly("messages")}$matchMessage$audience " +
                 "ORDER BY moved_at DESC, id DESC LIMIT ?",
-            *(params + params + heard).toTypedArray(), limit,
+            *(updateParams + messageParams).toTypedArray(), limit,
         ) {
             val words = it.getString("body").jsTrim()
             WorkItem(
@@ -194,6 +215,8 @@ class Cards(private val feed: Feed) {
 
     companion object {
         val STATUSES = listOf("todo", "in_progress", "blocked", "done", "cancelled")
+        /** The states that keep a waiting card waiting (migration 089), as SQL. */
+        private const val OPEN_SQL = "'todo', 'in_progress', 'blocked'"
         val ACK_STATES = listOf("thinking", "read", "done")
         /** The acknowledgements that claim a person's message (docs/THREAD_RESPONDER.md). */
         private val CLAIMS = listOf("thinking", "done")

@@ -269,8 +269,13 @@ class SqliteToPostgres(private val log: (String) -> Unit = {}) {
                 "notifications" -> row.takeUnless {
                     get("message_id") in messages || (get("message_id") == null && get("request_id") == null && get("update_id") in updates)
                 }
-                "card_secrets", "card_assignees" -> row.takeUnless {
+                "card_secrets", "card_assignees", "card_work" -> row.takeUnless {
                     (get("card_kind") == "message" && get("card_id") in messages) || (get("card_kind") == "update" && get("card_id") in updates)
+                }
+                // A link (migration 089) goes when the card at either end was deleted.
+                "card_dependencies" -> row.takeUnless {
+                    (get("card_kind") == "message" && get("card_id") in messages) || (get("card_kind") == "update" && get("card_id") in updates) ||
+                        (get("blocker_kind") == "message" && get("blocker_id") in messages) || (get("blocker_kind") == "update" && get("blocker_id") in updates)
                 }
                 else -> row
             }

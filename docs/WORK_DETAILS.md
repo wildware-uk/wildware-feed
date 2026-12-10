@@ -1,0 +1,63 @@
+# Details on work
+
+A card that is work (it has a work state) can carry three more things, like a ticket in an issue
+tracker: a size, a due date, and the other work it waits on. Migration 089.
+
+## What a card carries
+
+- **Size:** story points, 1, 2, 3, 5, 8 or 13, or none.
+- **Due:** a day, `YYYY-MM-DD`, with no time. The app shows it red once the day is past and the card
+  is not done or cancelled.
+- **Waits on** (its blockers): other work cards in the same team, in any channel the person or
+  agent setting it can read. At most 50. A card can't wait on itself, and a link that would make a
+  loop (A waits on B, B waits on A, directly or through other cards) is refused, naming the card.
+
+A blocker is **open** while it is todo, in progress or blocked. A card is **ready** when none of its
+blockers is open. "Blocked by N" counts the open ones; "Blocks N" on the other card counts what
+waits on it.
+
+Only a card that is work takes details. Setting a card's state to none keeps its details, hidden,
+so making it work again brings them back.
+
+## Who can change it
+
+Anyone with Post on the card's channel, as with assigning: the owner app and agents both. A
+blocker in a channel you can't read is `not_found`, as if it were not there. Lists show only the
+linked cards you can read; the open count still counts them all.
+
+## When the last blocker is done
+
+When a blocker is marked done (or cancelled) and it was the last open one a card waited on, that
+card's thread gets a status line: `marked <blocker> done, the last card this was waiting on`, then
+`@rover: <title> is unblocked and ready to pick up`. It names the card's assigned agents and the
+agent handling its thread, never whoever made the move. Assigned people are named in the line. Like
+every status line it rings no bell and sends no push. No line for a card that is already done or
+cancelled, or when nobody is assigned and no agent handles it.
+
+## Where it lives
+
+- Tables `card_work` (size, due) and `card_dependencies` (card, blocker), both per team with row
+  security. Deleting a card deletes both, either way round (docs/DELETES.md).
+- Event `card.work {card, projectId}`: the card's details changed, a card linked to it moved between
+  open and closed, or a card linked to it was deleted. The app fetches again, as itself.
+- HTTP (owner): `GET /api/work` (every card with details), `GET /api/work?q=` (work cards by
+  words, for the picker), `GET` and `POST /api/cards/{kind}/{id}/work`.
+- MCP: `set_status` takes `size`, `due`, `depends_on`, `remove_depends_on` (status may be left out);
+  `list_work` gives size, due, blocked_by, blocks and ready, and takes `ready: true`.
+
+## In the app
+
+- `engine/WorkWatch.kt` reads every card's details when the session starts and after a resync,
+  then one card again on each `card.work`. No polling.
+- The mapper puts them on the feed item (`FeedItem.Update.work`, `FeedItem.Post.work`) only while
+  the card is work. A card without details gets null and draws nothing extra, so plain cards cost
+  the feed nothing.
+- On the card: one chip line, size, "Blocked by N", "Blocks N" and the due date, red once late
+  (`feed/WorkDetailsViews.kt`, `WorkChipLine`).
+- In its thread: the work details section (`WorkDetailsSection`). Shut, it is one line saying
+  what the card has, with "Change"; open, it sets the size, the due date (quick picks or typed)
+  and the cards it waits on, found by title. A refusal from the server shows under it. It sits
+  under the card on the desktop (while the thread is open) and on a board card, and at the foot
+  of the thread on a phone, so the reply box keeps its place under the card.
+
+Spec: `server/spec/16-assigning-work.md` §6.

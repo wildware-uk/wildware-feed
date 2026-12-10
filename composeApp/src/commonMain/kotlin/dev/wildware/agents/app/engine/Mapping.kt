@@ -5,6 +5,10 @@ import dev.wildware.agents.app.feed.SecretAsk
 import dev.wildware.agents.FormFill
 import dev.wildware.agents.app.feed.FieldsForm
 import dev.wildware.agents.CardRefView
+import dev.wildware.agents.CardRef
+import dev.wildware.agents.WorkDetailsView
+import dev.wildware.agents.app.feed.WorkInfo
+import dev.wildware.agents.app.feed.WorkLink
 import dev.wildware.agents.CardKinds
 import dev.wildware.agents.HumanAuthor
 import dev.wildware.agents.app.feed.LinkedCard
@@ -300,6 +304,7 @@ internal class FeedMapper(
                 prs = update.prs,
                 statuses = liveStatuses(statuses, agents),
                 handler = handlerOf(responder, agents, handOver = true),
+                work = workInfo(CardKinds.Update, update.id, workStatus(update.status)),
             )
         }
         is PostCard -> cardTime(createdAt, activityAt, post.message.editedAt).let { time -> FeedItem.Post(
@@ -340,6 +345,7 @@ internal class FeedMapper(
             transcriptFix = post.message.transcriptFix?.fix(id, post.message),
             statuses = liveStatuses(statuses, agents),
                 handler = handlerOf(responder, agents, handOver = true),
+            work = workInfo(CardKinds.Message, id, workStatus(status)),
         ) }
     }
 
@@ -522,6 +528,33 @@ internal class FeedMapper(
 
     /** Every agent's name, by agent id, online or not, removed ones too: the dashboard's whole agent list. */
     var knownAgentNames: Map<String, String> = emptyMap()
+
+    /** Size, due date and links of each work card that has any (docs/WORK_DETAILS.md). */
+    var workDetails: Map<CardRef, WorkDetailsView> = emptyMap()
+
+    /** The details card [kind]/[id] shows: only while it is work, and only when it has some. */
+    fun workInfo(kind: String, id: String, status: WorkStatus?): WorkInfo? {
+        if (status == null) return null
+        val view = workDetails[CardRef(kind, id)] ?: return null
+        val due = view.due?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        val today = dayOf(now())
+        return WorkInfo(
+            size = view.size,
+            due = view.due,
+            dueLabel = due?.let { dueLabel(it, today) },
+            late = due != null && due < today && status.isOpen,
+            blockedBy = view.blockedBy.map { it.toWorkLink() },
+            blocks = view.blocks.map { it.toWorkLink() },
+            openBlockers = view.openBlockers,
+        )
+    }
+
+    private fun dueLabel(day: LocalDate, today: LocalDate): String = when (day.toEpochDays() - today.toEpochDays()) {
+        0L -> "Due today"
+        1L -> "Due tomorrow"
+        -1L -> "Due yesterday"
+        else -> if (day.year == today.year) "Due ${day.day} ${monthName(day)}" else "Due ${day.day} ${monthName(day)} ${day.year}"
+    }
 
     /** You, with your picture when you have one. */
     private fun owner(): Author.Owner = team.me?.avatarMediaId?.let { Author.Owner(OwnerAuthor.name, it) } ?: OwnerAuthor
@@ -1119,3 +1152,6 @@ internal const val MaxMovingBytes = 8L * 1024 * 1024
 
 /** The most pixels a frame of a moving picture may have, as the player on iPhone and desktop allows. */
 internal const val MaxMovingPixels = 4_000_000L
+
+internal fun dev.wildware.agents.WorkLinkView.toWorkLink(): WorkLink =
+    WorkLink(kind, id, title.ifBlank { "Untitled card" }, open, workStatus(status))

@@ -27,6 +27,8 @@ import dev.wildware.feed.server.domain.Subscriptions
 import dev.wildware.feed.server.domain.ThreadReads
 import dev.wildware.feed.server.domain.UpdateRow
 import dev.wildware.feed.server.domain.Updates
+import dev.wildware.feed.server.domain.WorkDetails
+import dev.wildware.feed.server.domain.work
 import dev.wildware.feed.server.domain.feed
 import dev.wildware.feed.server.domain.mayReadCard
 import dev.wildware.feed.server.domain.jsBoolean
@@ -165,13 +167,32 @@ fun ToolRegistry.registerFeedTools(app: App) {
 
     register("set_status") { call ->
         val card = Cards.oneCard(update = call.text("update_id"), message = call.text("message_id"))
-        val status = app.feed.cards.setStatus(card, call.text("status"))
-        val summary = if (status == null) {
-            "Unmarked. It is an ordinary card again."
-        } else {
-            "Marked ${status.replaceFirst('_', ' ')}. Your owner sees it on the card."
+        // Details on work (migration 089): a size, a due date, and the cards this one waits on.
+        val size = call.given("size") { it.jsNumber?.toInt() }
+        val due = call.given("due") { it.jsString }
+        val add = cardsArg(call.args, "depends_on")
+        val remove = cardsArg(call.args, "remove_depends_on")
+        val details = size != null || due != null || add.isNotEmpty() || remove.isNotEmpty()
+        if (!call.args.containsKey("status") && !details) {
+            throw invalid("nothing to change: give status, or size, due, depends_on or remove_depends_on")
         }
-        ToolResult.ok(summary, buildJsonObject { put("card", card.json); put("status", status) })
+        val status = if (call.args.containsKey("status")) {
+            app.feed.cards.setStatus(card, call.text("status"))
+        } else {
+            app.feed.cards.resolve(card).status
+        }
+        val work = if (details) app.feed.work.change(card, size, due, add, remove, call.author) else null
+        val said = when {
+            !call.args.containsKey("status") -> "Details saved."
+            status == null -> "Unmarked. It is an ordinary card again."
+            else -> "Marked ${status.replaceFirst('_', ' ')}. Your owner sees it on the card."
+        }
+        val summary = if (work == null) said else "$said ${workLine(work)}"
+        ToolResult.ok(summary, buildJsonObject {
+            put("card", card.json)
+            put("status", status)
+            work?.let { put("work", FeedViews.work(it)) }
+        })
     }
 
     register("assign_work") { call ->
@@ -209,11 +230,14 @@ fun ToolRegistry.registerFeedTools(app: App) {
             else -> app.feed.messages.projectsForAgent(call.agent.id)
         }
         val statuses = call.texts("status")
+        // ready (migration 089): only the cards with no open blocker.
+        val ready = call.args["ready"].jsBoolean == true
         // The statuses are checked first, as `listWorkInScope` does; the enum schema makes that moot.
-        val work = app.feed.cards.listWork(projectIds, statuses, call.args["limit"].jsNumber?.toInt() ?: 50, reader = call.author, assignedTo = assignedTo)
+        val work = app.feed.cards.listWork(projectIds, statuses, call.args["limit"].jsNumber?.toInt() ?: 50, reader = call.author, assignedTo = assignedTo, ready = ready)
         val assigned = app.feed.assignees.let { a ->
             a.forCards("update", work.filter { it.kind == "update" }.map { it.id }) + a.forCards("message", work.filter { it.kind == "message" }.map { it.id })
         }
+        val details = app.feed.work.forCards(work.map { CardRef(it.kind, it.id) })
         val counts = LinkedHashMap<String, Int>()
         for (item in work) counts[item.status] = (counts[item.status] ?: 0) + 1
         val summary = if (work.isEmpty()) {
@@ -235,6 +259,13 @@ fun ToolRegistry.registerFeedTools(app: App) {
                     put("status_at", item.statusAt?.let(Wire::isoOf))
                     // Only when someone is: an unassigned card reads exactly as it always has.
                     assigned[item.id]?.takeIf { it.isNotEmpty() }?.let { put("assignees", FeedViews.assignees(it)) }
+                    details[CardRef(item.kind, item.id)]?.let { d ->
+                        d.size?.let { put("size", it) }
+                        d.due?.let { put("due", it) }
+                        if (d.blockedBy.isNotEmpty()) put("blocked_by", JsonArray(d.blockedBy.map { it.toolJson }))
+                        if (d.blocks.isNotEmpty()) put("blocks", JsonArray(d.blocks.map { it.toolJson }))
+                        put("ready", d.ready)
+                    }
                 }
             }))
             put("count", work.size)
@@ -595,6 +626,8 @@ private fun readThread(app: App, call: ToolCall): ToolResult {
                 // Who it is assigned to (migration 074): a work card's people and agents.
                 if (c.kind == "update" || c.kind == "message") {
                     put("assignees", FeedViews.assignees(app.feed.assignees.forCards(c.kind, listOf(c.id))[c.id].orEmpty()))
+                    // Its size, due date and links (migration 089), only when it has any.
+                    app.feed.work.forCards(listOf(CardRef(c.kind, c.id))).values.firstOrNull()?.takeIf { !it.empty }?.let { put("work", FeedViews.work(it)) }
                 }
                 if (c.kind == "request") {
                     put("question", c.title)
@@ -666,6 +699,24 @@ internal fun secretsView(app: App, card: CardRef, args: JsonObject): JsonArray? 
 }
 
 /** The `refs` argument (migration 056): `[{ kind, id }]`, or null when it was left out. */
+/** A list of `{kind, id}` cards under [key] (set_status's depends_on), empty when left out. */
+private fun cardsArg(args: JsonObject, key: String): List<CardRef> = (args[key] as? JsonArray)?.map {
+    val o = it as? JsonObject ?: throw invalid("$key must be a list of { kind, id }")
+    CardRef(o["kind"].jsString ?: "", o["id"].jsString ?: "")
+}.orEmpty()
+
+/** One line saying what a card's details are now. */
+private fun workLine(w: WorkDetails.Details): String = listOfNotNull(
+    w.size?.let { "Size $it." },
+    w.due?.let { "Due $it." },
+    when {
+        w.openBlockers > 0 -> "Waiting on ${w.openBlockers} open card${plural(w.openBlockers)}."
+        w.blockedBy.isNotEmpty() -> "Ready: everything it waits on is finished."
+        else -> null
+    },
+    w.blocks.takeIf { it.isNotEmpty() }?.let { "${it.size} card${plural(it.size)} wait${if (it.size == 1) "s" else ""} on it." },
+).joinToString(" ").ifEmpty { "No size, due date or links." }
+
 internal fun refsArg(args: JsonObject): List<CardRef>? = (args["refs"] as? JsonArray)?.map {
     val o = it as JsonObject
     CardRef(o["kind"].jsString ?: "", o["id"].jsString ?: "")
@@ -707,6 +758,16 @@ internal object FeedViews {
     fun assignees(ws: List<Assignees.Who>): JsonArray = JsonArray(ws.map { w ->
         buildJsonObject { put("kind", w.kind); put("id", w.id); put("name", w.name) }
     })
+
+    /** A work card's details as agents read them (migration 089). */
+    fun work(d: WorkDetails.Details): JsonObject = buildJsonObject {
+        put("size", d.size?.let(::JsonPrimitive) ?: JsonNull)
+        put("due", d.due?.let(::JsonPrimitive) ?: JsonNull)
+        put("blocked_by", JsonArray(d.blockedBy.map { it.toolJson }))
+        put("blocks", JsonArray(d.blocks.map { it.toolJson }))
+        put("open_blockers", d.openBlockers)
+        put("ready", d.ready)
+    }
 
     /** A group (a project, in the app), as a channel names it. */
     fun groupRef(g: GroupRow): JsonObject = buildJsonObject { put("id", g.id); put("slug", g.slug); put("name", g.name) }

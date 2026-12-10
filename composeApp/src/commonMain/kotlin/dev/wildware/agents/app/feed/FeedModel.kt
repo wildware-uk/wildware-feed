@@ -618,6 +618,8 @@ sealed interface FeedItem {
         val prs: List<dev.wildware.agents.PrView> = emptyList(),
         override val statuses: List<LiveStatus> = emptyList(),
         override val handler: ThreadHandler? = null,
+        /** Its size, due date and links when it is work and has any (docs/WORK_DETAILS.md). */
+        val work: WorkInfo? = null,
     ) : Threaded {
         override val starter: Author get() = Author.AgentAuthor(agent)
     }
@@ -767,6 +769,8 @@ sealed interface FeedItem {
         val transcriptFix: TranscriptFix? = null,
         override val statuses: List<LiveStatus> = emptyList(),
         override val handler: ThreadHandler? = null,
+        /** Its size, due date and links when it is work and has any (docs/WORK_DETAILS.md). */
+        val work: WorkInfo? = null,
     ) : Threaded {
         override val title: String get() = body.lineSequence().first().take(120)
         override val starter: Author get() = author
@@ -845,6 +849,8 @@ data class FeedState(
     val assign: AssignState? = null,
     /** The "Who hears this" list, while open (docs/THREAD_FOLLOWERS.md). */
     val follow: FollowState? = null,
+    /** A work card's details being changed in its thread: the "Waits on" search, saving, a problem. */
+    val workEdit: WorkEditState? = null,
     /** The Docs tab, while it is on screen: the channel's linked docs (server migration 076). */
     val docs: DocsState = DocsState(),
     /** The Media tab, while it is on screen: the channel's pictures, videos and files. */

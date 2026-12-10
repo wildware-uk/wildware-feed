@@ -25,6 +25,9 @@ import dev.wildware.feed.server.domain.Board
 import dev.wildware.feed.server.domain.board
 import dev.wildware.feed.server.domain.Assignees
 import dev.wildware.feed.server.domain.assignees
+import dev.wildware.feed.server.domain.Reads
+import dev.wildware.feed.server.domain.WorkDetails
+import dev.wildware.feed.server.domain.work
 import dev.wildware.feed.server.db.Viewer
 import dev.wildware.feed.server.domain.Js
 import io.ktor.http.HttpMethod
@@ -302,6 +305,57 @@ fun Route.feedRoutes(app: App) {
                 put("removed", JsonArray(change.removed.map { it.json }))
                 put("status", change.status)
             })
+        },
+    )
+
+    // Details on work (migration 089, docs/WORK_DETAILS.md): every card's that has any, for the
+    // feed's chips; work cards found by words, for the dependency picker; and one card's, to read or change.
+    endpoint(
+        "/api/work",
+        HttpMethod.Get to {
+            val params = call.request.queryParameters
+            if (params["q"] != null) {
+                val asked = Js.number(params["limit"] ?: "")
+                val limit = if (Js.isInteger(asked) && asked > 0) minOf(asked, 50.0).toInt() else 20
+                val found = app.feed.cards.listWork(null, null, limit, query = params["q"])
+                call.respondOwner(200, buildJsonObject {
+                    put("work", JsonArray(found.map { w ->
+                        buildJsonObject {
+                            put("card", CardRef(w.kind, w.id).json)
+                            put("projectId", w.projectId)
+                            put("status", w.status)
+                            put("title", Reads.cut(Reads.firstLine(w.title?.takeIf { it.isNotBlank() } ?: w.summary), Board.TITLE_MAX))
+                        }
+                    }))
+                })
+            } else {
+                call.respondOwner(200, buildJsonObject {
+                    put("details", JsonArray(app.feed.work.all().map { it.json }))
+                    put("sizes", JsonArray(WorkDetails.SIZES.map(::JsonPrimitive)))
+                })
+            }
+        },
+    )
+
+    endpoint(
+        "/api/cards/{kind}/{id}/work",
+        HttpMethod.Get to { call.respondOwner(200, app.feed.work.of(card()).json) },
+        HttpMethod.Post to {
+            val body = call.lenientObjectBody()
+            fun refs(key: String): List<CardRef> = when (val list = body[key]) {
+                null, is JsonNull -> emptyList()
+                is JsonArray -> list.map { item ->
+                    val o = item as? JsonObject ?: throw invalid("$key must be a list of { kind, id }")
+                    CardRef(o["kind"].jsString ?: "", o["id"].jsString ?: "")
+                }
+                else -> throw invalid("$key must be a list of { kind, id }")
+            }
+            val size = body["size"]?.let { v ->
+                Given(if (v is JsonNull) null else (v as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull() ?: throw invalid("size must be a whole number of story points, or null"))
+            }
+            val due = body["due"]?.let { v -> Given(if (v is JsonNull) null else v.jsString ?: throw invalid("due must be a date as YYYY-MM-DD, or null")) }
+            val details = app.feed.work.change(card(), size, due, refs("add"), refs("remove"), Viewer.MEMBER + call.person.id)
+            call.respondOwner(200, details.json)
         },
     )
 

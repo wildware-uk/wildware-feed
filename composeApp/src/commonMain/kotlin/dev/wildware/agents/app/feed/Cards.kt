@@ -371,6 +371,8 @@ fun UpdateCard(
                 // Who handles its thread, and the newest live status, one line; its thread (inline or opened) shows them in full.
                 if (!inThread && !LocalInlineThreads.current) CardHandlerLine(item, Modifier.padding(bottom = 6.dp))
                 if (density == Density.Compact) Chips(item.level, item.status, item.high, Modifier.padding(bottom = 8.dp), onStatus = chooseStatus, critical = item.critical)
+                // Size, "Blocked by N" and due date; its thread shows them in full. Nothing drawn for a card without any.
+                if (!inThread && item.work != null) WorkChipLine(item.work, item.status, Modifier.padding(bottom = 8.dp))
                 Text(
                     remember(item.title) { Emoji.render(item.title) },
                     Modifier.semantics { heading() },
@@ -1157,6 +1159,7 @@ fun PostCard(item: FeedItem.Post, modifier: Modifier = Modifier, density: Densit
                 // Who handles its thread, and the newest live status, one line; its thread (inline or opened) shows them in full.
                 if (!inThread && !LocalInlineThreads.current) CardHandlerLine(item, Modifier.padding(bottom = 6.dp))
                 if (density == Density.Compact && item.status != null) Chips(null, item.status, modifier = Modifier.padding(bottom = 8.dp), onStatus = chooseStatus)
+                if (!inThread && item.work != null) WorkChipLine(item.work, item.status, Modifier.padding(bottom = 8.dp))
                 if (fold?.folded == true) {
                     FoldedSummary(item.body, item.replyCount)
                     return@Column

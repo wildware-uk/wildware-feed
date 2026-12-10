@@ -1,5 +1,6 @@
 package dev.wildware.agents.app.engine
 
+import dev.wildware.agents.WorkChange
 import dev.wildware.agents.channelMedia
 import dev.wildware.agents.connectGitHub
 import dev.wildware.agents.disconnectGitHub
@@ -143,6 +144,8 @@ class DashboardSession(
     /** The Assign picker while it is open; a save reads the board again. */
     private val assign = AssignWatch(client, scope) { board.reread() }
     private val follow = FollowWatch(client, scope)
+    /** Size, due date and links of work cards, and the thread section changing them (docs/WORK_DETAILS.md). */
+    private val work = WorkWatch(client, scope)
 
     private val mutableAlerts = MutableStateFlow(AlertSettings())
 
@@ -367,6 +370,14 @@ class DashboardSession(
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     /** What the state adds on top of the feed: settings, the post target, devices and the known agents. */
+    /** What the feed's mapper reads besides the feed: people, agents' pictures and names, work details. */
+    private data class MapperInputs(
+        val team: dev.wildware.agents.app.feed.TeamState,
+        val avatars: Map<String, String>,
+        val agentNames: Map<String, String>,
+        val work: Map<dev.wildware.agents.CardRef, dev.wildware.agents.WorkDetailsView>,
+    )
+
     private data class Side(val extras: Extras, val postTarget: String?, val devices: Triple<DeviceList, dev.wildware.agents.app.feed.SecretList, dev.wildware.agents.app.feed.FeedbackState>, val known: List<dev.wildware.agents.AgentRecord>,
         val followsAndGroups: Pair<dev.wildware.agents.Follows, List<dev.wildware.agents.GroupView>>,
     )
@@ -440,17 +451,18 @@ class DashboardSession(
 
     val state: StateFlow<FeedState> = combine(
         combine(
-            combine(feeds.flatMapLatest { it.state }, dashboard.waiting, combine(mutableTeam, agentAvatars, knownAgentNames, ::Triple), ::Triple),
+            combine(feeds.flatMapLatest { it.state }, dashboard.waiting, combine(mutableTeam, agentAvatars, knownAgentNames, work.details, ::MapperInputs), ::Triple),
             dashboard.projects,
             dashboard.online,
             outbox.items,
             selected,
         ) { (feed, questions, teamAndAvatars), projects, online, items, slug ->
-            val (team, avatars, agentNames) = teamAndAvatars
+            val (team, avatars, agentNames, workDetails) = teamAndAvatars
             // Who wrote what, once there is more than one person (migration 055), and their pictures.
             mapper.team = team
             mapper.agentAvatars = avatars
             mapper.knownAgentNames = agentNames
+            mapper.workDetails = workDetails
             // Every waiting question, thread ones included: the engine's feed leaves those out of its top.
             mapper.map(feed, projects, online, items, slug, everyQuestion = questions).copy(team = team)
         },
@@ -478,6 +490,7 @@ class DashboardSession(
         combine(feed, board.state, assign.state, combine(mutablePlan, upsell, ::Pair), mutableUpgrade) { shown, onBoard, assigning, (plan, offer), upgrade ->
             shown.copy(board = onBoard, assign = assigning, plan = plan, upgrade = upgrade, upsell = offer)
         }.combine(follow.state) { shown, listing -> shown.copy(follow = listing) }
+            .combine(work.edit) { shown, editing -> shown.copy(workEdit = editing) }
             .combine(docs.state) { shown, onDocs -> shown.copy(docs = onDocs) }
             .combine(mediaTab.state) { shown, onMedia -> shown.copy(media = onMedia) }
             .combine(mutableGitHub) { shown, github -> shown.copy(github = github) }
@@ -1180,6 +1193,8 @@ class DashboardSession(
         scope.launch {
             dashboard.memberChanges.collect { type ->
                 if (type != "people.updated" && type != "member_groups.updated") loadAgents()
+                // Missed events: the work details may have moved too.
+                if (type == dev.wildware.agents.StreamEvent.Resync) work.reload()
                 if (type == "people.updated" || type == "member_groups.updated" || type == dev.wildware.agents.StreamEvent.Resync) {
                     val known = mutableTeam.value
                     if (known.supported && known.loaded) loadTeam()
@@ -1188,6 +1203,9 @@ class DashboardSession(
         }
         // A thread's followers changed: the open "Who hears this" list reads again (docs/THREAD_FOLLOWERS.md).
         scope.launch { dashboard.followerChanges.collect { follow.changed(it) } }
+        // Work details: all of them now, then each card again as it changes (docs/WORK_DETAILS.md).
+        work.reload()
+        scope.launch { dashboard.workChanges.collect { work.changed(it) } }
         // Early, so the account sheet knows whether this dashboard has secrets at all.
         scope.launch { loadSecrets(null) }
         // Another process queued, sent or dropped something: show it, and send what is new.
@@ -1347,6 +1365,14 @@ class DashboardSession(
             }
             is FeedEvent.SetFollower -> follow.set(event.agentId, event.follows)
             is FeedEvent.CloseFollowers -> follow.close()
+            is FeedEvent.SetWorkSize -> cardRef(event.targetId)?.let { work.change(it, WorkChange.size(event.size)) }
+            is FeedEvent.SetWorkDue -> cardRef(event.targetId)?.let { work.change(it, WorkChange.due(event.due)) }
+            is FeedEvent.SetBlocker -> cardRef(event.targetId)?.let { card ->
+                val other = dev.wildware.agents.CardRef(event.kind, event.id)
+                work.change(card, if (event.add) WorkChange.add(other) else WorkChange.remove(other))
+            }
+            is FeedEvent.SearchWork -> cardRef(event.targetId)?.let { work.search(it, event.query) }
+            is FeedEvent.CloseWorkEdit -> work.closeEdit(event.targetId)
             is FeedEvent.Pin -> cardRef(event.targetId)?.let { actions.pin(it, event.pinned) }
             is FeedEvent.SetField -> cardRef(event.targetId)?.let { actions.setField(it, event.name, event.value) }
             is FeedEvent.OpenThread -> dashboard.markRead(event.cardId)

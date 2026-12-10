@@ -193,7 +193,9 @@ class McpEdgeTest : ParityTest() {
         a.sdk("end_session", obj("session_id" to 1), "Invalid input: expected string, received number at session_id")
 
         val statuses = "Invalid option: expected one of \"todo\"|\"in_progress\"|\"blocked\"|\"done\"|\"cancelled\""
-        a.sdk("set_status", obj(), "$statuses at status")
+        // On the Kotlin server status is optional (a call may set only a size, a due date or links).
+        if (Parity.kotlin) a.refused("set_status", obj(), "invalid_argument", "name one of: update, message, request")
+        else a.sdk("set_status", obj(), "$statuses at status")
         a.sdk("set_status", obj("status" to "nope"), "$statuses at status")
         a.sdk("set_status", obj("status" to 3), "$statuses at status")
         a.sdk("list_work", obj("limit" to 1.5), "Invalid input: expected int, received number at limit")
@@ -546,10 +548,11 @@ class McpEdgeTest : ParityTest() {
             a.ok("set_status", obj(key to id, "status" to status))
             delay(5) // distinct status times, so the order is by them
         }
+        // The Kotlin server says whether each card waits on nothing open (work details, migration 089).
         fun item(kind: String, id: String, status: String, summary: String) = obj(
             "kind" to kind, "id" to id, "project_id" to p.id, "status" to status, "title" to null, "summary" to summary,
             "author" to author, "created_at" to TS, "status_at" to TS,
-        )
+        ).let { if (Parity.kotlin) JsonObject(it + ("ready" to JsonPrimitive(true))) else it }
         val all = listOf(
             item("message", m, "todo", "msg work"), item("update", w2, "todo", "w2"),
             item("update", w1, "blocked", "w1"), item("update", long, "todo", "one " + "x".repeat(236) + "…"),

@@ -40,6 +40,8 @@ object Access {
         "GET /api/cards/{kind}/{id}/blocks" to M,
         "GET /api/thread-statuses" to M, // live statuses on threads (migration 084)
         "GET /api/cards/{kind}/{id}/assignees" to M,
+        "GET /api/work" to M, // details on work, or work cards found by words (migration 089)
+        "GET /api/cards/{kind}/{id}/work" to M,
         "GET /api/cards/{kind}/{id}/agents" to M, // which agents hear a thread (docs/THREAD_FOLLOWERS.md)
         "GET /api/projects/{reference}/agents" to M,
         "GET /api/github" to M, // whether GitHub is connected, and to which accounts (docs/GITHUB.md)
@@ -61,6 +63,7 @@ object Access {
         "POST /api/cards/{kind}/{id}/status" to M,
         "POST /api/cards/{kind}/{id}/board" to M, // a finished card off the board, or back: Post on its channel
         "POST /api/cards/{kind}/{id}/assignees" to M, // who it is assigned to: Post on its channel
+        "POST /api/cards/{kind}/{id}/work" to M, // size, due date and blockers: Post on its channel (migration 089)
         "POST /api/cards/{kind}/{id}/reactions" to M,
         "POST /api/cards/{kind}/{id}/tags" to M,
         "POST /api/cards/{kind}/{id}/fields" to M,

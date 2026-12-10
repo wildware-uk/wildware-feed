@@ -152,6 +152,7 @@ class Updates(private val feed: Feed) {
         if (update.deletedAt != null) return@op update
         val at = feed.now()
         db.update("UPDATE updates SET deleted_at = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", at, update.id)
+        val linked = feed.work.linkedTo(CardRef("update", update.id))
         Wipe.update(db, update.id)
         // Its comments go with it, as a feed post's replies do. A question asked on it is its own card.
         val comments = db.query(
@@ -162,6 +163,8 @@ class Updates(private val feed: Feed) {
             Wipe.message(db, id)
         }
         feed.publish("update.deleted", buildJsonObject { put("updateId", update.id); put("projectId", update.projectId) })
+        // The work it was linked to lost a link (migration 089).
+        feed.work.announce(linked)
         find(update.id)!!
     }
 

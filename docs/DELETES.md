@@ -13,6 +13,8 @@ the `delete_message` tool:
 - its blocks, fields, tags, refs to other cards, embeds and app views;
 - the secrets attached to it (the link only: the secret itself stays in the vault);
 - who was assigned to it, its @mentions, and its alerts in the notifications list;
+- its size and due date, and its links to other work both ways: what it waited on, and what
+  waited on it (docs/WORK_DETAILS.md);
 - its files: they stop being served at once, and the media sweeper deletes the stored copies within
   about 75 minutes (a copy another card still uses stays for that card).
 

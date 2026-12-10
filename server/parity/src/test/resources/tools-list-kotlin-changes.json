@@ -3338,5 +3338,224 @@
   "why": "Docs show uploaded pictures, videos, sounds and files (migration 088).",
   "replace": "3. Pass the media_id to post_update as media_ids (or to attach_media if the update is\n   already posted).",
   "with": "3. Pass the media_id to post_update as media_ids (or to attach_media if the update is\n   already posted), or put it in a doc: ![caption](media:<id>) or [name](media:<id>) in\n   create_doc or edit_doc. An upload on nothing is cleared after a day, so save the doc by then."
+ },
+ {
+  "tool": "set_status",
+  "path": [
+   "description"
+  ],
+  "why": "Details on work (migration 089, docs/WORK_DETAILS.md): a size, a due date and the cards a card waits on; list_work says which work is ready.",
+  "replace": "  something in the feed is the usual case.\n- status (required): \"todo\", \"in_progress\", \"blocked\", \"done\", \"cancelled\", or null to\n  stop calling it work at all.",
+  "with": "  something in the feed is the usual case.\n- status: \"todo\", \"in_progress\", \"blocked\", \"done\", \"cancelled\", or null to stop calling\n  it work at all. Leave it out to keep the state and change only the details below.\n\nDetails on work (all optional, and only on a card that is work):\n- size: story points, 1, 2, 3, 5, 8 or 13; null for none.\n- due: the day it is due, \"YYYY-MM-DD\"; null for none.\n- depends_on: work cards this one waits on, each { kind, id }, in any channel you can\n  read. A card can't wait on itself, nor on a card that already waits on it.\n- remove_depends_on: links to take off, each { kind, id }."
+ },
+ {
+  "tool": "set_status",
+  "path": [
+   "description"
+  ],
+  "why": "Details on work (migration 089, docs/WORK_DETAILS.md): a size, a due date and the cards a card waits on; list_work says which work is ready.",
+  "replace": "say it for you.",
+  "with": "say it for you.\n\nWhen you plan work, size it and link what has to happen first (depends_on): your owner\nsees the size, the due date and \"Blocked by N\" on the card. When the last card another\none waits on is marked done, that card's thread tells whoever is assigned it that it is\nready."
+ },
+ {
+  "tool": "set_status",
+  "path": [
+   "description"
+  ],
+  "why": "Details on work (migration 089, docs/WORK_DETAILS.md): a size, a due date and the cards a card waits on; list_work says which work is ready.",
+  "replace": "\nReturns { card: { kind, id }, status }.",
+  "with": "\nReturns { card: { kind, id }, status }, and work: { size, due, blocked_by, blocks,\nopen_blockers, ready } when you changed details."
+ },
+ {
+  "tool": "set_status",
+  "path": [
+   "description"
+  ],
+  "why": "Details on work (migration 089, docs/WORK_DETAILS.md): a size, a due date and the cards a card waits on; list_work says which work is ready.",
+  "replace": "\"invalid_argument\" means you named no card or more than one, a state that is not one of\nthe five, or a kind that cannot carry one.",
+  "with": "\"invalid_argument\" means you named no card or more than one, a state that is not one of\nthe five, or a kind that cannot carry one; or a size, a date or a link that can't be (the\nmessage says which, such as a loop)."
+ },
+ {
+  "tool": "set_status",
+  "path": [
+   "inputSchema",
+   "properties",
+   "status",
+   "description"
+  ],
+  "why": "Details on work (migration 089, docs/WORK_DETAILS.md): a size, a due date and the cards a card waits on; list_work says which work is ready.",
+  "was": "\"todo\" (work nobody has started), \"in_progress\" (you are on it now), \"blocked\" (something outside this card has to happen first), \"done\", or \"cancelled\" (it is not going to happen). null takes the mark off entirely, leaving an ordinary card.",
+  "now": "\"todo\" (work nobody has started), \"in_progress\" (you are on it now), \"blocked\" (something outside this card has to happen first), \"done\", or \"cancelled\" (it is not going to happen). null takes the mark off entirely, leaving an ordinary card. Leave it out to change only the details."
+ },
+ {
+  "tool": "set_status",
+  "path": [
+   "inputSchema",
+   "properties",
+   "size"
+  ],
+  "why": "Details on work (migration 089, docs/WORK_DETAILS.md): a size, a due date and the cards a card waits on; list_work says which work is ready.",
+  "now": {
+   "anyOf": [
+    {
+     "type": "integer",
+     "enum": [
+      1,
+      2,
+      3,
+      5,
+      8,
+      13
+     ]
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "description": "How big the work is, in story points: 1, 2, 3, 5, 8 or 13. null takes the size off."
+  }
+ },
+ {
+  "tool": "set_status",
+  "path": [
+   "inputSchema",
+   "properties",
+   "due"
+  ],
+  "why": "Details on work (migration 089, docs/WORK_DETAILS.md): a size, a due date and the cards a card waits on; list_work says which work is ready.",
+  "now": {
+   "anyOf": [
+    {
+     "type": "string",
+     "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "description": "The day it is due, as YYYY-MM-DD, with no time. null takes the date off."
+  }
+ },
+ {
+  "tool": "set_status",
+  "path": [
+   "inputSchema",
+   "properties",
+   "depends_on"
+  ],
+  "why": "Details on work (migration 089, docs/WORK_DETAILS.md): a size, a due date and the cards a card waits on; list_work says which work is ready.",
+  "now": {
+   "description": "Work cards this one waits on (its blockers), each { kind, id }. Adds to the links it has. Refused if it would make a loop.",
+   "type": "array",
+   "maxItems": 50,
+   "items": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "update",
+       "message"
+      ],
+      "description": "An update (post_update) or a post (a message)."
+     },
+     "id": {
+      "type": "string",
+      "description": "Its id, as list_work or get_messages gives it."
+     }
+    },
+    "required": [
+     "kind",
+     "id"
+    ]
+   }
+  }
+ },
+ {
+  "tool": "set_status",
+  "path": [
+   "inputSchema",
+   "properties",
+   "remove_depends_on"
+  ],
+  "why": "Details on work (migration 089, docs/WORK_DETAILS.md): a size, a due date and the cards a card waits on; list_work says which work is ready.",
+  "now": {
+   "description": "Links to take off, each { kind, id }: cards this one should no longer wait on.",
+   "type": "array",
+   "maxItems": 50,
+   "items": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "update",
+       "message"
+      ],
+      "description": "An update (post_update) or a post (a message)."
+     },
+     "id": {
+      "type": "string",
+      "description": "Its id, as list_work or get_messages gives it."
+     }
+    },
+    "required": [
+     "kind",
+     "id"
+    ]
+   }
+  }
+ },
+ {
+  "tool": "set_status",
+  "path": [
+   "inputSchema",
+   "required"
+  ],
+  "why": "Details on work (migration 089, docs/WORK_DETAILS.md): a size, a due date and the cards a card waits on; list_work says which work is ready.",
+  "was": [
+   "status"
+  ],
+  "now": []
+ },
+ {
+  "tool": "list_work",
+  "path": [
+   "description"
+  ],
+  "why": "Details on work (migration 089, docs/WORK_DETAILS.md): a size, a due date and the cards a card waits on; list_work says which work is ready.",
+  "replace": "  unless you name a channel.",
+  "with": "  unless you name a channel.\n- ready (optional): true for only the cards with no open blocker, so you can start them now."
+ },
+ {
+  "tool": "list_work",
+  "path": [
+   "description"
+  ],
+  "why": "Details on work (migration 089, docs/WORK_DETAILS.md): a size, a due date and the cards a card waits on; list_work says which work is ready.",
+  "replace": "marked \"in_progress\", and use it with [\"blocked\"] when you have capacity: a blocked\ncard is where the work is actually stuck.",
+  "with": "marked \"in_progress\", and use it with [\"blocked\"] when you have capacity: a blocked\ncard is where the work is actually stuck. Looking for the next thing to do? Ask with\nready: true and status [\"todo\"]: those cards wait on nothing."
+ },
+ {
+  "tool": "list_work",
+  "path": [
+   "description"
+  ],
+  "why": "Details on work (migration 089, docs/WORK_DETAILS.md): a size, a due date and the cards a card waits on; list_work says which work is ready.",
+  "replace": "Returns { work: [{ kind, id, project_id, status, title, summary, author, created_at,\nstatus_at, assignees? }], count }. assignees ([{ kind, id, name }]) is there\nwhen someone is assigned. `kind` is \"update\" or \"message\" and `id` with it is what",
+  "with": "Returns { work: [{ kind, id, project_id, status, title, summary, author, created_at,\nstatus_at, assignees?, size?, due?, blocked_by?, blocks?, ready }], count }. assignees\n([{ kind, id, name }]) is there when someone is assigned; size and due when set;\nblocked_by (what it waits on) and blocks (what waits on it), each [{ kind, id, title,\nstatus, done }], when it has links. ready is false while anything it waits on is open. `kind` is \"update\" or \"message\" and `id` with it is what"
+ },
+ {
+  "tool": "list_work",
+  "path": [
+   "inputSchema",
+   "properties",
+   "ready"
+  ],
+  "why": "Details on work (migration 089, docs/WORK_DETAILS.md): a size, a due date and the cards a card waits on; list_work says which work is ready.",
+  "now": {
+   "description": "true for only the cards with no open blocker (nothing they wait on is still todo, in progress or blocked).",
+   "type": "boolean"
+  }
  }
 ]

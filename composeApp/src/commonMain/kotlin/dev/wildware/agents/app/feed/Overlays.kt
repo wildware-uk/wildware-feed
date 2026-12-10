@@ -775,7 +775,7 @@ fun PhoneThreadScreen(ui: FeedUi, item: Threaded, widthPx: Float, safeArea: Safe
                     Spacer(Modifier.height(8.dp))
                     // Each agent's live status, pinned above the card.
                     // Who handles it, pinned above the card.
-                    ThreadHandlerHeader(item, Modifier.padding(bottom = 6.dp))
+                    ThreadHandlerHeader(item, Modifier.padding(bottom = 6.dp), details = false)
                     PinnedStatuses(item, Modifier.padding(bottom = 8.dp))
                     // Lit while it is open to edit in the box below.
                     CompositionLocalProvider(LocalLit provides (ui.boxEditing == item.id)) {
@@ -799,6 +799,8 @@ fun PhoneThreadScreen(ui: FeedUi, item: Threaded, widthPx: Float, safeArea: Safe
                         key(reply.id) { InteractiveReply(reply) }
                         if (i == order.newLineAfter) NewDivider(item.unreadReplies, newAbove = true)
                     }
+                    // Work details at the foot on a phone, so the box keeps its place under the card.
+                    if (item.workState != null) WorkDetailsSection(item, Modifier.padding(top = 8.dp))
                     Spacer(Modifier.height(12.dp))
                     // Room to scroll into while writing, so the card above growing can always be made up for.
                     if (writing) Spacer(Modifier.height(with(LocalDensity.current) { scroll.viewportSize.toDp() }))

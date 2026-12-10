@@ -108,6 +108,11 @@ TestFlight build, add a DNS record, review this copy) is a card instead: post_up
 status "todo" and assignees ["Sam"] in one call, then carry on with other work. When they
 mark it done, a line in its thread tells you, wherever you are.
 
+Work has details too: a size in story points (1, 2, 3, 5, 8, 13), a due date, and the cards it
+waits on. When you plan work, set them with set_status (size, due, depends_on). Pick up ready
+work first: list_work({ready: true}) lists only cards with nothing open to wait on. When the
+last card a card waits on is done, a line in its thread tells whoever is assigned it.
+
 Each channel has docs: markdown pages people and agents keep together, for what should outlast
 a thread (plans, decisions, how-tos, specs). A channel's Index doc says what the channel is for
 and links to its docs. Read it first when you start work in a channel (read_doc with just the

@@ -90,3 +90,49 @@ person's membership id, handle (with or without `@`) or name. A name that fits m
 - `list_work` gains `assigned_to` (`"me"` or a name or id). With it and no channel, it looks in every
   channel the agent can read, followed or not. Each item has `assignees`.
 - `get_messages` with a card id: `thread.card.assignees`.
+
+## 6. Details on work
+
+Migration 089, docs/WORK_DETAILS.md. A work card carries a size (1, 2, 3, 5, 8, 13 or none), a due
+day (`YYYY-MM-DD` or none) and the work cards it waits on (its blockers).
+
+Tables: `card_work {team_id, card_kind, card_id, size, due, updated_by, updated_at}`, one row per card,
+gone when both are none; `card_dependencies {team_id, card_kind, card_id, blocker_kind, blocker_id,
+created_by, created_at}`, one row per link. Kinds are `update` or `message`. Both have row security.
+Wipe deletes both for a card, either end of a link.
+
+Rules:
+- Changing needs Post on the card's channel and a card with a work state (`invalid_argument` if not).
+  A blocker must be a work card the actor can read (`not_found` otherwise).
+- At most 50 blockers. Self links and loops are `invalid_argument`; the loop message names the card
+  that already waits on this one.
+- Open = todo, in_progress, blocked. `openBlockers` counts every open blocker; `blockedBy` and `blocks`
+  list only those the reader can see. `ready` = no open blocker.
+- When a card's state moves between open and closed, each card it blocks and each card blocking it
+  gets `card.work`. Deleting a card sends `card.work` for every card it was linked to. When it
+  becomes done or cancelled and a dependent card, itself open, has no open blocker left, that card's
+  thread gets a status line (`source: "status"`) naming its assigned agents and its responder agent,
+  never the mover: `marked <blocker title> done, the last card this was waiting on`, then
+  `@rover: <title> is unblocked and ready to pick up (Sam, it is yours).` None when nobody is there to
+  tell.
+
+Event: `card.work {card, projectId}`, filtered by channel.
+
+HTTP (member):
+- `GET /api/work`: `{details: [Details], sizes}` for every readable work card with any detail.
+- `GET /api/work?q=<words>&limit=<1..50, default 20>`: `{work: [{card, projectId, status, title}]}`,
+  work cards whose title or text holds the words, newest movement first.
+- `GET /api/cards/{kind}/{id}/work`: `Details`.
+- `POST /api/cards/{kind}/{id}/work` (Post on the channel): `{size?, due?, add?: [{kind, id}],
+  remove?: [{kind, id}]}`. A key left out keeps its value; `null` clears it. Answers `Details`.
+
+`Details` is `{card, projectId, status, size, due, blockedBy: [Linked], blocks: [Linked],
+openBlockers, ready}`; `Linked` is `{kind, id, projectId, title, status, open}`.
+
+MCP:
+- `set_status` takes `size`, `due`, `depends_on`, `remove_depends_on` ([{kind, id}]). `status` may be
+  left out to change only details; with neither it is `invalid_argument`. With details it also
+  returns `work: {size, due, blocked_by, blocks, open_blockers, ready}`.
+- `list_work` takes `ready: true` (only cards with no open blocker). Each item adds `size`, `due`,
+  `blocked_by`, `blocks` (each `[{kind, id, project_id, title, status, done}]`) when set, and `ready`.
+- `get_messages` with a card id: `thread.card.work` when the card has details.

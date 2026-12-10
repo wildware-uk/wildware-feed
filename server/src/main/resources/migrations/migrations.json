@@ -614,5 +614,12 @@
   "file": "088-doc-media.sql",
   "rebuildsTables": false,
   "checksum": "082f6ba67dcab28391b125002b6a6346e4a9ec5e02f87241febbe5504bfdddb0"
+ },
+ {
+  "version": 89,
+  "name": "work-details",
+  "file": "089-work-details.sql",
+  "rebuildsTables": false,
+  "checksum": "70509b0e56d64cb9cf3a063059d9b8a1110729291dbcc7af51d7ea5bdca59f61"
  }
 ]

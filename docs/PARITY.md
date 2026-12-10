@@ -182,6 +182,7 @@ It doesn't, beyond oldest first.
 | 122 | Who handles each thread, and handing it over (docs/THREAD_RESPONDER.md) | App only | — | Yes: a chip with the agent's avatar and name on each card, "Handled by" and "Also here" at the top of the thread; a tap opens the hand-over list (`app/feed/ThreadHandlerViews.kt`) | Yes | App only | — |
 | 125 | Who follows a thread: the small "followed this thread" lines, and the owner adding or removing an agent (docs/THREAD_FOLLOWERS.md) | App only | — | Yes: "Who hears this" under "Handled by" opens the list; Remove on thread-level followers, Add for the rest (`app/feed/ThreadFollowersViews.kt`) | Yes | App only | — |
 | 126 | Pictures, videos, sounds and files in docs (docs/DOC_MEDIA.md) | App only | — | Yes: `media:<id>` refs show in place in the reader, history and preview; Attach in the editor, plus drop and paste on desktop (`app/feed/DocMediaViews.kt`) | Yes | App only | — |
+| 127 | Details on work: size, due date and the cards a card waits on (docs/WORK_DETAILS.md) | App only | — | Yes: one chip line on a work card (size, "Blocked by N", due, red when late); a Details section in its thread to set them and pick blockers by title (`app/feed/WorkDetailsViews.kt`) | Yes | App only | — |
 
 ## What is left
 

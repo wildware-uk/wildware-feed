@@ -229,6 +229,16 @@ sealed interface FeedEvent {
     /** Add this agent to the open thread ([follows] true) or take it off. Owner only. */
     data class SetFollower(val agentId: String, val follows: Boolean) : FeedEvent
     data object CloseFollowers : FeedEvent
+    /** A work card's size in story points ([WorkSizes]); null takes it off (docs/WORK_DETAILS.md). */
+    data class SetWorkSize(val targetId: String, val size: Int?) : FeedEvent
+    /** A work card's due date as YYYY-MM-DD; null takes it off. */
+    data class SetWorkDue(val targetId: String, val due: String?) : FeedEvent
+    /** The work card [targetId] waits on the card [kind]/[id] ([add] true), or stops waiting on it. */
+    data class SetBlocker(val targetId: String, val kind: String, val id: String, val add: Boolean) : FeedEvent
+    /** Words typed in a work card's "Waits on" search. */
+    data class SearchWork(val targetId: String, val query: String) : FeedEvent
+    /** The work details section left the screen: its search and any problem go. */
+    data class CloseWorkEdit(val targetId: String) : FeedEvent
     /** Save which alerts this device gets; null is every alert. */
     data class SetAlertPrefs(val prefs: AlertPrefs?) : FeedEvent
     /** Read how long the dashboard keeps media again, after a read that failed. */
