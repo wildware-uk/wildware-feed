@@ -12,8 +12,8 @@ sealed interface TransferState {
 
     data object Running : TransferState
 
-    /** The last try did not work, said in a word or two. Retry sends it now. */
-    data class Failed(val reason: String) : TransferState
+    /** The last try did not work, said in a word or two. Retry sends it now, unless [canRetry] is false. */
+    data class Failed(val reason: String, val canRetry: Boolean = true) : TransferState
 }
 
 /** One file on its way up. [id] is the media id its stand-in has in the thread. */

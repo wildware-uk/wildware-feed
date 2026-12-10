@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasContentDescription
@@ -80,6 +81,14 @@ class UploadChipTest {
         shows("Not sent")
         press("Upload film.mkv again")
         assertEquals("retry outbox:a/0", uploads.done.last())
+
+        // A file that is gone can't be tried again, only taken off.
+        uploads.transfers.value = listOf(going.copy(state = TransferState.Failed("File missing", canRetry = false)))
+        shows("File missing")
+        shows("Remove")
+        onAllNodes(hasContentDescription("Upload film.mkv again")).assertCountEquals(0)
+        press("Cancel uploading film.mkv")
+        assertEquals("cancel outbox:a/0", uploads.done.last())
     }
 
     @Test

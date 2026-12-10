@@ -130,15 +130,22 @@ fun interface PartSender {
     suspend fun put(url: String, bytes: ByteArray, moved: (Long) -> Unit): Int = put(url, bytes)
 }
 
+/**
+ * Whether a part can report how far it has got while it goes. That wraps the body, and the bucket's
+ * signed address refuses a body that goes out chunked, so it is on only where that is known not to
+ * happen. Elsewhere progress moves as each part finishes.
+ */
+internal expect val partProgress: Boolean
+
 /** Sends parts on [http]: no owner key, and a wait long enough for a slow phone link. */
-internal class HttpPartSender(private val http: HttpClient) : PartSender {
+internal class HttpPartSender(private val http: HttpClient, private val withinPart: Boolean = partProgress) : PartSender {
     override suspend fun put(url: String, bytes: ByteArray): Int = send(url, bytes, null)
 
     override suspend fun put(url: String, bytes: ByteArray, moved: (Long) -> Unit): Int = send(url, bytes, moved)
 
     private suspend fun send(url: String, bytes: ByteArray, moved: ((Long) -> Unit)?): Int =
         http.put(url) {
-            if (moved != null && bytes.size >= ProgressWithinBytes) onUpload { sentNow, _ -> moved(sentNow) }
+            if (withinPart && moved != null && bytes.size >= ProgressWithinBytes) onUpload { sentNow, _ -> moved(sentNow) }
             timeout {
                 connectTimeoutMillis = 30_000
                 // Nothing moving for this long is a dead link; a slow one still gets its time.

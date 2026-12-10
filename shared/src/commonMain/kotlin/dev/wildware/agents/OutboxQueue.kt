@@ -203,14 +203,18 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
                                 update { Outbox.claim(it, item.id, clock()) }
                             }
                         }
+                        // One the owner cancels meanwhile is no longer listed: not copied, or taken away again.
+                        fun wanted(name: String) = mutableItems.value.any { kept -> kept.id == item.id && kept.files.any { it.name == name } }
                         files.forEach { (name, source) ->
+                            if (!wanted(name)) return@forEach
                             try {
                                 storage.copyIn(name, source)
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Throwable) {
-                                // Sending says it is missing: the owner sees which file and can try again.
+                                // Sending says it is missing: the owner sees which file and can take it off.
                             }
+                            if (!wanted(name)) runCatching { storage.deleteFile(name) }
                         }
                         alive.cancel()
                     }
@@ -269,8 +273,8 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
             val item = mutableItems.value.firstOrNull { it.id == transfer.itemId } ?: return@launch
             val file = item.files.getOrNull(transfer.index) ?: return@launch
             val nothingLeft = item.files.size == 1 && item.text.isNullOrBlank()
-            // A copy under way is the whole item's, and a voice note is its sound.
-            if (nothingLeft || item.id in copying || item.source == VoiceNote.Source) return@launch takeOut(item.id)
+            // A voice note is its sound.
+            if (nothingLeft || item.source == VoiceNote.Source) return@launch takeOut(item.id)
             val wasSending = sending?.takeIf { it.first == item.id }?.second
             wasSending?.cancel()
             update { items ->
@@ -318,7 +322,7 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
                     item.id in copying -> TransferState.Preparing
                     current || (going != null && done == file.bytes) -> TransferState.Running
                     going != null -> TransferState.Waiting
-                    item.gaveUp || item.lastError != null && item.claimedUntilMillis <= now -> TransferState.Failed(shortReason(item))
+                    item.gaveUp || item.lastError != null && item.claimedUntilMillis <= now -> failure(item, file)
                     else -> TransferState.Waiting
                 }
                 val speed = if (current) going!!.bytesPerSecond else 0
@@ -338,13 +342,16 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
         }
     }
 
-    private fun shortReason(item: OutboxItem): String {
+    private fun failure(item: OutboxItem, file: OutboxFile): TransferState.Failed {
         val error = item.lastError.orEmpty()
         return when {
-            "too big" in error || "too large" in error -> "Too big"
-            "no longer on this device" in error -> "File missing"
-            item.gaveUp -> "Refused"
-            else -> "Didn't go up"
+            "too big" in error || "too large" in error -> TransferState.Failed("Too big")
+            // Said only of the files that are gone, as when the app was closed while they were copied in.
+            // Trying again can't bring one back, so it only offers to be taken off.
+            "no longer on this device" in error && storage.source(file.name) == null -> TransferState.Failed("File missing", canRetry = false)
+            "no longer on this device" in error -> TransferState.Failed("Didn't go up")
+            item.gaveUp -> TransferState.Failed("Refused")
+            else -> TransferState.Failed("Didn't go up")
         }
     }
 
@@ -427,7 +434,8 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
             // Picked and claimed in one held write, so no other process sends the same item meanwhile.
             var picked: OutboxItem? = null
             update { items ->
-                val next = Outbox.next(items, clock(), ignoreBackoff, tried)
+                // Still being copied in: not to be sent, even if its claim ran out while the app slept.
+                val next = Outbox.next(items, clock(), ignoreBackoff, tried + copying.keys)
                 picked = next
                 if (next == null) items else Outbox.claim(items, next.id, clock())
             }

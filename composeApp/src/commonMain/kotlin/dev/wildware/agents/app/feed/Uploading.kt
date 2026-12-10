@@ -77,10 +77,15 @@ internal fun pendingLabel(id: String, uploaded: Float?): String {
     return if (failed) "Not sent" else sendingLabel(uploaded)
 }
 
-/** Cancel while it goes; Retry and Cancel once it has failed. */
+/** Cancel while it goes; Retry and Cancel once it has failed; "Remove" alone where Retry can't work. */
 @Composable
 private fun UploadActions(uploads: Uploads, t: FileTransfer) {
-    if (t.state is TransferState.Failed) TextAction("Retry", "Upload ${t.name} again") { uploads.retryUpload(t.id) }
+    val failed = t.state as? TransferState.Failed
+    if (failed?.canRetry == false) {
+        TextAction("Remove", "Cancel uploading ${t.name}") { uploads.cancelUpload(t.id) }
+        return
+    }
+    if (failed != null) TextAction("Retry", "Upload ${t.name} again") { uploads.retryUpload(t.id) }
     CancelDownload("Cancel uploading ${t.name}") { uploads.cancelUpload(t.id) }
 }
 
