@@ -967,7 +967,7 @@ fun ReplyView(reply: Reply, modifier: Modifier = Modifier) {
     // A voice note in its undo window is waiting on the owner, not the network: drawn as sent, with the countdown.
     val holding = rememberUndoOpen(reply.undoUntil.takeIf { reply.sending })
     val pending = reply.sending && !holding
-    val time = if (pending) sendingLabel(reply.uploaded) else reply.time
+    val time = if (pending) pendingLabel(reply.id, reply.uploaded) else reply.time
     val detail = if (reply.sending) "" else reply.timeDetail
     val answering = reply.answering?.let { "answering $it" }
     val spoken = listOfNotNull(

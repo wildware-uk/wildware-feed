@@ -2,6 +2,8 @@ package dev.wildware.agents
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -12,6 +14,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -84,7 +87,7 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
     private val storage: OutboxStorage,
     scope: CoroutineScope,
     private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
-) {
+) : Uploads {
     private val confined: CoroutineScope = confinedScope(scope)
 
     private val mutableItems = MutableStateFlow(Outbox.decode(runCatching { storage.load() }.getOrDefault("")))
@@ -106,6 +109,35 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
      * whole percents, so watching it redraws a hundred times at most.
      */
     val uploads: StateFlow<Map<String, Float>> = mutableUploads.asStateFlow()
+
+    private val mutableTransfers = MutableStateFlow<List<FileTransfer>>(emptyList())
+
+    /** Every waiting file, with how far it has got and how fast: [uploads], file by file. */
+    override val transfers: StateFlow<List<FileTransfer>> = mutableTransfers.asStateFlow()
+
+    /** Items whose files are still being copied in, and that copy. */
+    private val copying = mutableMapOf<String, Job>()
+
+    /** Transfers the owner cleared from the list. */
+    private val dismissed = mutableSetOf<String>()
+
+    /** The item going up: bytes of its files sent so far, and the speed of that. */
+    private var live: Live? = null
+
+    private class Live(val itemId: String) {
+        /** What the sender last said, from whichever thread it was on; -1 before it says anything. */
+        val reported = MutableStateFlow(-1L)
+        var sent = 0L
+        var bytesPerSecond = 0L
+        var shownAt = Long.MIN_VALUE
+
+        /** (when, bytes sent), over the last couple of seconds. */
+        val samples = ArrayDeque<Pair<Long, Long>>()
+    }
+
+    init {
+        publishTransfers()
+    }
 
     private val kicks = Channel<Boolean>(Channel.CONFLATED)
     private var runner: Job? = null
@@ -138,6 +170,9 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
     suspend fun stopAndSettle() {
         runner?.cancelAndJoin()
         runner = null
+        // A file still being copied in finishes first: it is the owner's.
+        confined.launch {}.join()
+        copying.values.toList().forEach { it.join() }
         // Whatever was handed to the queue's own thread before now has run once this has.
         confined.launch {}.join()
     }
@@ -147,25 +182,60 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
         kicks.trySend(ignoreBackoff)
     }
 
-    /** Adds an item, with its files, and sends it as soon as it can. The files are copied in first. */
+    /**
+     * Adds an item, with its files, and sends it as soon as it can. It is listed at once; the files
+     * are copied in before anything is sent, which for a big one takes a while.
+     */
     fun add(item: OutboxItem, files: Map<String, FileSource> = emptyMap()) {
         confined.launch {
-            files.forEach { (name, source) ->
+            if (files.isEmpty()) {
+                update { it + item }
+                kick()
+                return@launch
+            }
+            // Claimed while copying, so neither this queue nor another process sends half a file.
+            val copy = confined.launch(start = CoroutineStart.LAZY) {
                 try {
-                    storage.copyIn(name, source)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    // Sending says it is missing: the owner sees which file and can try again.
+                    coroutineScope {
+                        val alive = launch {
+                            while (true) {
+                                delay(Outbox.ClaimMillis / 4)
+                                update { Outbox.claim(it, item.id, clock()) }
+                            }
+                        }
+                        files.forEach { (name, source) ->
+                            try {
+                                storage.copyIn(name, source)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Throwable) {
+                                // Sending says it is missing: the owner sees which file and can try again.
+                            }
+                        }
+                        alive.cancel()
+                    }
+                    copying.remove(item.id)
+                    update { items -> items.map { if (it.id == item.id) it.copy(claimedUntilMillis = 0) else it } }
+                    publishTransfers()
+                    kick()
+                } finally {
+                    // Taken out while it was copying: nothing of it stays behind.
+                    if (copying.remove(item.id) != null || mutableItems.value.none { it.id == item.id }) {
+                        files.keys.forEach { name -> runCatching { storage.deleteFile(name) } }
+                    }
                 }
             }
-            update { it + item }
-            kick()
+            copying[item.id] = copy
+            update { it + item.copy(claimedUntilMillis = clock() + Outbox.ClaimMillis) }
+            copy.start()
         }
     }
 
     fun retryNow(id: String) {
         confined.launch {
+            // Its files are still coming in: it goes once they are.
+            if (id in copying) return@launch
+            dismissed.removeAll { it.startsWith("$DraftPrefix$id/") }
             update { Outbox.retryNow(it, id) }
             kick(ignoreBackoff = true)
         }
@@ -176,12 +246,116 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
      * big file part way up is let go at the bucket.
      */
     fun remove(id: String) {
+        confined.launch { takeOut(id) }
+    }
+
+    private val mutableCancelled = MutableStateFlow(emptySet<String>())
+
+    /** Items taken out before they were sent: one gone from [items] and in here never went up. */
+    val cancelled: StateFlow<Set<String>> = mutableCancelled
+
+    private suspend fun takeOut(id: String) {
+        mutableCancelled.value += id
+        val uploads = mutableItems.value.firstOrNull { it.id == id }?.let(Outbox::uploadsOf).orEmpty()
+        sending?.takeIf { it.first == id }?.second?.cancel()
+        update { Outbox.remove(it, id) }
+        copying[id]?.cancel()
+        uploads.forEach { client.abortUpload(it.uploadUrl) }
+    }
+
+    override fun cancelUpload(id: String) {
         confined.launch {
-            val uploads = mutableItems.value.firstOrNull { it.id == id }?.let(Outbox::uploadsOf).orEmpty()
-            sending?.takeIf { it.first == id }?.second?.cancel()
-            update { Outbox.remove(it, id) }
-            uploads.forEach { client.abortUpload(it.uploadUrl) }
+            val transfer = mutableTransfers.value.firstOrNull { it.id == id } ?: return@launch
+            val item = mutableItems.value.firstOrNull { it.id == transfer.itemId } ?: return@launch
+            val file = item.files.getOrNull(transfer.index) ?: return@launch
+            val nothingLeft = item.files.size == 1 && item.text.isNullOrBlank()
+            // A copy under way is the whole item's, and a voice note is its sound.
+            if (nothingLeft || item.id in copying || item.source == VoiceNote.Source) return@launch takeOut(item.id)
+            val wasSending = sending?.takeIf { it.first == item.id }?.second
+            wasSending?.cancel()
+            update { items ->
+                items.map { other ->
+                    if (other.id != item.id) return@map other
+                    other.copy(
+                        files = other.files.filter { it.name != file.name },
+                        claimedUntilMillis = if (wasSending != null) 0 else other.claimedUntilMillis,
+                        nextAttemptAtMillis = 0,
+                        gaveUp = false,
+                        lastError = null,
+                    )
+                }
+            }
+            kick(ignoreBackoff = true)
+            file.upload?.let { client.abortUpload(it.uploadUrl) }
         }
+    }
+
+    override fun retryUpload(id: String) {
+        mutableTransfers.value.firstOrNull { it.id == id }?.let { retryNow(it.itemId) }
+    }
+
+    override fun clearFailed() {
+        confined.launch {
+            dismissed += mutableTransfers.value.filter { it.state is TransferState.Failed }.map { it.id }
+            publishTransfers()
+        }
+    }
+
+    /** Works the transfers out again from the list and what is going up. */
+    private fun publishTransfers() {
+        val now = clock()
+        mutableTransfers.value = mutableItems.value.flatMap { item ->
+            val going = live?.takeIf { it.itemId == item.id }
+            // A held voice note has its own Undo.
+            if (item.holdUntilMillis > now && going == null) return@flatMap emptyList()
+            var before = 0L
+            item.files.mapIndexed { i, file ->
+                val id = "$DraftPrefix${item.id}/$i"
+                val done = going?.let { (it.sent - before).coerceIn(0, file.bytes) } ?: 0
+                val current = going != null && going.sent >= before && going.sent < before + file.bytes
+                before += file.bytes
+                val state = when {
+                    item.id in copying -> TransferState.Preparing
+                    current || (going != null && done == file.bytes) -> TransferState.Running
+                    going != null -> TransferState.Waiting
+                    item.gaveUp || item.lastError != null && item.claimedUntilMillis <= now -> TransferState.Failed(shortReason(item))
+                    else -> TransferState.Waiting
+                }
+                val speed = if (current) going!!.bytesPerSecond else 0
+                FileTransfer(
+                    id = id,
+                    itemId = item.id,
+                    index = i,
+                    name = file.filename,
+                    done = done,
+                    total = file.bytes,
+                    bytesPerSecond = speed,
+                    secondsLeft = if (speed > 0) (file.bytes - done + speed - 1) / speed else null,
+                    state = state,
+                    dismissed = id in dismissed,
+                )
+            }
+        }
+    }
+
+    private fun shortReason(item: OutboxItem): String {
+        val error = item.lastError.orEmpty()
+        return when {
+            "too big" in error || "too large" in error -> "Too big"
+            "no longer on this device" in error -> "File missing"
+            item.gaveUp -> "Refused"
+            else -> "Didn't go up"
+        }
+    }
+
+    /** Notes bytes sent for [live], and works the speed out over the last couple of seconds. */
+    private fun measure(going: Live, bytes: Long) {
+        val now = clock()
+        going.sent = bytes
+        going.samples.addLast(now to bytes)
+        while (going.samples.size > 2 && now - going.samples[1].first >= SpeedWindowMillis) going.samples.removeFirst()
+        val (then, had) = going.samples.first()
+        going.bytesPerSecond = if (now - then >= TickMillis) maxOf(0, bytes - had) * 1000 / (now - then) else 0
     }
 
     /** The item being sent now, and its send, so taking it out can stop it. */
@@ -219,6 +393,7 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
     fun reload() {
         confined.launch {
             runCatching { storage.load() }.onSuccess { mutableItems.value = Outbox.decode(it) }
+            publishTransfers()
             kick()
         }
     }
@@ -242,6 +417,7 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
             after = change(before)
         }
         mutableItems.value = after
+        publishTransfers()
         Outbox.orphanedFiles(before, after).forEach { runCatching { storage.deleteFile(it) } }
     }
 
@@ -263,6 +439,8 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
                 DeliveryResult(DeliveryOutcome.GiveUp, message = "${missing.filename} is no longer on this device.")
             } finally {
                 mutableUploads.update { it - item.id }
+                live = null
+                publishTransfers()
             }
             // Taken out while it was going: nothing more to note.
             result ?: continue
@@ -286,11 +464,45 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
             Attachment(file.filename, file.mimeType, source)
         }
         val total = attachments.sumOf { it.size }
-        if (total > 0) progress(item.id, 0f)
+        val going = if (total > 0) Live(item.id).also { live = it } else null
+        if (total > 0) {
+            progress(item.id, 0f)
+            publishTransfers()
+        }
+        // The numbers are worked out here, on the queue's own thread, whatever thread the bytes were counted on.
+        val watcher = going?.let {
+            launch {
+                it.reported.filter { bytes -> bytes >= 0 }.collect { bytes ->
+                    measure(it, bytes)
+                    // Redrawn a few times a second at most.
+                    if (it.shownAt == Long.MIN_VALUE || clock() - it.shownAt >= TickMillis || bytes >= total) {
+                        it.shownAt = clock()
+                        publishTransfers()
+                    }
+                }
+            }
+        }
+        // The speed falls while nothing moves, so a stalled upload says so.
+        val ticker = going?.let {
+            launch {
+                while (true) {
+                    delay(TickMillis)
+                    if (it.samples.isNotEmpty()) {
+                        measure(it, it.sent)
+                        publishTransfers()
+                    }
+                }
+            }
+        }
         val delivery = async {
             client.deliverQueued(
                 item, attachments,
-                if (total > 0) { bytes -> progress(item.id, bytes.toFloat() / total) } else null,
+                going?.let {
+                    { bytes ->
+                        progress(item.id, bytes.toFloat() / total)
+                        it.reported.value = bytes
+                    }
+                },
                 // Where a big file stands, kept as it goes: a retry or a restart carries on from there.
                 saved = { file -> update { Outbox.keepFile(it, item.id, file, clock()) } },
             )
@@ -303,6 +515,8 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
             currentCoroutineContext().ensureActive()
             null
         } finally {
+            watcher?.cancel()
+            ticker?.cancel()
             sending = null
         }
     }
@@ -318,6 +532,10 @@ class OutboxQueue @OptIn(ExperimentalTime::class) constructor(
     private companion object {
         /** Never spin: even an item that looks due waits this long before the next pass. */
         const val MinWaitMillis = 1_000L
+
+        /** How often a transfer's numbers are redrawn. */
+        const val TickMillis = 250L
+        const val SpeedWindowMillis = 2_000L
     }
 }
 
@@ -403,7 +621,7 @@ class OwnerActions(
 
     private fun queue(files: List<Attachment>, build: (String, List<OutboxFile>) -> OutboxItem): String {
         val id = newId()
-        val stored = files.map { OutboxFile("$id-${newId()}", it.filename, it.mimeType) to it.source }
+        val stored = files.map { OutboxFile("$id-${newId()}", it.filename, it.mimeType, bytes = it.source.size) to it.source }
         val item = build(id, stored.map { it.first })
         outbox.add(item, stored.associate { (file, source) -> file.name to source })
         return id

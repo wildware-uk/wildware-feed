@@ -61,9 +61,11 @@ data class OutboxFile(
     val mediaId: String? = null,
     /** When [mediaId] finished going up. */
     val mediaAtMillis: Long = 0,
+    /** The file's size, for showing how far it has got; 0 when it was queued without one. */
+    val bytes: Long = 0,
 ) {
     /** A file not yet sent. Swift makes them this way: it can't see Kotlin's defaults. */
-    constructor(name: String, filename: String, mimeType: String) : this(name, filename, mimeType, null, null, 0)
+    constructor(name: String, filename: String, mimeType: String) : this(name, filename, mimeType, null, null, 0, 0)
 }
 
 /** The answer a notification button gave, kept so it can be sent once there is signal. */

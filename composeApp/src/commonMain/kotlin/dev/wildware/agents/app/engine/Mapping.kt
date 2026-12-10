@@ -709,6 +709,7 @@ internal class FeedMapper(
             altText = why.words,
             aspect = aspectOf(media),
             notReady = why,
+            uploadId = media.id.takeIf { why == NotReady.Uploading },
         )
     }
 

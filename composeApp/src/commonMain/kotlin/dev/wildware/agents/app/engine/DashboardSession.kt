@@ -16,6 +16,7 @@ import dev.wildware.agents.DashboardClient
 import dev.wildware.agents.Feed
 import dev.wildware.agents.Outbox
 import dev.wildware.agents.OutboxQueue
+import dev.wildware.agents.Uploads
 import dev.wildware.agents.OwnerActions
 import dev.wildware.agents.ProjectRef
 import dev.wildware.agents.ReactionView
@@ -119,6 +120,9 @@ class DashboardSession(
         cache = FeedCache(feedCache, FeedCache.ownerOf(client.serverUrl, client.authorizationHeader)),
     )
     private val actions = OwnerActions(outbox)
+
+    /** Files going up: they belong to the app, so they go on whatever page is open. */
+    val uploads: Uploads get() = outbox
     private val mapper = FeedMapper(client.serverUrl, clock)
 
     /** The board, read while it is on screen and again whenever something on it may have moved. */
@@ -1212,7 +1216,7 @@ class DashboardSession(
             alerts,
         ) { (ready, status, waiting), feed, items, (joining, team, follows), alerts ->
             val slugs = dashboard.projects.value.associate { it.project.id to it.project.slug }
-            SoundSnapshot(clock(), ready, status == StreamStatus.Live, waiting, feed, items, alerts.prefs, { id -> id?.let(slugs::get) }, joining, follows, team)
+            SoundSnapshot(clock(), ready, status == StreamStatus.Live, waiting, feed, items, alerts.prefs, { id -> id?.let(slugs::get) }, joining, follows, team, cancelled = outbox.cancelled.value)
         }.collect { snapshot -> platform.sounds.play(soundRules.next(snapshot, platform.systemSounds)) }
     }
 

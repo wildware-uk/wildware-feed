@@ -255,7 +255,8 @@ fun Sounds(sounds: List<Sound>, modifier: Modifier = Modifier) {
             if (removed != null) {
                 RemovedMediaRow(removed)
             } else if (notReady != null) {
-                NotReadyMediaRow(notReady, sound.name)
+                val upload by rememberUpload(sound.id.takeIf { notReady == NotReady.Uploading })
+                upload?.let { UploadChip(it) } ?: NotReadyMediaRow(notReady, sound.name)
             } else {
                 val player = rememberSoundPlayer(sound, auth)
                 SoundRow(sound, i, sounds.size, player)
@@ -409,7 +410,10 @@ fun Files(files: List<FileAttachment>, modifier: Modifier = Modifier) {
             val notReady = file.notReady
             when {
                 removed != null -> RemovedMediaRow(removed)
-                notReady != null -> NotReadyMediaRow(notReady, file.name)
+                notReady != null -> {
+                    val upload by rememberUpload(file.id.takeIf { notReady == NotReady.Uploading })
+                    upload?.let { UploadChip(it) } ?: NotReadyMediaRow(notReady, file.name)
+                }
                 else -> FileChip(file)
             }
         }

@@ -1140,7 +1140,7 @@ fun PostCard(item: FeedItem.Post, modifier: Modifier = Modifier, density: Densit
             CardHeader(
                 author = item.author,
                 role = if (own) "You" else (item.author as? Author.AgentAuthor)?.agent?.role,
-                time = if (pending) sendingLabel(item.uploaded) else item.time,
+                time = if (pending) pendingLabel(item.id, item.uploaded) else item.time,
                 level = null,
                 status = item.status,
                 project = item.project,

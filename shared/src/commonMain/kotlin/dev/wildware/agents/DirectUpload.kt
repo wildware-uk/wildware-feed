@@ -1,6 +1,7 @@
 package dev.wildware.agents
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.onUpload
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
@@ -14,6 +15,8 @@ import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.contentType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -122,12 +125,20 @@ data class PartPlan(val bytes: Long, val partSize: Long, val partCount: Int) {
 fun interface PartSender {
     /** The bucket's HTTP status for the put. Throws when the bucket was never reached. */
     suspend fun put(url: String, bytes: ByteArray): Int
+
+    /** [put], telling [moved] how much of the part has gone so far, where the sender can tell. */
+    suspend fun put(url: String, bytes: ByteArray, moved: (Long) -> Unit): Int = put(url, bytes)
 }
 
 /** Sends parts on [http]: no owner key, and a wait long enough for a slow phone link. */
 internal class HttpPartSender(private val http: HttpClient) : PartSender {
-    override suspend fun put(url: String, bytes: ByteArray): Int =
+    override suspend fun put(url: String, bytes: ByteArray): Int = send(url, bytes, null)
+
+    override suspend fun put(url: String, bytes: ByteArray, moved: (Long) -> Unit): Int = send(url, bytes, moved)
+
+    private suspend fun send(url: String, bytes: ByteArray, moved: ((Long) -> Unit)?): Int =
         http.put(url) {
+            if (moved != null && bytes.size >= ProgressWithinBytes) onUpload { sentNow, _ -> moved(sentNow) }
             timeout {
                 connectTimeoutMillis = 30_000
                 // Nothing moving for this long is a dead link; a slow one still gets its time.
@@ -140,6 +151,9 @@ internal class HttpPartSender(private val http: HttpClient) : PartSender {
     private companion object {
         /** 8 KB a second: slower than that, a part is given up and tried again. */
         const val SlowestBytesPerMilli = 8L
+
+        /** A part smaller than this is gone before its progress would show. */
+        const val ProgressWithinBytes = 256 * 1024
     }
 }
 
@@ -263,7 +277,16 @@ private class PartRun(
 ) {
     private val urls = urls.toMutableMap()
     private val lock = Mutex()
-    private var done = already
+
+    /** Whole parts up, and how much of each part now going has gone. Counted from the sender's own threads. */
+    private data class Up(val done: Long, val moving: Map<Int, Long> = emptyMap())
+
+    private val up = MutableStateFlow(Up(already))
+
+    private fun report(change: (Up) -> Up) {
+        val now = up.updateAndGet(change)
+        sent(minOf(now.done + now.moving.values.sum(), plan.bytes))
+    }
 
     suspend fun send(parts: List<Int>, filename: String) {
         if (parts.isEmpty()) return
@@ -284,7 +307,9 @@ private class PartRun(
         var wait = DirectUpload.FirstPartWaitMillis
         while (true) {
             val status = try {
-                client.partSender.put(urlFor(part), bytes)
+                client.partSender.put(urlFor(part), bytes) { gone ->
+                    report { it.copy(moving = it.moving + (part to minOf(gone, bytes.size.toLong()))) }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -292,9 +317,12 @@ private class PartRun(
             }
             if (status != null && status in 200..299) {
                 // A part sent again (the bucket lost it) is not counted twice.
-                sent(lock.withLock { done += bytes.size; minOf(done, plan.bytes) })
+                // A part sent again (the bucket lost it) is not counted past the end.
+                report { Up(it.done + bytes.size, it.moving - part) }
                 return
             }
+            // That try's bytes don't count.
+            report { it.copy(moving = it.moving - part) }
             // Its address ran out (they last a few hours): ask for a fresh one.
             if (status == 403) lock.withLock { urls.remove(part) }
             if (++tries >= DirectUpload.PartTries) throw PartFailed("Part of $filename didn't go up.")

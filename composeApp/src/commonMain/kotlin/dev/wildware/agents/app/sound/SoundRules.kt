@@ -32,6 +32,8 @@ data class SoundSnapshot(
     val joining: List<PairingView> = emptyList(),
     val follows: Follows = Follows(),
     val team: TeamState = TeamState(),
+    /** Outbox items taken out unsent: their going is not an upload done. */
+    val cancelled: Set<String> = emptySet(),
 )
 
 /**
@@ -83,7 +85,7 @@ class SoundRules(private val settleMillis: Long = 3_000, private val touchMillis
      */
     fun next(snapshot: SoundSnapshot, systemPlays: (DesktopNotice) -> Boolean = { false }): List<Sound> {
         // What the owner sent and had refused: their own doing, so never held back.
-        val own = outboxSounds(snapshot.outbox)
+        val own = outboxSounds(snapshot.outbox, snapshot.cancelled)
         val now = snapshot.now
         if (snapshot.live && !wasLive && baselined) hush(now)
         wasLive = snapshot.live
@@ -159,7 +161,7 @@ class SoundRules(private val settleMillis: Long = 3_000, private val touchMillis
      * What the owner sent, as it goes: an answer as they give it, files once they reach the
      * dashboard, and a send the dashboard refused for good.
      */
-    private fun outboxSounds(items: List<OutboxItem>): List<Sound> {
+    private fun outboxSounds(items: List<OutboxItem>, cancelled: Set<String>): List<Sound> {
         val after = items.associateBy { it.id }
         val before = outbox
         outbox = after
@@ -167,7 +169,7 @@ class SoundRules(private val settleMillis: Long = 3_000, private val touchMillis
         val refused = after.filter { (id, item) -> item.gaveUp && before[id]?.gaveUp == false }.map { Sound.Error }
         val answered = after.filter { (id, item) -> id !in before && (item.kind == OutboxKind.Answer || item.kind == OutboxKind.RequestAnswer) }.map { Sound.Answered }
         // Sending it claims it, and a failed send gives the claim back: gone while claimed is sent.
-        val uploaded = before.filter { (id, item) -> id !in after && item.files.isNotEmpty() && item.claimedUntilMillis > 0 && !item.gaveUp }.map { Sound.Uploaded }
+        val uploaded = before.filter { (id, item) -> id !in after && id !in cancelled && item.files.isNotEmpty() && item.claimedUntilMillis > 0 && !item.gaveUp }.map { Sound.Uploaded }
         return refused + answered + uploaded
     }
 }

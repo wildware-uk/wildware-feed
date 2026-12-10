@@ -40,6 +40,9 @@ import androidx.compose.ui.window.PopupProperties
 import dev.wildware.agents.app.design.AgentTheme
 import dev.wildware.agents.app.design.Icons
 import dev.wildware.agents.app.design.pressable
+import dev.wildware.agents.FileTransfer
+import dev.wildware.agents.TransferState
+import dev.wildware.agents.Uploads
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -123,10 +126,12 @@ object DownloadLabels {
     }
 
     /** "12.3 MB of 494 MB · 4.2 MB/s · 1 min left". */
-    fun progress(d: Download): String = buildList {
-        add(if (d.total != null) "${bytes(d.done)} of ${bytes(d.total)}" else bytes(d.done))
-        if (d.bytesPerSecond > 0) add("${bytes(d.bytesPerSecond)}/s")
-        d.secondsLeft?.let { add(timeLeft(it)) }
+    fun progress(d: Download): String = progress(d.done, d.total, d.bytesPerSecond, d.secondsLeft)
+
+    fun progress(done: Long, total: Long?, bytesPerSecond: Long, secondsLeft: Long?): String = buildList {
+        add(if (total != null) "${bytes(done)} of ${bytes(total)}" else bytes(done))
+        if (bytesPerSecond > 0) add("${bytes(bytesPerSecond)}/s")
+        secondsLeft?.let { add(timeLeft(it)) }
     }.joinToString(" · ")
 
     /** The one line under a download's name, whatever state it is in. */
@@ -151,19 +156,25 @@ internal fun rememberDownload(file: FileAttachment): State<Download?> {
 internal fun DownloadProgress(d: Download, modifier: Modifier = Modifier) {
     val colors = AgentTheme.colors
     Column(modifier) {
-        val total = d.total
-        val bar = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(max = 3.dp)
-        if (total != null && total > 0) {
-            LinearProgressIndicator(
-                progress = { (d.done.toFloat() / total).coerceIn(0f, 1f) },
-                modifier = bar,
-                color = colors.accent,
-                trackColor = colors.border,
-            )
-        } else {
-            LinearProgressIndicator(modifier = bar, color = colors.accent, trackColor = colors.border)
-        }
+        TransferBar(d.done, d.total, Modifier.padding(top = 4.dp))
         MetaText(DownloadLabels.progress(d), Modifier.padding(top = 2.dp), color = colors.textMuted)
+    }
+}
+
+/** The thin bar of a file on its way, down or up. */
+@Composable
+internal fun TransferBar(done: Long, total: Long?, modifier: Modifier = Modifier) {
+    val colors = AgentTheme.colors
+    val bar = modifier.fillMaxWidth().heightIn(max = 3.dp)
+    if (total != null && total > 0) {
+        LinearProgressIndicator(
+            progress = { (done.toFloat() / total).coerceIn(0f, 1f) },
+            modifier = bar,
+            color = colors.accent,
+            trackColor = colors.border,
+        )
+    } else {
+        LinearProgressIndicator(modifier = bar, color = colors.accent, trackColor = colors.border)
     }
 }
 
@@ -191,21 +202,25 @@ internal fun CancelDownload(spoken: String, onClick: () -> Unit) {
 }
 
 /**
- * The top-corner button for downloads, shown once there is one this session: a spinner while any
- * is coming down. It opens a list of them.
+ * The top-corner button for downloads and uploads, on a device that has a download manager (a
+ * desktop), shown once there is one: a spinner while any is on its way. It opens a list of them.
  */
 @Composable
 fun DownloadsButton() {
     val downloads = LocalMediaHandler.current?.downloadManager ?: return
-    val list by downloads.all.collectAsState()
-    if (list.isEmpty()) return
+    val uploads = LocalUploads.current
+    val down by downloads.all.collectAsState()
+    val all = uploads?.transfers?.collectAsState()?.value.orEmpty()
+    val up = all.filterNot { it.dismissed }
+    if (down.isEmpty() && up.isEmpty()) return
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.small
     var open by remember { mutableStateOf(false) }
-    val running = list.count { it.running }
+    val running = down.count { it.running } + up.count { it.state !is TransferState.Failed }
+    val name = if (up.isEmpty()) "Downloads" else "Transfers"
     Box {
         Box(
-            Modifier.clip(shape).pressable(if (running > 0) "Downloads, $running running" else "Downloads", shape) { open = !open },
+            Modifier.clip(shape).pressable(if (running > 0) "$name, $running running" else name, shape) { open = !open },
             contentAlignment = Alignment.Center,
         ) {
             Icon(Icons.Download, null, tint = if (running > 0) colors.text else colors.textMuted, modifier = Modifier.size(18.dp))
@@ -223,13 +238,13 @@ fun DownloadsButton() {
                 offset = androidx.compose.ui.unit.IntOffset(0, 80),
                 onDismissRequest = { open = false },
                 properties = PopupProperties(focusable = true),
-            ) { DownloadsPanel(downloads, list) }
+            ) { TransfersPanel(name, downloads, down, uploads, up) }
         }
     }
 }
 
 @Composable
-private fun DownloadsPanel(downloads: Downloads, list: List<Download>) {
+private fun TransfersPanel(title: String, downloads: Downloads, down: List<Download>, uploads: Uploads?, up: List<FileTransfer>) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.large
     Column(
@@ -240,12 +255,18 @@ private fun DownloadsPanel(downloads: Downloads, list: List<Download>) {
             .border(1.dp, colors.borderStrong, shape),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Downloads", Modifier.weight(1f).semantics { heading() }, color = colors.text, style = AgentTheme.type.label)
-            if (list.any { it.finished }) TextAction("Clear finished", "Clear finished downloads") { downloads.clearFinished() }
+            Text(title, Modifier.weight(1f).semantics { heading() }, color = colors.text, style = AgentTheme.type.label)
+            if (down.any { it.finished } || up.any { it.state is TransferState.Failed }) {
+                TextAction("Clear finished", "Clear finished ${title.lowercase()}") {
+                    downloads.clearFinished()
+                    uploads?.clearFailed()
+                }
+            }
         }
         Box(Modifier.fillMaxWidth().heightIn(max = 1.dp).background(colors.border))
         LazyColumn(Modifier.heightIn(max = 420.dp)) {
-            items(list, key = { it.id }) { d -> DownloadRow(downloads, d) }
+            if (uploads != null) items(up, key = { it.id }) { t -> UploadListRow(uploads, t) }
+            items(down, key = { it.id }) { d -> DownloadRow(downloads, d) }
         }
     }
 }

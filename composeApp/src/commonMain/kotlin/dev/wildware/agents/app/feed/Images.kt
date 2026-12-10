@@ -73,7 +73,8 @@ fun AttachmentImage(
     }
     // Still being made, or never will be: say which where it will be, and ask for nothing.
     attachment.notReady?.let { why ->
-        NotReadyMediaTile(why, modifier)
+        val upload by rememberUpload(attachment.uploadId)
+        upload?.let { UploadTile(it, modifier) } ?: NotReadyMediaTile(why, modifier)
         return
     }
     val url = attachment.url

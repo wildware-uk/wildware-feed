@@ -499,7 +499,8 @@ class Dashboard internal constructor(
         if (items === draftsFrom) return drafts
         draftsFrom = items
         delivered.retainAll(items.mapTo(HashSet()) { it.id })
-        drafts = items.filter { !it.gaveUp && it.id !in delivered && (it.kind == OutboxKind.Message || it.kind == OutboxKind.Ticket || it.kind == OutboxKind.Edit) }
+        // A refused message with files stays where it was, so the files say so and offer Retry.
+        drafts = items.filter { (!it.gaveUp || it.files.isNotEmpty()) && it.id !in delivered && (it.kind == OutboxKind.Message || it.kind == OutboxKind.Ticket || it.kind == OutboxKind.Edit) }
         return drafts
     }
 

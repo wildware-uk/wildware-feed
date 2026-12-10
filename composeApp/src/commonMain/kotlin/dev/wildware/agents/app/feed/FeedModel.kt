@@ -197,6 +197,8 @@ data class Attachment(
     /** The picture's own size in pixels, when the dashboard measured it. */
     val width: Int? = null,
     val height: Int? = null,
+    /** While it goes up from this device: which upload it is, for its progress. */
+    val uploadId: String? = null,
 ) {
     val isRemoved: Boolean get() = removedAfterDays != null
 

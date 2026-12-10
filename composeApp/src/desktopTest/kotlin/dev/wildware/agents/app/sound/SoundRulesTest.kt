@@ -234,6 +234,12 @@ class SoundRulesTest {
     }
 
     @Test
+    fun `an upload cancelled mid-send sounds nothing`() {
+        val rules = rules(snapshot(outbox = listOf(item("o1", files = 1, claimed = true))))
+        assertEquals(emptyList(), rules.next(snapshot(outbox = emptyList()).copy(cancelled = setOf("o1"))))
+    }
+
+    @Test
     fun `what a reconnect replays is quiet but a refused send and a critical alert are not`() {
         val rules = rules(snapshot(outbox = listOf(item("o1"))))
         rules.next(snapshot(outbox = listOf(item("o1")), live = false))
