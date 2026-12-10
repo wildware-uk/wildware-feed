@@ -293,8 +293,8 @@ class Uploads(
 
     /**
      * The media sweeper (spec/07 §10): up to 200 unattached media over an hour old, that no project
-     * logo, no embed and nobody's picture names, and that no large upload is still filling
-     * ([MultipartUploads]), lose their directory and row; so do up to 200 on an update or message
+     * logo, no embed, no kept doc version (migration 088) and nobody's picture names, and that no
+     * large upload is still filling ([MultipartUploads]), lose their directory and row; so do up to 200 on an update or message
      * deleted over an hour ago. Then unused expired tokens go.
      */
     fun sweep() {
@@ -317,6 +317,7 @@ class Uploads(
                   AND status IN ('ready', 'pending', 'failed')
                   AND created_at < ?
                   AND NOT EXISTS (SELECT 1 FROM multipart_uploads AS u WHERE u.team_id = :team AND u.media_id = media.id AND u.completed_at IS NULL)
+                  AND NOT EXISTS (SELECT 1 FROM doc_media AS d WHERE d.team_id = :team AND d.media_id = media.id)
                   AND id NOT IN (${logoIds()})
                   AND id NOT IN (${embedStrings()})
                   AND id NOT IN (${dev.wildware.feed.server.domain.Profiles.AVATAR_IDS})

@@ -23,7 +23,8 @@ import kotlinx.serialization.json.putJsonArray
  * was removed, and after how many days.
  *
  * Kept whatever its age: media on a pinned card, on a card with an open request, project logos,
- * and everyone's picture (migration 077).
+ * everyone's picture (migration 077), and media a kept doc version shows (migration 088): docs
+ * are reference material.
  * A removal deletes the files first and marks the row after, in one transaction with its
  * derivatives, so a run cut short by a restart is simply finished by the next one.
  */
@@ -123,6 +124,7 @@ class Retention(
               AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.team_id = :team AND a.state = 'pending'
                               AND ((m.update_id IS NOT NULL AND a.update_id = m.update_id)
                                 OR (m.message_id IS NOT NULL AND a.message_id = m.message_id)))
+              AND NOT EXISTS (SELECT 1 FROM doc_media d WHERE d.team_id = :team AND d.media_id = m.id)
               AND m.id NOT IN (${logoIds()})
               AND m.id NOT IN (${dev.wildware.feed.server.domain.Profiles.AVATAR_IDS})
             ORDER BY m.seq LIMIT $BATCH""",

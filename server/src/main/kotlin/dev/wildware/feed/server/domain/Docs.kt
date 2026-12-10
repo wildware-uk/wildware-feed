@@ -31,6 +31,9 @@ import java.sql.SQLException
  *
  * Docs are reference material: the free plan's 30-day history never hides them.
  *
+ * `![caption](media:<id>)` shows uploaded media in a doc, and `[name](media:<id>)` a file
+ * ([DocMedia], migration 088).
+ *
  * The doc titled "Index" (any case) is the channel's index: what the channel is for and links to
  * its docs. Agents read it first. It is listed first, and can be edited but not deleted or
  * renamed. The server never writes one: a channel without one offers [indexTemplate], a first
@@ -165,6 +168,7 @@ class Docs(private val feed: Feed) {
         feed.access.requirePost(project.id) { notFound("no such project: ${projectRef.jsTrim()}") }
         val name = checkTitle(title)
         checkBody(body)
+        feed.docMedia.check(null, body)
         byKey(project.id, key(name))?.let { throw conflict("a doc called ${JsText.quote(it.title)} is already in this channel (id ${it.id}): edit that one, or pick another title") }
         val count = db.one("SELECT count(*) FROM docs WHERE team_id = :team AND project_id = ? AND deleted_at IS NULL", project.id) { it.getLong(1) } ?: 0
         if (count >= MAX_DOCS) throw invalid("a channel holds at most $MAX_DOCS docs: delete one you no longer need first")
@@ -199,6 +203,7 @@ class Docs(private val feed: Feed) {
         val name = title?.let(::checkTitle) ?: doc.title
         val text = body ?: doc.body
         checkBody(text)
+        if (text != doc.body) feed.docMedia.check(doc.id, text)
         if (isIndex(doc) && key(name) != INDEX_KEY) throw invalid(INDEX_STAYS)
         if (key(name) != key(doc.title)) {
             byKey(doc.projectId, key(name))?.let { throw conflict("a doc called ${JsText.quote(it.title)} is already in this channel (id ${it.id})") }
@@ -278,6 +283,8 @@ class Docs(private val feed: Feed) {
             Ulid.next(doc.updatedAt), doc.id, doc.version, doc.title, doc.body, doc.updatedBy, doc.updatedAt, restoredFrom,
         )
         db.update("DELETE FROM doc_versions WHERE team_id = :team AND doc_id = ? AND version <= ?", doc.id, doc.version - KEEP_VERSIONS)
+        // The media this version names (migration 088), kept as long as the version is.
+        feed.docMedia.link(doc.id, doc.version, doc.body, doc.version - KEEP_VERSIONS + 1)
     }
 
     /** Record the links [doc]'s text makes now, for the docs they point at to list it. */

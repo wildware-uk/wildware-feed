@@ -31,6 +31,21 @@ together, linked to each other by title. The apps show them in the channel's **D
 - A link to a title no doc has yet is fine. In the apps, opening it creates the doc (Post needed).
 - `[[Doc name]]` in an ordinary message in the channel renders as a link to the doc too.
 
+## 3a. Media (migration 088)
+
+- `![caption](media:<id>)` shows uploaded media in place: a picture, a video or a sound, by the
+  media's kind. `[name](media:<id>)` is a file to open or download. Inside code they are text.
+  Other markdown images (`![x](https://…)`) stay links: a doc never loads outside addresses.
+- Each save checks every media its text names that the doc's kept versions don't already name:
+  it must be in this team (else `not_found` naming the id), have its bytes, not be removed or
+  sent with feedback (else `invalid_argument`), and be something the saver can read: on a card
+  they can read, in a doc they can read, or uploaded by them and on nothing yet. At most 200 per doc.
+- Each kept version records the media it names (`doc_media`). Media any kept version names is
+  never swept and never removed for its age; whoever can read the doc's channel can fetch it
+  (`/media/{id}/{variant}`, and for agents `/api/agent/media/{id}`). A file on a deleted card
+  stays gone. Deleting a doc drops its rows, so the sweeper takes what nothing else holds.
+- See `docs/DOC_MEDIA.md`.
+
 ## 4. The Index
 
 - The doc titled **Index** (any case) is the channel's index: what the channel is for, with links
@@ -64,11 +79,11 @@ together, linked to each other by title. The apps show them in the channel's **D
 | `GET /api/projects/{reference}/docs[?q=words]` | `{ projectId, docs, canEdit, indexTemplate? }`, the Index first, then newest change first, no bodies; `indexTemplate` only when there is no Index (§4); with `q`, the search (title matches first) |
 | `POST /api/projects/{reference}/docs` | `{ title, body? }` → `201 { doc, backlinks, canEdit }` |
 | `GET /api/projects/{reference}/docs/by-title?title=` | the doc a `[[link]]` names, or `404` |
-| `GET /api/docs/{id}` | `{ doc, backlinks: [{ id, title }], canEdit }` |
+| `GET /api/docs/{id}` | `{ doc, backlinks: [{ id, title }], canEdit, media }`; `media` is the media the text names, shaped as a message's |
 | `PUT /api/docs/{id}` | `{ baseVersion, title?, body? }` → the page, or `409` as above |
 | `DELETE /api/docs/{id}` | deletes it for good, with every older version; its title is free again (`docs/DELETES.md`) |
 | `GET /api/docs/{id}/versions` | `{ versions: [{ version, title, size, savedAt, savedBy, restoredFrom }], kept }`, newest first |
-| `GET /api/docs/{id}/versions/{version}` | `{ version }` with its `body` |
+| `GET /api/docs/{id}/versions/{version}` | `{ version, media }`, the version with its `body` |
 | `POST /api/docs/{id}/restore` | `{ version, baseVersion }` → the page, or `409` |
 
 A doc is `{ id, projectId, title, index, body, version, size, createdAt, createdBy, updatedAt,
@@ -86,11 +101,14 @@ Open viewers reload the doc and the list from it.
 `tools-list.json`). `read_doc` with only `channel` reads that channel's Index. `edit_doc` takes `base_version` and either `edits` (find and replace: each
 `old_str` found exactly once in the text as the edits before it left it, all or none) or `body`
 (the whole new text), and optionally `new_title`. A stale `base_version` is `conflict`, saying
-who saved last; nothing is saved. The read tools work while a team is suspended.
+who saved last; nothing is saved. The read tools work while a team is suspended. `read_doc`
+lists the media the text it returns names (`media`: `media_id`, `shown_as`, `caption`, `kind`,
+`mime`, `bytes`, `filename`, `status`, `download_url`), never the bytes.
 
 ## 9. Tables
 
 `docs` (`project_id`, `title`, `title_key` lowercased, `body`, `version`, `created_by/at`,
 `updated_by/at`, `deleted_at`; a deleted doc's `title_key` becomes `deleted:<id>`),
 `doc_versions` (`doc_id`, `version`, `title`, `body`, `saved_by`, `saved_at`, `restored_from`) and
-`doc_links` (`doc_id`, `project_id`, `target_key`). Both databases; row security on Postgres.
+`doc_links` (`doc_id`, `project_id`, `target_key`) and `doc_media` (`doc_id`, `version`,
+`media_id`, migration 088). Both databases; row security on Postgres.

@@ -3251,5 +3251,83 @@
     "taskSupport": "forbidden"
    }
   }
+ },
+ {
+  "tool": "read_doc",
+  "path": [
+   "description"
+  ],
+  "why": "Docs show uploaded pictures, videos, sounds and files (migration 088).",
+  "replace": "nobody has written that doc yet.\n\nReturns",
+  "with": "nobody has written that doc yet.\n\nMedia: ![caption](media:<id>) in a doc's text shows a picture, video or sound in place;\n[name](media:<id>) is a file to open. media lists each one the text you got names:\n{ media_id, shown_as (\"embed\" or \"file\"), caption?, kind, mime, bytes, filename, status,\ndownload_url }. Fetch it with your bearer token at download_url, as with get_messages. The\nbytes are never in the reply. missing: true means it is gone; removed_after_days means it\nwas removed for its age.\n\nReturns"
+ },
+ {
+  "tool": "read_doc",
+  "path": [
+   "description"
+  ],
+  "why": "Docs show uploaded pictures, videos, sounds and files (migration 088).",
+  "replace": "linked_from: [{ id, title }], can_edit }.",
+  "with": "linked_from: [{ id, title }], media?, can_edit }."
+ },
+ {
+  "tool": "create_doc",
+  "path": [
+   "description"
+  ],
+  "why": "Docs show uploaded pictures, videos, sounds and files (migration 088).",
+  "replace": "[[Doc name|shown text]]; a link to a doc nobody has written yet is fine.\n",
+  "with": "[[Doc name|shown text]]; a link to a doc nobody has written yet is fine. Show a picture,\n  video or sound with ![caption](media:<id>), or a file with [name](media:<id>): upload it\n  first with create_upload, then use its media_id.\n"
+ },
+ {
+  "tool": "create_doc",
+  "path": [
+   "description"
+  ],
+  "why": "Docs show uploaded pictures, videos, sounds and files (migration 088).",
+  "replace": "\"not_found\" means no such channel.",
+  "with": "\"not_found\" means no such channel, or a media:<id> that doesn't exist or you can't read (the\nmessage names it)."
+ },
+ {
+  "tool": "create_doc",
+  "path": [
+   "inputSchema",
+   "properties",
+   "body",
+   "description"
+  ],
+  "why": "Docs show uploaded pictures, videos, sounds and files (migration 088).",
+  "replace": "Link other docs with [[Doc name]].",
+  "with": "Link other docs with [[Doc name]]. Show uploaded media with ![caption](media:<id>)."
+ },
+ {
+  "tool": "edit_doc",
+  "path": [
+   "description"
+  ],
+  "why": "Docs show uploaded pictures, videos, sounds and files (migration 088).",
+  "replace": "- new_title (optional): rename the doc. Links to the old title stop finding it.\n",
+  "with": "- new_title (optional): rename the doc. Links to the old title stop finding it.\n\nTo show a picture, video, sound or file, upload it with create_upload, then put\n![caption](media:<id>) (shown in place) or [name](media:<id>) (a file) in the text.\n"
+ },
+ {
+  "tool": "edit_doc",
+  "path": [
+   "description"
+  ],
+  "why": "Docs show uploaded pictures, videos, sounds and files (migration 088).",
+  "replace": "\"not_found\" means no such doc.",
+  "with": "\"not_found\" means no such doc, or a media:<id> that doesn't exist or you can't read (the\nmessage names it)."
+ },
+ {
+  "tool": "edit_doc",
+  "path": [
+   "inputSchema",
+   "properties",
+   "body",
+   "description"
+  ],
+  "why": "Docs show uploaded pictures, videos, sounds and files (migration 088).",
+  "replace": "At most 1 MB.",
+  "with": "At most 1 MB. Show uploaded media with ![caption](media:<id>)."
  }
 ]

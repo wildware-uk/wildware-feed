@@ -3,6 +3,8 @@ package dev.wildware.feed.server.mcp
 import dev.wildware.feed.server.App
 import dev.wildware.feed.server.domain.Docs
 import dev.wildware.feed.server.domain.DocLinks
+import dev.wildware.feed.server.domain.DocMedia
+import dev.wildware.feed.server.domain.DocMediaRefs
 import dev.wildware.feed.server.domain.JsText
 import dev.wildware.feed.server.domain.Js
 import dev.wildware.feed.server.domain.docs
@@ -63,6 +65,31 @@ fun ToolRegistry.registerDocTools(app: App) {
         "conflict",
         "${e.message}. It was last saved by ${names[e.current.updatedBy]?.name ?: "someone"} at ${Wire.isoOf(e.current.updatedAt)}. Nothing was saved.",
     )
+
+    /** Each media a doc names, as get_messages lists media: with download_url, or why it can't be fetched. */
+    fun mediaList(refs: List<DocMediaRefs.Ref>): List<JsonObject> {
+        val found = app.reads.mediaForMany("id", refs.map { it.id })
+        return refs.map { ref ->
+            val m = found[ref.id]?.firstOrNull()
+            buildJsonObject {
+                put("media_id", ref.id)
+                put("shown_as", if (ref.embed) "embed" else "file")
+                if (ref.text.isNotBlank()) put("caption", ref.text)
+                if (m == null) {
+                    put("missing", true)
+                    return@buildJsonObject
+                }
+                put("kind", m["kind"] ?: JsonNull)
+                put("mime", m["mime"] ?: JsonNull)
+                put("bytes", m["bytes"] ?: JsonNull)
+                put("filename", m["filename"] ?: JsonNull)
+                put("status", m["status"] ?: JsonNull)
+                val removed = m["removed"] as? JsonObject
+                if (removed != null) put("removed_after_days", removed["afterDays"] ?: JsonNull)
+                else Attachments.downloadUrl(app, ref.id)?.let { put("download_url", it) }
+            }
+        }
+    }
 
     register("list_docs") { call ->
         val docs = app.feed.docs
@@ -139,6 +166,12 @@ fun ToolRegistry.registerDocTools(app: App) {
                     else -> put("body", doc.body)
                 }
             })
+            // The media its text shows (migration 088): what each is and where to fetch it, never the bytes.
+            if (!outline) {
+                val shown = if (picked != null) doc.body.substring(picked.start, picked.end) else doc.body
+                val refs = DocMediaRefs.parse(shown).distinctBy { it.id }.take(DocMedia.MAX_MEDIA)
+                if (refs.isNotEmpty()) put("media", JsonArray(mediaList(refs)))
+            }
             if (keepLinks) {
                 put("links", JsonArray(links))
                 put("linked_from", JsonArray(backlinks.map { buildJsonObject { put("id", it.id); put("title", it.title) } }))

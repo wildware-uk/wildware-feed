@@ -4,6 +4,7 @@ import dev.wildware.feed.server.db.Viewer
 import dev.wildware.feed.server.domain.CardRef
 import dev.wildware.feed.server.domain.feed
 import dev.wildware.feed.server.App
+import dev.wildware.feed.server.domain.docMedia
 import dev.wildware.feed.server.media.Chunks
 import dev.wildware.feed.server.media.MediaError
 import dev.wildware.feed.server.media.MultipartUploads
@@ -54,7 +55,8 @@ fun Route.mediaRoutes(app: App) {
         val id = call.parameters["id"].orEmpty()
         // A file on a card in a channel this person can't read is missing (spec/15).
         val card = app.db.mediaCard(id)
-        if (card != null && app.feed.cards.find(card) == null) return@to call.mediaMiss()
+        // ...unless a doc in a channel they can read shows it (migration 088).
+        if (card != null && app.feed.cards.find(card) == null && !app.feed.docMedia.inVisibleDoc(id)) return@to call.mediaMiss()
         // A file sent with feedback is for those who may see that feedback (spec/14, spec/15).
         val feedbackId = app.db.mediaFeedback(id)
         if (feedbackId != null && app.feedback.find(feedbackId)?.let(app.feedback::readable) != true) return@to call.mediaMiss()
@@ -65,9 +67,12 @@ fun Route.mediaRoutes(app: App) {
         val agent = call.agentMayFetch(app) ?: return@to call.mediaMiss()
         // The same rule as reading the card the file is on (issue #304, spec/15): any refusal is the same 404.
         val card = app.db.mediaCard(id)
-        if (card == null || !Viewer.with(Viewer.agent(agent.id)) { app.feed.threads.mayFetch(agent.id, card) }) return@to call.mediaMiss()
+        val onCard = card != null && Viewer.with(Viewer.agent(agent.id)) { app.feed.threads.mayFetch(agent.id, card) }
+        // A file a doc shows is for whoever can read the doc's channel (migration 088).
+        val inDoc = !onCard && Viewer.with(Viewer.agent(agent.id)) { app.feed.docMedia.inVisibleDoc(id) }
+        if (!onCard && !inDoc) return@to call.mediaMiss()
         // `?redirect=1`: a large file comes from the media edge (a 302 to a signed link) instead of through here.
-        call.serveMedia(app, id, "original", attachedOnly = true, edgeOk = call.request.queryParameters["redirect"] == "1")
+        call.serveMedia(app, id, "original", attachedOnly = !inDoc, edgeOk = call.request.queryParameters["redirect"] == "1")
     })
 }
 

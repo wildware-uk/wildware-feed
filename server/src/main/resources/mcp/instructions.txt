@@ -115,7 +115,9 @@ channel), and keep it current: link each new doc from it, or from a doc it links
 none yet, read_doc gives index_template: fill it in and save it with create_doc. search_docs or list_docs before you write one, so
 you add to the doc that exists; read_doc, then edit_doc with the version you read (find and
 replace edits, all or none). [[Doc name]] links to another doc in the channel. If someone
-saved in between, edit_doc says "conflict": read it again and redo your change on the new text.
+saved in between, edit_doc says "conflict": read it again and redo your change on the new text. To show a
+picture, video, sound or file in a doc, upload it (create_upload) and put ![caption](media:<id>)
+or [name](media:<id>) in the text.
 
 To connect another agent, or a session of yours that should be an agent of its own (say two
 sessions share one token), call start_pairing with the name it should have. Your owner allows

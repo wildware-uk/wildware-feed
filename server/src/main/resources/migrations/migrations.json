@@ -607,5 +607,12 @@
   "file": "087-transcript-fixes.sql",
   "rebuildsTables": false,
   "checksum": "d7520e861e019c87c94fbc5888a68d6e78f9c00f24eca57c4ff6c687df020d30"
+ },
+ {
+  "version": 88,
+  "name": "doc-media",
+  "file": "088-doc-media.sql",
+  "rebuildsTables": false,
+  "checksum": "082f6ba67dcab28391b125002b6a6346e4a9ec5e02f87241febbe5504bfdddb0"
  }
 ]

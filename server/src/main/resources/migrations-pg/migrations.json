@@ -244,5 +244,11 @@
   "name": "transcript-fixes",
   "file": "087-transcript-fixes.sql",
   "checksum": "3c7121c0805e1bcc622b4998ad4b45789b7f57c37d89d3839f8aa69d2119576b"
+ },
+ {
+  "version": 88,
+  "name": "doc-media",
+  "file": "088-doc-media.sql",
+  "checksum": "52a5af05d42b578bcbb40781baafc40c4c6120f890e0fd69af1ace8040b7af5c"
  }
 ]

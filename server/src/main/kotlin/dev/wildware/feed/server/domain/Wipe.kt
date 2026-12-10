@@ -36,6 +36,8 @@ internal object Wipe {
         db.update("UPDATE docs SET title = '', body = '' WHERE team_id = :team AND id = ?", id)
         db.update("DELETE FROM doc_versions WHERE team_id = :team AND doc_id = ?", id)
         db.update("DELETE FROM doc_links WHERE team_id = :team AND doc_id = ?", id)
+        // The media it showed is no longer held by it: the sweeper takes what nothing else holds.
+        db.update("DELETE FROM doc_media WHERE team_id = :team AND doc_id = ?", id)
     }
 
     private fun card(db: Database, kind: String, id: String) {

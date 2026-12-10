@@ -262,7 +262,7 @@ class SqliteToPostgres(private val log: (String) -> Unit = {}) {
                 }
                 "updates" -> row.also { if (get("id") in updates) { set("title", null); set("body", "") } }
                 "docs" -> row.also { if (get("id") in docs) { set("title", ""); set("body", "") } }
-                "doc_versions", "doc_links" -> row.takeUnless { get("doc_id") in docs }
+                "doc_versions", "doc_links", "doc_media" -> row.takeUnless { get("doc_id") in docs }
                 "card_refs", "card_blocks", "card_fields", "card_tags", "embeds", "app_views", "reactions", "acknowledgements" ->
                     row.takeUnless { onDeletedCard() }
                 "message_mentions", "message_deliveries" -> row.takeUnless { get("message_id") in messages }

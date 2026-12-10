@@ -4,6 +4,7 @@ import dev.wildware.feed.server.App
 import dev.wildware.feed.server.db.Viewer
 import dev.wildware.feed.server.domain.Docs
 import dev.wildware.feed.server.domain.Js
+import dev.wildware.feed.server.domain.docMedia
 import dev.wildware.feed.server.domain.docs
 import dev.wildware.feed.server.domain.feed
 import dev.wildware.feed.server.domain.invalid
@@ -25,7 +26,7 @@ fun Route.docRoutes(app: App) {
     fun RoutingContext.param(name: String) = call.parameters[name] ?: ""
     fun RoutingContext.actor() = Viewer.MEMBER + call.person.id
 
-    /** One doc with what its page needs: who saved it, the docs linking to it, and whether you may edit. */
+    /** One doc with what its page needs: who saved it, the docs linking to it, whether you may edit, and its media. */
     fun page(docs: Docs, doc: Docs.DocRow): JsonObject {
         val backlinks = docs.backlinks(doc)
         val names = docs.namesFor(listOf(doc))
@@ -33,6 +34,8 @@ fun Route.docRoutes(app: App) {
             put("doc", docs.json(doc, names))
             put("backlinks", JsonArray(backlinks.map { buildJsonObject { put("id", it.id); put("title", it.title) } }))
             put("canEdit", docs.canEdit(doc.projectId))
+            // The media its text shows (migration 088), in the shape a message's media has.
+            put("media", JsonArray(app.feed.docMedia.views(doc.body)))
         }
     }
 
@@ -133,7 +136,10 @@ fun Route.docRoutes(app: App) {
             val n = param("version").toLongOrNull()?.takeIf { it >= 1 } ?: throw invalid("version must be a whole number")
             val docs = app.feed.docs
             val v = docs.version(param("id"), n)
-            call.respondOwner(200, buildJsonObject { put("version", docs.versionJson(v, docs.names(listOf(v.savedBy)))) })
+            call.respondOwner(200, buildJsonObject {
+                put("version", docs.versionJson(v, docs.names(listOf(v.savedBy))))
+                put("media", JsonArray(app.feed.docMedia.views(v.body.orEmpty())))
+            })
         },
     )
 
