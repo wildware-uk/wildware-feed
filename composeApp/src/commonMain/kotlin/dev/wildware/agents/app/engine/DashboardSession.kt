@@ -129,7 +129,7 @@ class DashboardSession(
     private val board = BoardWatch(client, actions, scope, dashboard.boardChanges, clock)
 
     /** The Docs tab, read while it is on screen and again whenever one of its docs changes. */
-    private val docs = DocsWatch(client, scope, dashboard.docChanges, mapper::relativeLabel)
+    private val docs = DocsWatch(client, scope, dashboard.docChanges, mapper::relativeLabel, mapper::docMedia)
 
     /** The Media tab: a channel's pictures, videos and files, read while it is on screen, a page at a time. */
     private val mediaTab = MediaWatch(

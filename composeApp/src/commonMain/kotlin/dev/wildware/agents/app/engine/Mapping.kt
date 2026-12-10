@@ -807,6 +807,15 @@ internal class FeedMapper(
         )
     }
 
+    /** A file a doc shows (server migration 088): its tile or player, and its chip. */
+    fun docMedia(media: MediaView): dev.wildware.agents.app.feed.DocMediaItem = dev.wildware.agents.app.feed.DocMediaItem(
+        id = media.id,
+        kind = media.kind,
+        file = mediaTabFile(media),
+        tile = if (media.kind == "image" || media.kind == "video") tile(media) else null,
+        sound = if (media.kind == "audio") listOf(media).sounds().firstOrNull() else null,
+    )
+
     private fun notReady(media: MediaView) = when (media.status) {
         "failed" -> NotReady.Failed
         dev.wildware.agents.UploadingStatus -> NotReady.Uploading

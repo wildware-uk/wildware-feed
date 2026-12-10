@@ -54,9 +54,12 @@ data class DocView(
 @Serializable
 data class DocRef(val id: String, val title: String)
 
-/** One doc as its page shows it: the doc, the docs linking to it, and whether you may edit it. */
+/**
+ * One doc as its page shows it: the doc, the docs linking to it, whether you may edit it, and the
+ * uploaded files its text shows with `media:<id>` ([DocMediaRefs]), in the order it shows them.
+ */
 @Serializable
-data class DocPage(val doc: DocView, val backlinks: List<DocRef> = emptyList(), val canEdit: Boolean = false)
+data class DocPage(val doc: DocView, val backlinks: List<DocRef> = emptyList(), val canEdit: Boolean = false, val media: List<MediaView> = emptyList())
 
 /**
  * A channel's docs, its Index first, then newest change first, without their text. [indexTemplate]
@@ -75,6 +78,8 @@ data class DocVersion(
     val savedAt: String = "",
     val savedBy: DocAuthor? = null,
     val restoredFrom: Long? = null,
+    /** The files this version's text shows, when it is read on its own. */
+    val media: List<MediaView> = emptyList(),
 ) {
     val savedAtMillis: Long get() = isoMillis(savedAt)
 }
@@ -83,7 +88,7 @@ data class DocVersion(
 data class DocVersions(val versions: List<DocVersion> = emptyList(), val kept: Int = 100)
 
 @Serializable
-internal data class DocVersionBody(val version: DocVersion)
+internal data class DocVersionBody(val version: DocVersion, val media: List<MediaView> = emptyList())
 
 @Serializable
 internal data class DocConflictBody(val error: String? = null, val message: String? = null, val baseVersion: Long = 0, val doc: DocView)
@@ -149,7 +154,7 @@ suspend fun DashboardClient.docVersions(id: String): DocVersions =
 
 @Throws(Exception::class)
 suspend fun DashboardClient.docVersion(id: String, version: Long): DocVersion =
-    http.get("api/docs/${id.encodeURLPathPart()}/versions/$version") { authorise() }.decoded<DocVersionBody>().version
+    http.get("api/docs/${id.encodeURLPathPart()}/versions/$version") { authorise() }.decoded<DocVersionBody>().let { it.version.copy(media = it.media) }
 
 /** Makes kept [version] the doc's text again: a new save, based on [baseVersion]. */
 @Throws(Exception::class)
@@ -240,7 +245,7 @@ object DocLinks {
     }
 
     /** [text] cut into pieces, each with whether it is code (a fenced block or an inline span). */
-    private fun pieces(text: String): List<Pair<String, Boolean>> {
+    internal fun pieces(text: String): List<Pair<String, Boolean>> {
         val fences = fence.findAll(text).map { it.range }.toList()
         val spans = inlineCode.findAll(text).map { it.range }.filter { r -> fences.none { r.first in it } }
         val out = ArrayList<Pair<String, Boolean>>()
@@ -289,4 +294,73 @@ object DocLinks {
     }
 
     private const val HEX = "0123456789ABCDEF"
+}
+
+
+/**
+ * Uploaded files in a doc (server migration 088, docs/DOC_MEDIA.md): `![caption](media:<id>)` shows a
+ * picture, video or sound where it stands; `[name](media:<id>)` shows the file as a chip to save.
+ * Refs inside code are only text. Any other image (`![x](https://…)`) is left as it is.
+ */
+object DocMediaRefs {
+    /** One ref: the media [id], its caption or name ([text]), and whether it is shown ([embed]) or a file chip. */
+    data class Ref(val id: String, val text: String, val embed: Boolean)
+
+    /** A piece of a doc: markdown to draw as it is, or one ref to draw as its media. */
+    sealed interface Piece {
+        data class Text(val markdown: String) : Piece
+        data class Media(val ref: Ref) : Piece
+    }
+
+    private val ref = Regex("""(!?)\[([^\[\]\r\n]*)]\(media:([0-9A-Za-z]{1,64})(?:\s+"[^"\r\n]*")?\)""")
+
+    /** Whether [markdown] may hold a ref, cheaply. */
+    fun mayHold(markdown: String): Boolean = markdown.contains("](media:")
+
+    /** The refs [markdown] makes, in order, outside code. */
+    fun parse(markdown: String): List<Ref> {
+        if (!mayHold(markdown)) return emptyList()
+        return DocLinks.pieces(markdown).filter { !it.second }.flatMap { (part, _) -> ref.findAll(part).map(::refOf).toList() }
+    }
+
+    /**
+     * [markdown] cut at each ref outside code: the text between, and each ref on its own, in order.
+     * Blank text between two refs is dropped, so refs on lines of their own stack with nothing between.
+     */
+    fun split(markdown: String): List<Piece> {
+        if (!mayHold(markdown)) return listOf(Piece.Text(markdown))
+        val out = ArrayList<Piece>()
+        val text = StringBuilder()
+        fun flush() {
+            if (text.isNotBlank()) out += Piece.Text(text.toString())
+            text.clear()
+        }
+        for ((part, code) in DocLinks.pieces(markdown)) {
+            if (code) {
+                text.append(part)
+                continue
+            }
+            var at = 0
+            for (m in ref.findAll(part)) {
+                text.append(part, at, m.range.first)
+                flush()
+                out += Piece.Media(refOf(m))
+                at = m.range.last + 1
+            }
+            text.append(part, at, part.length)
+        }
+        flush()
+        return out
+    }
+
+    /**
+     * The markdown for media [id] called [name], on a line of its own: shown when it is a picture,
+     * video or sound ([kind]), a file chip otherwise.
+     */
+    fun markdownFor(id: String, name: String, kind: String): String {
+        val words = name.replace(Regex("[\\[\\]]+"), "").replace(Regex("[\\r\\n]+"), " ").trim()
+        return if (kind == "image" || kind == "video" || kind == "audio") "![$words](media:$id)" else "[$words](media:$id)"
+    }
+
+    private fun refOf(m: MatchResult) = Ref(m.groupValues[3], m.groupValues[2].trim(), m.groupValues[1] == "!")
 }

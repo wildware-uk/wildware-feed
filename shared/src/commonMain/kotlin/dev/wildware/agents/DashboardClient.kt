@@ -679,7 +679,8 @@ class DashboardClient(
     suspend fun uploadMedia(attachment: Attachment): MediaView = uploadMedia(attachment, null)
 
     /** [uploadMedia], telling [sent] how many of its bytes have gone up so far. */
-    internal suspend fun uploadMedia(attachment: Attachment, sent: ((Long) -> Unit)?): MediaView {
+    @Throws(Exception::class)
+    suspend fun uploadMedia(attachment: Attachment, sent: ((Long) -> Unit)?): MediaView {
         val bytes = attachment.source.readAll()
         return http.post("api/media") {
             authorise()

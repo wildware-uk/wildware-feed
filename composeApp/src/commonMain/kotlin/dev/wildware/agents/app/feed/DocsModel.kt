@@ -22,6 +22,25 @@ data class DocItem(
     val index: Boolean = false,
 )
 
+/**
+ * One uploaded file a doc shows with `media:<id>` (server migration 088), ready to draw: [tile] for a
+ * picture or video, [sound] for a sound, and [file], its chip, for everything (a `[name](media:<id>)`
+ * ref is always a chip). Placeholders as on a card: removed, still being made, or failed.
+ */
+@Immutable
+data class DocMediaItem(
+    val id: String,
+    /** "image", "video", "audio" or "file". */
+    val kind: String,
+    val file: FileAttachment,
+    val tile: Attachment? = null,
+    val sound: Sound? = null,
+)
+
+/** A file that finished going up while editing: [markdown] is its ref, to put in at the cursor. [key] says which upload. */
+@Immutable
+data class DocAttached(val key: String, val markdown: String)
+
 /** A doc that links to the open one: its "Linked from" row. */
 @Immutable
 data class DocBacklink(val id: String, val title: String)
@@ -78,10 +97,23 @@ data class OpenDoc(
     /** One old version open for reading, from History. */
     val viewing: ViewedVersion? = null,
     val problem: String? = null,
+    /** The files its text shows, by media id; one missing from here is drawn as unavailable. */
+    val media: Map<String, DocMediaItem> = emptyMap(),
+    /** Files going up from the editor, oldest first: each shows as an upload chip until its ref goes in. */
+    val uploads: List<dev.wildware.agents.FileTransfer> = emptyList(),
+    /** Uploads that finished, waiting for the editor to put their refs in at the cursor. */
+    val attached: List<DocAttached> = emptyList(),
 )
 
 @Immutable
-data class ViewedVersion(val version: Long, val title: String, val body: String, val savedBy: String, val savedAgo: String)
+data class ViewedVersion(
+    val version: Long,
+    val title: String,
+    val body: String,
+    val savedBy: String,
+    val savedAgo: String,
+    val media: Map<String, DocMediaItem> = emptyMap(),
+)
 
 /**
  * The Docs tab for [channel] (a slug): its docs, newest change first (or the search's), and the doc
@@ -124,5 +156,11 @@ sealed interface DocsAction {
     data class ViewVersion(val version: Long?) : DocsAction
     data class Restore(val version: Long) : DocsAction
     data object DismissConflict : DocsAction
+    /** Upload [files] from the editor; each ref goes in at the cursor once its file is up. */
+    data class Attach(val files: List<PendingFile>) : DocsAction
+    /** The editor put the ref of upload [key] in: it is done with. */
+    data class Inserted(val key: String) : DocsAction
+    data class CancelUpload(val key: String) : DocsAction
+    data class RetryUpload(val key: String) : DocsAction
     data object DismissProblem : DocsAction
 }

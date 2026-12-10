@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +50,8 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.wildware.agents.DocMediaRefs
+import dev.wildware.agents.FileTransfer
 import dev.wildware.agents.app.design.AgentTheme
 import dev.wildware.agents.app.design.Icons
 import dev.wildware.agents.app.design.TextInput
@@ -258,25 +261,35 @@ private fun Problem(open: OpenDoc) {
     }
 }
 
-/** The doc as it reads, with its links, and the docs that link to it. */
+/** The doc as it reads, with its links, its files, and the docs that link to it. */
 @Composable
 private fun DocReader(ui: FeedUi, open: OpenDoc) {
     val colors = AgentTheme.colors
     var confirmDelete by remember(open.id) { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(open.title, Modifier.weight(1f).semantics { heading() }, color = colors.text, style = AgentTheme.type.title)
-            if (open.canEdit) AppButton("Edit", ButtonTone.Secondary, icon = Icons.Pencil) { ui.emit(FeedEvent.Docs(DocsAction.Edit(true))) }
-            IconAction(Icons.Clock, "History", Modifier.padding(start = 4.dp)) { ui.emit(FeedEvent.Docs(DocsAction.History(true))) }
-            if (open.canEdit) IconAction(Icons.Trash, "Delete doc", Modifier.padding(start = 2.dp)) { confirmDelete = true }
+    val pieces = remember(open.body) { DocMediaRefs.split(open.body) }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item(key = "head") {
+            Column {
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(open.title, Modifier.weight(1f).semantics { heading() }, color = colors.text, style = AgentTheme.type.title)
+                    if (open.canEdit) AppButton("Edit", ButtonTone.Secondary, icon = Icons.Pencil) { ui.emit(FeedEvent.Docs(DocsAction.Edit(true))) }
+                    IconAction(Icons.Clock, "History", Modifier.padding(start = 4.dp)) { ui.emit(FeedEvent.Docs(DocsAction.History(true))) }
+                    if (open.canEdit) IconAction(Icons.Trash, "Delete doc", Modifier.padding(start = 2.dp)) { confirmDelete = true }
+                }
+                DocMeta(open)
+                if (!open.canEdit) MetaText("You can read this channel but not edit its docs.", color = colors.textMuted)
+                Problem(open)
+                Spacer(Modifier.height(12.dp))
+                if (open.body.isBlank()) MetaText("This doc is empty.", color = colors.textMuted)
+            }
         }
-        DocMeta(open)
-        if (!open.canEdit) MetaText("You can read this channel but not edit its docs.", color = colors.textMuted)
-        Problem(open)
-        Spacer(Modifier.height(12.dp))
-        if (open.body.isBlank()) MetaText("This doc is empty.", color = colors.textMuted) else MarkdownBody(open.body)
-        Backlinks(ui, open)
-        Spacer(Modifier.height(24.dp))
+        if (open.body.isNotBlank()) docBody(pieces, open.media)
+        item(key = "links") {
+            Column {
+                Backlinks(ui, open)
+                Spacer(Modifier.height(24.dp))
+            }
+        }
     }
     if (confirmDelete) {
         androidx.compose.material3.AlertDialog(
@@ -317,7 +330,8 @@ private fun Backlinks(ui: FeedUi, open: OpenDoc) {
 
 /**
  * Editing: the title, the markdown, and a live preview of it. Saves name the version the editing
- * started from, so a save someone else beat asks to merge. Cmd+S or Ctrl+S saves.
+ * started from, so a save someone else beat asks to merge. Cmd+S or Ctrl+S saves. Attach (or a
+ * drop, or a paste, on a desktop) uploads files; each one's ref goes in at the cursor once it is up.
  */
 @OptIn(FlowPreview::class)
 @Composable
@@ -331,14 +345,26 @@ private fun DocEditor(ui: FeedUi, open: OpenDoc, phone: Boolean) {
     LaunchedEffect(body) { snapshotFlow { body.text.toString() }.debounce(200).collect { preview = it } }
     var tab by remember { mutableStateOf("Write") }
     val save = { if (!open.saving) ui.emit(FeedEvent.Docs(DocsAction.Save(title.text.toString(), body.text.toString(), base))) }
+    val attach = { files: List<PendingFile> -> if (files.isNotEmpty()) ui.emit(FeedEvent.Docs(DocsAction.Attach(files))) }
+    // A file that is up goes in where the cursor is, on a line of its own.
+    LaunchedEffect(open.attached) {
+        for (done in open.attached) {
+            body.insertOnOwnLine(done.markdown)
+            ui.emit(FeedEvent.Docs(DocsAction.Inserted(done.key)))
+        }
+    }
     val keys = Modifier.onPreviewKeyEvent { e ->
         if (e.type == KeyEventType.KeyDown && e.key == Key.S && (e.isMetaPressed || e.isCtrlPressed)) { save(); true } else false
     }
+    var hovering by remember { mutableStateOf(false) }
+    val uploads = remember(ui) { DocUploads(ui) }
     Column(Modifier.fillMaxSize().then(keys)) {
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { BoxedField("Title", title, "Doc title", "Title") }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(6.dp))
+            LocalFilePicker.current?.let { photos -> AttachButton(photos, LocalDocumentPicker.current, LocalCameraPicker.current, attach) }
+            Spacer(Modifier.width(4.dp))
             AppButton(if (open.saving) "Saving…" else "Save", ButtonTone.Primary, enabled = !open.saving && title.text.isNotBlank()) { save() }
             AppButton("Cancel", ButtonTone.Quiet) { ui.emit(FeedEvent.Docs(DocsAction.Edit(false))) }
         }
@@ -350,7 +376,7 @@ private fun DocEditor(ui: FeedUi, open: OpenDoc, phone: Boolean) {
             )
         }
         Problem(open)
-        MetaText("Markdown. Link another doc with [[Doc name]] or [[Doc name|other words]].", Modifier.padding(top = 6.dp))
+        MetaText("Markdown. Link another doc with [[Doc name]] or [[Doc name|other words]]. Attach shows a picture, video, sound or file.", Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(8.dp))
         if (phone) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -358,35 +384,83 @@ private fun DocEditor(ui: FeedUi, open: OpenDoc, phone: Boolean) {
                 Chip("Preview", selected = tab == "Preview") { tab = "Preview" }
             }
             Spacer(Modifier.height(8.dp))
-            if (tab == "Write") EditorBox(body, Modifier.weight(1f).fillMaxWidth()) else PreviewBox(preview, Modifier.weight(1f).fillMaxWidth())
+            if (tab == "Write") EditorBox(body, Modifier.weight(1f).fillMaxWidth(), hovering, onHover = { hovering = it }, onFiles = attach)
+            else CompositionLocalProvider(LocalUploads provides uploads) { PreviewBox(preview, open.media, open.uploads, Modifier.weight(1f).fillMaxWidth()) }
+            // Going up while the text shows: each upload's chip, under the box.
+            if (tab == "Write") CompositionLocalProvider(LocalUploads provides uploads) {
+                open.uploads.forEach { UploadChip(it, Modifier.padding(top = 6.dp)) }
+            }
         } else {
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                EditorBox(body, Modifier.weight(1f).fillMaxHeight())
-                PreviewBox(preview, Modifier.weight(1f).fillMaxHeight())
+                EditorBox(body, Modifier.weight(1f).fillMaxHeight(), hovering, onHover = { hovering = it }, onFiles = attach)
+                CompositionLocalProvider(LocalUploads provides uploads) { PreviewBox(preview, open.media, open.uploads, Modifier.weight(1f).fillMaxHeight()) }
             }
         }
         Spacer(Modifier.height(12.dp))
     }
 }
 
+/** The doc's markdown. Files dropped on it, or pasted into it, attach. */
 @Composable
-private fun EditorBox(state: TextFieldState, modifier: Modifier) {
+private fun EditorBox(
+    state: TextFieldState,
+    modifier: Modifier,
+    hovering: Boolean = false,
+    onHover: (Boolean) -> Unit = {},
+    onFiles: ((List<PendingFile>) -> Unit)? = null,
+) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.medium
-    Box(modifier.clip(shape).background(colors.surfaceSunken).border(1.dp, colors.border, shape).padding(12.dp).verticalScroll(rememberScrollState())) {
-        TextInput(state, "Doc text", "Write in markdown…", Modifier.fillMaxWidth(), multiline = true, minLines = 12, style = AgentTheme.type.code)
+    val drop = if (onFiles != null) Modifier.fileDropTarget(onHover = onHover, onFiles = onFiles) else Modifier
+    val paste = if (onFiles == null) Modifier else Modifier.onPreviewKeyEvent { e ->
+        // A picture or files on the clipboard attach; text pastes as usual.
+        val pasted = if (e.type == KeyEventType.KeyDown && e.key == Key.V && (e.isMetaPressed || e.isCtrlPressed)) clipboardFiles() else null
+        if (pasted != null) onFiles(pasted)
+        pasted != null
+    }
+    Box(
+        modifier.clip(shape).background(colors.surfaceSunken)
+            .border(if (hovering) 2.dp else 1.dp, if (hovering) colors.accent else colors.border, shape)
+            .then(drop).padding(12.dp).verticalScroll(rememberScrollState()),
+    ) {
+        // On a phone its own Paste attaches pictures and files too.
+        PastesFiles(enabled = onFiles != null, onFiles = { onFiles?.invoke(it) }) { pastes ->
+            TextInput(state, "Doc text", "Write in markdown…", Modifier.fillMaxWidth().then(paste).then(pastes), multiline = true, minLines = 12, style = AgentTheme.type.code)
+        }
     }
 }
 
+/** The text as it will read, its files and all, with a chip for each file still going up. */
 @Composable
-private fun PreviewBox(markdown: String, modifier: Modifier) {
+private fun PreviewBox(markdown: String, media: Map<String, DocMediaItem>, uploads: List<FileTransfer>, modifier: Modifier) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.medium
-    Column(modifier.clip(shape).border(1.dp, colors.border, shape).padding(12.dp).verticalScroll(rememberScrollState()).semantics { paneTitle = "Preview" }) {
-        MetaText("PREVIEW", style = AgentTheme.type.overline)
-        Spacer(Modifier.height(6.dp))
-        if (markdown.isBlank()) MetaText("Nothing to show yet.", color = colors.textMuted) else MarkdownBody(markdown)
+    val pieces = remember(markdown) { DocMediaRefs.split(markdown) }
+    LazyColumn(modifier.clip(shape).border(1.dp, colors.border, shape).padding(12.dp).semantics { paneTitle = "Preview" }) {
+        item(key = "label") {
+            Column {
+                MetaText("PREVIEW", style = AgentTheme.type.overline)
+                Spacer(Modifier.height(6.dp))
+                if (markdown.isBlank() && uploads.isEmpty()) MetaText("Nothing to show yet.", color = colors.textMuted)
+            }
+        }
+        if (markdown.isNotBlank()) docBody(pieces, media)
+        items(uploads, key = { "up-" + it.id }) { UploadChip(it, Modifier.padding(top = 6.dp)) }
     }
+}
+
+/**
+ * [text] in at the cursor (over any selection), on a line of its own, with the cursor after it.
+ */
+internal fun TextFieldState.insertOnOwnLine(text: String) = edit {
+    val start = selection.min
+    val end = selection.max
+    val chars = asCharSequence()
+    val before = if (start > 0 && chars[start - 1] != '\n') "\n" else ""
+    val after = if (end < length && chars[end] != '\n') "\n" else ""
+    val put = before + text + after
+    replace(start, end, put)
+    selection = androidx.compose.ui.text.TextRange(start + put.length)
 }
 
 /**
@@ -483,26 +557,32 @@ private fun HistoryList(ui: FeedUi, open: OpenDoc) {
     }
 }
 
-/** One old version, as it read then, with Restore. */
+/** One old version, as it read then, its files and all, with Restore. */
 @Composable
 private fun VersionReader(ui: FeedUi, open: OpenDoc, v: ViewedVersion) {
     val colors = AgentTheme.colors
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(v.title, Modifier.semantics { heading() }, color = colors.text, style = AgentTheme.type.title)
-                MetaText("Version ${v.version} · saved by ${v.savedBy} · ${v.savedAgo}")
-            }
-            if (open.canEdit && v.version != open.version) {
-                AppButton(if (open.saving) "Restoring…" else "Restore this version", ButtonTone.Primary, enabled = !open.saving) {
-                    ui.emit(FeedEvent.Docs(DocsAction.Restore(v.version)))
+    val pieces = remember(v.body) { DocMediaRefs.split(v.body) }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item(key = "head") {
+            Column {
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(v.title, Modifier.semantics { heading() }, color = colors.text, style = AgentTheme.type.title)
+                        MetaText("Version ${v.version} · saved by ${v.savedBy} · ${v.savedAgo}")
+                    }
+                    if (open.canEdit && v.version != open.version) {
+                        AppButton(if (open.saving) "Restoring…" else "Restore this version", ButtonTone.Primary, enabled = !open.saving) {
+                            ui.emit(FeedEvent.Docs(DocsAction.Restore(v.version)))
+                        }
+                    }
+                    AppButton("Back", ButtonTone.Quiet) { ui.emit(FeedEvent.Docs(DocsAction.ViewVersion(null))) }
                 }
+                Problem(open)
+                Spacer(Modifier.height(12.dp))
+                if (v.body.isBlank()) MetaText("This version is empty.", color = colors.textMuted)
             }
-            AppButton("Back", ButtonTone.Quiet) { ui.emit(FeedEvent.Docs(DocsAction.ViewVersion(null))) }
         }
-        Problem(open)
-        Spacer(Modifier.height(12.dp))
-        if (v.body.isBlank()) MetaText("This version is empty.", color = colors.textMuted) else MarkdownBody(v.body)
-        Spacer(Modifier.height(24.dp))
+        if (v.body.isNotBlank()) docBody(pieces, v.media)
+        item(key = "end") { Spacer(Modifier.height(24.dp)) }
     }
 }

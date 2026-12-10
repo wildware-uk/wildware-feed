@@ -6,14 +6,21 @@ import dev.wildware.agents.DocAuthor
 import dev.wildware.agents.DocChange
 import dev.wildware.agents.DocPage
 import dev.wildware.agents.DocSave
+import dev.wildware.agents.DocMediaRefs
 import dev.wildware.agents.DocView
+import dev.wildware.agents.FileTransfer
+import dev.wildware.agents.MediaView
+import dev.wildware.agents.TransferState
+import dev.wildware.agents.app.feed.DocAttached
 import dev.wildware.agents.app.feed.DocBacklink
+import dev.wildware.agents.app.feed.DocMediaItem
 import dev.wildware.agents.app.feed.DocConflict
 import dev.wildware.agents.app.feed.DocItem
 import dev.wildware.agents.app.feed.DocVersionItem
 import dev.wildware.agents.app.feed.DocsAction
 import dev.wildware.agents.app.feed.DocsState
 import dev.wildware.agents.app.feed.OpenDoc
+import dev.wildware.agents.app.feed.PendingFile
 import dev.wildware.agents.app.feed.ViewedVersion
 import dev.wildware.agents.createDoc
 import dev.wildware.agents.deleteDoc
@@ -34,6 +41,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -43,6 +51,9 @@ import kotlinx.coroutines.launch
  * An open doc someone else saves is read again at once, unless it is being edited: then it only
  * says a newer version is there, and the save asks to merge. A save the dashboard refuses as stale
  * comes back as a [DocConflict] with both texts; nothing is saved over the other person's.
+ *
+ * Files attached while editing (server migration 088) go up one by one, each shown as an upload chip;
+ * once one is up, its `media:<id>` ref waits in [OpenDoc.attached] for the editor to put in at the cursor.
  */
 class DocsWatch(
     private val client: DashboardClient,
@@ -50,6 +61,8 @@ class DocsWatch(
     private val changes: Flow<DocChange>,
     /** "5m ago", for a time in epoch milliseconds. */
     private val ago: (Long) -> String,
+    /** A doc's file, ready to draw. */
+    private val mediaItem: (MediaView) -> DocMediaItem,
 ) {
     private val mutable = MutableStateFlow(DocsState())
     val state: StateFlow<DocsState> = mutable.asStateFlow()
@@ -62,6 +75,10 @@ class DocsWatch(
     /** The channel's id, from its last list: a live change names its channel by id. */
     private var channelId: String? = null
 
+    /** Each file going up from the editor, by its key, and its job: kept to retry it. */
+    private val uploading = mutableMapOf<String, Pair<PendingFile, Job?>>()
+    private var uploadCount = 0
+
     fun handle(action: DocsAction) {
         when (action) {
             is DocsAction.Show -> show(action.channel)
@@ -72,14 +89,22 @@ class DocsWatch(
             is DocsAction.Create -> create(action.title)
             DocsAction.WriteIndex -> writeIndex()
             // Leaving an unsaved Index closes it: nothing was ever saved.
-            is DocsAction.Edit -> if (!action.on && mutable.value.open?.draft == true) mutable.value = mutable.value.copy(open = null)
-            else openDoc { it.copy(editing = action.on, newerVersion = if (action.on) it.newerVersion else null, problem = null) }
+            is DocsAction.Edit -> {
+                // Leaving the editor stops its uploads: their refs have nowhere to go.
+                if (!action.on) dropUploads()
+                if (!action.on && mutable.value.open?.draft == true) mutable.value = mutable.value.copy(open = null)
+                else openDoc { it.copy(editing = action.on, newerVersion = if (action.on) it.newerVersion else null, problem = null) }
+            }
             is DocsAction.Save -> save(action.title, action.body, action.baseVersion)
             DocsAction.Delete -> delete()
             is DocsAction.History -> history(action.open)
             is DocsAction.ViewVersion -> view(action.version)
             is DocsAction.Restore -> restore(action.version)
             DocsAction.DismissConflict -> openDoc { it.copy(conflict = null) }
+            is DocsAction.Attach -> action.files.forEach(::attach)
+            is DocsAction.Inserted -> openDoc { it.copy(attached = it.attached.filter { a -> a.key != action.key }) }
+            is DocsAction.CancelUpload -> cancelUpload(action.key)
+            is DocsAction.RetryUpload -> retryUpload(action.key)
             DocsAction.DismissProblem -> {
                 mutable.value = mutable.value.copy(problem = null, missing = null)
                 openDoc { it.copy(problem = null) }
@@ -327,7 +352,7 @@ class DocsWatch(
         scope.launch {
             try {
                 val v = client.docVersion(open.id, version)
-                openDoc { if (it.id != open.id) it else it.copy(viewing = ViewedVersion(v.version, v.title, v.body.orEmpty(), nameOf(v.savedBy), ago(v.savedAtMillis))) }
+                openDoc { if (it.id != open.id) it else it.copy(viewing = ViewedVersion(v.version, v.title, v.body.orEmpty(), nameOf(v.savedBy), ago(v.savedAtMillis), mediaOf(v.media))) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Throwable) {
@@ -362,6 +387,10 @@ class DocsWatch(
 
     private fun showPage(page: DocPage, keep: OpenDoc?, editing: Boolean = false) {
         val d = page.doc
+        // Files still going up from this doc's editor stay with it, and so do the ones that just went up.
+        val stillEditing = editing || (keep?.editing == true && page.canEdit)
+        val same = mutable.value.open?.takeIf { stillEditing && (it.id == d.id || it.draft) }
+        if (same == null) dropUploads()
         mutable.value = mutable.value.copy(
             opening = null,
             missing = null,
@@ -369,12 +398,81 @@ class DocsWatch(
                 id = d.id, title = d.title, body = d.body, version = d.version,
                 savedBy = nameOf(d.updatedBy), savedByAgent = d.updatedBy?.kind == "agent", savedAgo = ago(d.updatedAtMillis),
                 canEdit = page.canEdit, backlinks = page.backlinks.map { DocBacklink(it.id, it.title) },
-                editing = editing || (keep?.editing == true && page.canEdit),
+                editing = stillEditing,
                 // An open History list is read again for the new version.
                 history = null,
+                media = (same?.media ?: emptyMap()) + mediaOf(page.media),
+                uploads = same?.uploads ?: emptyList(),
+                attached = same?.attached ?: emptyList(),
             ),
         )
         if (keep?.history != null) history(true)
+    }
+
+    private fun mediaOf(media: List<MediaView>): Map<String, DocMediaItem> = media.associate { it.id to mediaItem(it) }
+
+    /** Sends [file] up for the doc being edited. */
+    private fun attach(file: PendingFile) {
+        val open = mutable.value.open ?: return
+        if (!open.editing) return
+        val key = "doc-upload-${++uploadCount}"
+        uploading[key] = file to null
+        startUpload(key, file)
+    }
+
+    private fun startUpload(key: String, file: PendingFile) {
+        setTransfer(FileTransfer(key, "doc", 0, file.name, 0, file.size, 0, null, TransferState.Running))
+        val job = scope.launch {
+            try {
+                var shown = -1L
+                val media = client.uploadMedia(dev.wildware.agents.Attachment(file.name, file.mimeType, file.source)) { bytes ->
+                    // Redrawn in whole percents at most.
+                    val percent = if (file.size > 0) bytes * 100 / file.size else 0
+                    if (percent != shown) {
+                        shown = percent
+                        setTransfer(FileTransfer(key, "doc", 0, file.name, bytes, file.size, 0, null, TransferState.Running))
+                    }
+                }
+                uploading.remove(key)
+                mutable.update { state ->
+                    val open = state.open ?: return@update state
+                    state.copy(open = open.copy(
+                        uploads = open.uploads.filter { it.id != key },
+                        media = open.media + (media.id to mediaItem(media)),
+                        attached = open.attached + DocAttached(key, DocMediaRefs.markdownFor(media.id, media.filename ?: file.name, media.kind)),
+                    ))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failed: Throwable) {
+                val reason = (failed as? DashboardException)?.message?.takeIf { it.isNotBlank() } ?: "Couldn't upload. Check the connection."
+                setTransfer(FileTransfer(key, "doc", 0, file.name, 0, file.size, 0, null, TransferState.Failed(reason)))
+            }
+        }
+        uploading[key] = file to job
+    }
+
+    /** Shows [t] in place of the upload with its id, or adds it. */
+    private fun setTransfer(t: FileTransfer) = mutable.update { state ->
+        val open = state.open ?: return@update state
+        val list = if (open.uploads.any { it.id == t.id }) open.uploads.map { if (it.id == t.id) t else it } else open.uploads + t
+        state.copy(open = open.copy(uploads = list))
+    }
+
+    private fun dropUploads() {
+        uploading.values.forEach { it.second?.cancel() }
+        uploading.clear()
+        openDoc { it.copy(uploads = emptyList(), attached = emptyList()) }
+    }
+
+    private fun cancelUpload(key: String) {
+        uploading.remove(key)?.second?.cancel()
+        openDoc { it.copy(uploads = it.uploads.filter { t -> t.id != key }) }
+    }
+
+    private fun retryUpload(key: String) {
+        val file = uploading[key]?.first ?: return
+        startUpload(key, file)
     }
 
     private inline fun openDoc(change: (OpenDoc) -> OpenDoc) {

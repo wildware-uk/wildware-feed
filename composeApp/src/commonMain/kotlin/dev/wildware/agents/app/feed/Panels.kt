@@ -1108,7 +1108,7 @@ fun PostToPicker(ui: FeedUi, target: Project, modifier: Modifier = Modifier) {
  * "Take photo" too where there is a camera.
  */
 @Composable
-private fun AttachButton(photos: FilePicker, documents: FilePicker?, camera: FilePicker?, add: (List<PendingFile>) -> Unit) {
+internal fun AttachButton(photos: FilePicker, documents: FilePicker?, camera: FilePicker?, add: (List<PendingFile>) -> Unit) {
     if (documents == null) {
         IconAction(Icons.Paperclip, "Attach files") { photos.pick(add) }
         return
