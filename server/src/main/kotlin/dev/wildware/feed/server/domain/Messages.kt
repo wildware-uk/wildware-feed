@@ -475,7 +475,7 @@ class Messages(private val feed: Feed) {
         }
         val followLines = if (replies.isEmpty()) 0 else
             db.query("SELECT count(*) FROM messages WHERE team_id = :team AND reply_to = ? AND deleted_at IS NULL AND source = ?", message.id, FOLLOW) { it.getInt(1) }.single()
-        val linked = feed.work.linkedTo(CardRef("message", message.id))
+        val leaving = feed.work.leaving(CardRef("message", message.id))
         for (id in listOf(message.id) + replies) {
             db.update("UPDATE messages SET deleted_at = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", at, id)
             Wipe.message(db, id)
@@ -489,8 +489,8 @@ class Messages(private val feed: Feed) {
             put("replies", replies.size - followLines)
             threadKeys(message)
         })
-        // The work it was linked to lost a link (migration 089).
-        feed.work.announce(linked)
+        // The work it was linked to lost a link (migration 089); a card it last held up is ready.
+        feed.work.left(leaving)
         find(message.id)!!
     }
 

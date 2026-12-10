@@ -176,12 +176,14 @@ fun ToolRegistry.registerFeedTools(app: App) {
         if (!call.args.containsKey("status") && !details) {
             throw invalid("nothing to change: give status, or size, due, depends_on or remove_depends_on")
         }
-        val status = if (call.args.containsKey("status")) {
-            app.feed.cards.setStatus(card, call.text("status"))
-        } else {
-            app.feed.cards.resolve(card).status
+        // One call: everything is checked before the status or any detail is written (WorkDetails.change).
+        val given = if (call.args.containsKey("status")) Given(call.text("status")) else null
+        val work = if (details) app.feed.work.change(card, size, due, add, remove, call.author, given) else null
+        val status = when {
+            work != null -> work.status
+            given != null -> app.feed.cards.setStatus(card, given.value)
+            else -> app.feed.cards.resolve(card).status
         }
-        val work = if (details) app.feed.work.change(card, size, due, add, remove, call.author) else null
         val said = when {
             !call.args.containsKey("status") -> "Details saved."
             status == null -> "Unmarked. It is an ordinary card again."

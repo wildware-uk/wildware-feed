@@ -82,7 +82,7 @@ class Cards(private val feed: Feed) {
         // Assigned work that moved: the agents waiting on it hear it in its thread (migration 074).
         Viewer.currentOrNull?.principal?.let { by -> feed.assignees.moved(card, saved.status, by) }
         // Cards waiting on this one count their open blockers again; one now ready is told (migration 089).
-        feed.work.moved(card, row.status, saved.status, Viewer.currentOrNull?.principal)
+        feed.work.moved(card, row.status, saved.status)
         saved.status
     }
 

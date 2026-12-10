@@ -98,23 +98,31 @@ day (`YYYY-MM-DD` or none) and the work cards it waits on (its blockers).
 
 Tables: `card_work {team_id, card_kind, card_id, size, due, updated_by, updated_at}`, one row per card,
 gone when both are none; `card_dependencies {team_id, card_kind, card_id, blocker_kind, blocker_id,
-created_by, created_at}`, one row per link. Kinds are `update` or `message`. Both have row security.
+created_by, created_at, told_at}`, one row per link; `told_at` is set once the waiting card has
+been told it is ready. Kinds are `update` or `message`. Both have row security.
 Wipe deletes both for a card, either end of a link.
 
 Rules:
 - Changing needs Post on the card's channel and a card with a work state (`invalid_argument` if not).
   A blocker must be a work card the actor can read (`not_found` otherwise).
 - At most 50 blockers. Self links and loops are `invalid_argument`; the loop message names the card
-  that already waits on this one.
+  that already waits on this one. The loop check reads the team's links in one query and searches
+  them in memory.
+- A change is checked whole before anything is written: a refused one changes nothing. MCP
+  `set_status` with a status and details checks both first; `status: null` with details is refused.
 - Open = todo, in_progress, blocked. `openBlockers` counts every open blocker; `blockedBy` and `blocks`
   list only those the reader can see. `ready` = no open blocker.
 - When a card's state moves between open and closed, each card it blocks and each card blocking it
-  gets `card.work`. Deleting a card sends `card.work` for every card it was linked to. When it
-  becomes done or cancelled and a dependent card, itself open, has no open blocker left, that card's
-  thread gets a status line (`source: "status"`) naming its assigned agents and its responder agent,
-  never the mover: `marked <blocker title> done, the last card this was waiting on`, then
-  `@rover: <title> is unblocked and ready to pick up (Sam, it is yours).` None when nobody is there to
-  tell.
+  gets `card.work`. Deleting a card sends `card.work` for every card it was linked to.
+- When an open blocker stops holding a card (done, cancelled, its state cleared, deleted, or taken off
+  the card) and the card, itself open, has no open blocker left, that card's thread gets a status line
+  (`source: "status"`, the server's own, author `human`) naming its assigned agents and its responder
+  agent: `<blocker title>, the last card this was waiting on, is done`, then
+  `@rover: <title> is unblocked and ready to pick up (Sam, it is yours).` The blocker's title is said
+  only when everyone who can read the card's channel can read the blocker's; otherwise it reads
+  `The last card this was waiting on is done`. Once told, the card's links are marked (`told_at`), so a
+  blocker reopened and closed again says nothing more; only a link added later can tell it again.
+  None when nobody is there to tell.
 
 Event: `card.work {card, projectId}`, filtered by channel.
 

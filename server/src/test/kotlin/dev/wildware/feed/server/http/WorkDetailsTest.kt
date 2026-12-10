@@ -322,25 +322,120 @@ class WorkDetailsTest {
         val heard = Viewer.with(Viewer.agent(rover.id)) { app.work.unread(rover.id, 50) }.filter { it.id !in before }
         val line = heard.single()
         assertEquals(Messages.STATUS_LINE, line.source)
-        assertTrue(line.body.startsWith("marked Write the copy done, the last card this was waiting on"), line.body)
+        assertTrue(line.body.startsWith("Write the copy, the last card this was waiting on, is done"), line.body)
         assertContains(line.body, "@rover: Build the page is unblocked and ready to pick up (Sam, it is yours).")
-        // Scout moved it, so isn't named; nobody's bell rings.
+        // The line is the server's own, not the mover's; scout isn't on the page, and nobody's bell rings.
+        assertEquals(Messages.HUMAN, line.author)
         assertFalse(line.body.contains("@scout"), line.body)
         assertTrue(client.json(samKey, "GET", "/api/notifications")["notifications"]!!.jsonArray.none { it.jsonObject.str("messageId") == line.id })
 
-        // Opened again then done again (by the owner: an agent's same line twice in minutes reads as a retry): told again.
+        // Opened again then closed again: the card was told already, so no second line.
         client.json(ownerKey, "POST", "/api/cards/update/$copy/status", """{"status":"todo"}""")
         assertFalse(page in ids(client.tool(roverToken, "list_work", args("ready" to JsonPrimitive(true))).data()["work"]))
         client.json(ownerKey, "POST", "/api/cards/update/$copy/status", """{"status":"cancelled"}""")
+        assertEquals(1L, lines())
+        // A new blocker makes it wait again, so closing that one tells it again.
+        val tests = update(client.tool(scoutToken, "post_update", args("channel" to "web", "title" to "Write the tests", "body" to "Then.", "status" to "todo")))
+        client.tool(roverToken, "set_status", args("update_id" to page, "depends_on" to JsonArray(listOf(ref("update", tests)))))
+        client.json(ownerKey, "POST", "/api/cards/update/$tests/status", """{"status":"cancelled"}""")
         assertEquals(2L, lines())
         assertTrue(app.db.one("SELECT body FROM messages WHERE team_id = :team AND update_id = ? AND source = 'status' ORDER BY seq DESC LIMIT 1", page) { it.getString(1) }!!
-            .startsWith("marked Write the copy cancelled"))
+            .startsWith("Write the tests, the last card this was waiting on, was cancelled"))
         // But a card already done is never told.
-        client.tool(scoutToken, "set_status", args("update_id" to copy, "status" to "todo"))
+        val more = update(client.tool(scoutToken, "post_update", args("channel" to "web", "title" to "One more", "body" to "Later.", "status" to "todo")))
+        client.tool(roverToken, "set_status", args("update_id" to page, "depends_on" to JsonArray(listOf(ref("update", more)))))
         client.json(samKey, "POST", "/api/cards/update/$page/status", """{"status":"done"}""")
-        val after = count("SELECT count(*) FROM messages WHERE team_id = :team AND update_id = ? AND source = 'status'", page)
-        client.tool(scoutToken, "set_status", args("update_id" to copy, "status" to "done"))
+        val after = lines()
+        client.tool(scoutToken, "set_status", args("update_id" to more, "status" to "done"))
         assertEquals(after, lines())
+    }
+
+    @Test
+    fun `the ready line names a blocker only where everyone can read it`() = withTeam { client ->
+        setUp(client)
+        fun update(r: JsonObject) = r.data()["update"]!!.jsonObject.str("id")!!
+        val page = update(client.tool(roverToken, "post_update", args("channel" to "web", "title" to "Build the page", "body" to "Then ship it.", "assignees" to listOf("Sam"))))
+        val secret = post("vault", "Secret card")
+        client.json(ownerKey, "POST", "/api/cards/update/$page/work", """{"add":[{"kind":"message","id":"$secret"}]}""")
+        client.json(ownerKey, "POST", "/api/cards/message/$secret/status", """{"status":"done"}""")
+        val body = app.db.one("SELECT body FROM messages WHERE team_id = :team AND update_id = ? AND source = 'status'", page) { it.getString(1) }!!
+        // Sam reads web but not the vault, so the vault card's title stays out of web.
+        assertTrue(body.startsWith("The last card this was waiting on is done"), body)
+        assertFalse(body.contains("Secret"), body)
+        assertContains(body, "Build the page is unblocked")
+    }
+
+    @Test
+    fun `a refused set_status changes nothing`() = withTeam { client ->
+        val (a, b, c) = setUp(client)
+        val plain = post("web", "Just a thought", status = null)
+        fun status(id: String) = app.db.one("SELECT status FROM messages WHERE team_id = :team AND id = ?", id) { it.getString(1) }
+        // A bad size with a status: the card is not marked.
+        val badSize = client.tool(roverToken, "set_status", args("message_id" to plain, "status" to "todo", "size" to JsonPrimitive(4)))
+        assertEquals("invalid_argument", badSize.error(), badSize.toString())
+        assertNull(status(plain))
+        // Unmarking with details is refused before the mark comes off.
+        client.tool(roverToken, "set_status", args("message_id" to a, "size" to JsonPrimitive(3)))
+        val unmark = client.tool(roverToken, "set_status", args("message_id" to a, "status" to JsonNull, "size" to JsonPrimitive(5)))
+        assertEquals("invalid_argument", unmark.error(), unmark.toString())
+        assertEquals("todo", status(a))
+        assertEquals(3L, count("SELECT size FROM card_work WHERE team_id = :team AND card_id = ?", a))
+        // B waits on A, so A can't wait on B: C, given first, is not kept, and the status doesn't move.
+        client.tool(roverToken, "set_status", args("message_id" to b, "depends_on" to refs(a)))
+        val loop = client.tool(roverToken, "set_status", args("message_id" to a, "status" to "in_progress", "depends_on" to refs(c, b)))
+        assertEquals("invalid_argument", loop.error(), loop.toString())
+        assertContains(loop.toString(), "loop")
+        assertEquals("todo", status(a))
+        assertEquals(0L, count("SELECT count(*) FROM card_dependencies WHERE team_id = :team AND card_id = ?", a))
+        // The same call without the loop does it all.
+        val ok = client.tool(roverToken, "set_status", args("message_id" to a, "status" to "in_progress", "depends_on" to refs(c)))
+        assertNull(ok.error(), ok.toString())
+        assertEquals("in_progress", status(a))
+        assertEquals("in_progress", ok.data().str("status"))
+        assertEquals(listOf(c), ids(ok.data()["work"]!!.jsonObject["blocked_by"]))
+    }
+
+    @Test
+    fun `taking off unmarking or deleting the last open blocker tells the card`() = withTeam { client ->
+        val (_, b, c) = setUp(client)
+        val d = post("web", "Card D")
+        fun update(r: JsonObject) = r.data()["update"]!!.jsonObject.str("id")!!
+        val page = update(client.tool(roverToken, "post_update", args("channel" to "web", "title" to "Build the page", "body" to "Then ship it.", "assignees" to listOf("Sam"))))
+        val lines = { count("SELECT count(*) FROM messages WHERE team_id = :team AND update_id = ? AND source = 'status'", page) }
+        fun last() = app.db.one("SELECT body FROM messages WHERE team_id = :team AND update_id = ? AND source = 'status' ORDER BY seq DESC LIMIT 1", page) { it.getString(1) }!!
+        suspend fun link(id: String) = client.json(ownerKey, "POST", "/api/cards/update/$page/work", """{"add":[{"kind":"message","id":"$id"}]}""")
+
+        // Taken off while another is open: still waiting. Taken off the last: ready.
+        link(b); link(c)
+        client.json(ownerKey, "POST", "/api/cards/update/$page/work", """{"remove":[{"kind":"message","id":"$b"}]}""")
+        assertEquals(0L, lines())
+        client.json(ownerKey, "POST", "/api/cards/update/$page/work", """{"remove":[{"kind":"message","id":"$c"}]}""")
+        assertEquals(1L, lines())
+        assertTrue(last().startsWith("Card C, the last card this was waiting on, was taken off the cards it waits on"), last())
+
+        // The work mark taken off the last one.
+        link(d)
+        client.json(ownerKey, "POST", "/api/cards/message/$d/status", """{"status":null}""")
+        assertEquals(2L, lines())
+        assertContains(last(), "is no longer work")
+
+        // The last one deleted.
+        val e = post("web", "Card E")
+        link(e)
+        assertEquals(200, client.call(ownerKey, "DELETE", "/api/messages/$e").status.value)
+        assertEquals(3L, lines())
+        assertContains(last(), "was deleted")
+
+        // A blocker already closed taken off or deleted changes nothing.
+        val f = post("web", "Card F")
+        link(f)
+        client.json(ownerKey, "POST", "/api/cards/message/$f/status", """{"status":"done"}""")
+        assertEquals(4L, lines())
+        client.json(ownerKey, "POST", "/api/cards/update/$page/work", """{"remove":[{"kind":"message","id":"$f"}]}""")
+        val g = post("web", "Card G", status = "done")
+        link(g)
+        client.call(ownerKey, "DELETE", "/api/messages/$g")
+        assertEquals(4L, lines())
     }
 
     @Test

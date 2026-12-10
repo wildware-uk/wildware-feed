@@ -22,7 +22,8 @@ CREATE TABLE "card_dependencies" (
 	blocker_kind text COLLATE "C" NOT NULL CHECK (blocker_kind IN ('update', 'message')),
 	blocker_id text COLLATE "C" NOT NULL,
 	created_by text COLLATE "C" NOT NULL,
-	created_at bigint NOT NULL
+	created_at bigint NOT NULL,
+	told_at bigint
 );
 
 CREATE UNIQUE INDEX card_dependencies_pair ON card_dependencies (team_id, card_kind, card_id, blocker_kind, blocker_id);

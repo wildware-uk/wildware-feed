@@ -25,6 +25,10 @@ import kotlinx.coroutines.launch
  * session starts and after a resync, then card by card as `card.work` says one changed. The feed
  * draws them from [details]; the thread's details section edits through [change] and searches
  * through [search], whose state is [edit]. No polling.
+ *
+ * Answers can come back out of order, so each read or change of a card takes a ticket, and only the
+ * newest one's answer is kept: a slow older answer never draws over a newer one. A card's reads share
+ * one job, each cancelling the one before; a full [reload] keeps the cards read or changed after it began.
  */
 class WorkWatch(
     private val client: DashboardClient,
@@ -39,12 +43,23 @@ class WorkWatch(
     private var loading: Job? = null
     private var searching: Job? = null
 
+    /** The last ticket handed out; [latest] holds the newest per card, and answers older than [floor] are stale. */
+    private var ticket = 0L
+    private val latest = HashMap<CardRef, Long>()
+    private var floor = 0L
+    private val reads = HashMap<CardRef, Job>()
+
     /** Reads every card's details again. A server without them (older than migration 089) leaves none. */
     fun reload() {
         loading?.cancel()
+        val since = ticket
         loading = scope.launch {
             try {
-                mutableDetails.value = client.allWorkDetails().details.filterNot { it.empty }.associateBy { it.card }
+                val all = client.allWorkDetails().details.filterNot { it.empty }.associateBy { it.card }
+                // A card read or changed after this began keeps that newer answer, and any older one still on its way is stale.
+                val newer = latest.filterValues { it > since }.keys
+                mutableDetails.value = all.filterKeys { it !in newer } + mutableDetails.value.filterKeys { it in newer }
+                floor = maxOf(floor, since)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
@@ -55,24 +70,31 @@ class WorkWatch(
 
     /** The stream said [card]'s details changed: read that card again. */
     fun changed(card: CardRef) {
-        scope.launch {
+        reads.remove(card)?.cancel()
+        val mine = take(card)
+        val job = scope.launch {
             try {
-                put(client.workDetails(card))
+                val read = client.workDetails(card)
+                if (newest(card, mine)) put(read)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Throwable) {
                 // Gone, or no longer readable: nothing to draw for it.
-                if (failed is DashboardException && failed.status in setOf(403, 404)) drop(card)
+                if (failed is DashboardException && failed.status in setOf(403, 404) && newest(card, mine)) drop(card)
             }
         }
+        reads[card] = job
+        job.invokeOnCompletion { if (reads[card] === job) reads.remove(card) }
     }
 
     /** Changes [card]'s details; the feed shows the answer at once, then the stream confirms it. */
     fun change(card: CardRef, change: WorkChange) {
         mutableEdit.value = editFor(card).copy(saving = true, problem = null)
+        val mine = take(card)
         scope.launch {
             try {
-                put(client.changeWork(card, change))
+                val saved = client.changeWork(card, change)
+                if (newest(card, mine)) put(saved)
                 mutableEdit.value = mutableEdit.value?.takeIf { it.cardId == card.id }?.let {
                     // A card just added as a blocker leaves the search, so the next one starts clean.
                     if (change.add.isNotEmpty()) it.copy(saving = false, query = "", results = emptyList()) else it.copy(saving = false)
@@ -81,6 +103,8 @@ class WorkWatch(
                 throw cancelled
             } catch (failed: Throwable) {
                 mutableEdit.value = editFor(card).copy(saving = false, problem = problemOf(failed))
+                // A read that this change made stale was thrown away: read the card again.
+                if (newest(card, mine)) changed(card)
             }
         }
     }
@@ -114,6 +138,11 @@ class WorkWatch(
 
     private fun editFor(card: CardRef): WorkEditState =
         mutableEdit.value?.takeIf { it.cardId == card.id } ?: WorkEditState(card.id)
+
+    /** A new ticket for [card]: from now on only this request's answer is drawn for it. */
+    private fun take(card: CardRef): Long = (++ticket).also { latest[card] = it }
+
+    private fun newest(card: CardRef, mine: Long): Boolean = latest[card] == mine && mine > floor
 
     private fun put(read: WorkDetailsView) {
         mutableDetails.value = if (read.empty) mutableDetails.value - read.card else mutableDetails.value + (read.card to read)

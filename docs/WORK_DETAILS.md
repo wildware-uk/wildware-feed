@@ -25,19 +25,31 @@ Anyone with Post on the card's channel, as with assigning: the owner app and age
 blocker in a channel you can't read is `not_found`, as if it were not there. Lists show only the
 linked cards you can read; the open count still counts them all.
 
+A change is checked whole before anything is written, so a refused one (a bad size, a loop on the
+second of two links) changes nothing. `set_status` with both a status and details checks both
+first, and refuses `status: null` with details.
+
 ## When the last blocker is done
 
-When a blocker is marked done (or cancelled) and it was the last open one a card waited on, that
-card's thread gets a status line: `marked <blocker> done, the last card this was waiting on`, then
+When the last open card a card waited on stops holding it (it is done or cancelled, its work state
+is cleared, it is deleted, or it is taken off the card), that card's thread gets a status line:
+`<blocker>, the last card this was waiting on, is done`, then
 `@rover: <title> is unblocked and ready to pick up`. It names the card's assigned agents and the
-agent handling its thread, never whoever made the move. Assigned people are named in the line. Like
-every status line it rings no bell and sends no push. No line for a card that is already done or
+agent handling its thread. Assigned people are named in the line. The line is the server's own, not
+the mover's, and like every status line it rings no bell and sends no push.
+
+It names the blocker only when everyone who can read the waiting card's channel can read the
+blocker too; otherwise it says `The last card this was waiting on is done`, so a private channel's
+title never shows in a wider one.
+
+A card is told once. Its links are marked told, so a blocker reopened and closed again says
+nothing more; a link added later can tell it again. No line for a card that is already done or
 cancelled, or when nobody is assigned and no agent handles it.
 
 ## Where it lives
 
-- Tables `card_work` (size, due) and `card_dependencies` (card, blocker), both per team with row
-  security. Deleting a card deletes both, either way round (docs/DELETES.md).
+- Tables `card_work` (size, due) and `card_dependencies` (card, blocker, and `told_at` once the card
+  was told it is ready), both per team with row security. Deleting a card deletes both, either way round (docs/DELETES.md).
 - Event `card.work {card, projectId}`: the card's details changed, a card linked to it moved between
   open and closed, or a card linked to it was deleted. The app fetches again, as itself.
 - HTTP (owner): `GET /api/work` (every card with details), `GET /api/work?q=` (work cards by
@@ -48,7 +60,9 @@ cancelled, or when nobody is assigned and no agent handles it.
 ## In the app
 
 - `engine/WorkWatch.kt` reads every card's details when the session starts and after a resync,
-  then one card again on each `card.work`. No polling.
+  then one card again on each `card.work`. No polling. Answers can arrive out of order, so each
+  read or change of a card takes a ticket and only the newest answer is drawn; a card's reads
+  share one job, each cancelling the last, and a full reload keeps cards read after it began.
 - The mapper puts them on the feed item (`FeedItem.Update.work`, `FeedItem.Post.work`) only while
   the card is work. A card without details gets null and draws nothing extra, so plain cards cost
   the feed nothing.
