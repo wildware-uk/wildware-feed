@@ -249,6 +249,7 @@ fun AgentsApp(
                         LocalDocumentPicker provides platform.documentPicker,
                         LocalCameraPicker provides platform.cameraPicker,
                         LocalMediaHandler provides (platform.media ?: rememberPlatformMediaHandler(platform.httpEngine)),
+                        dev.wildware.agents.app.feed.LocalHttpEngine provides platform.httpEngine,
                         dev.wildware.agents.app.feed.LocalUploads provides session.uploads,
                         LocalPushAlerts provides platform.pushAlerts,
                         LocalVoiceInput provides platform.voiceInput,

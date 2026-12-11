@@ -414,7 +414,7 @@ fun Files(files: List<FileAttachment>, modifier: Modifier = Modifier) {
                     val upload by rememberUpload(file.id.takeIf { notReady == NotReady.Uploading })
                     upload?.let { UploadChip(it) } ?: NotReadyMediaRow(notReady, file.name)
                 }
-                else -> FileChip(file)
+                else -> file.modelFormat()?.let { ModelFile(file, it) } ?: FileChip(file)
             }
         }
     }

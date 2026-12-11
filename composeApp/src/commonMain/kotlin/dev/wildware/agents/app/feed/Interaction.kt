@@ -605,6 +605,9 @@ class FeedUi(
     /** The video playing in its card, and in which copy of it: one at a time. */
     var inlineVideo by mutableStateOf(preview.inlineVideo?.let { InlinePlay(it, slot = null) })
 
+    /** A 3D model open full screen in the viewer. */
+    var model by mutableStateOf<FileAttachment?>(null)
+
     /** A short line at the bottom of the screen, gone by itself. */
     var toast by mutableStateOf<String?>(null)
 
