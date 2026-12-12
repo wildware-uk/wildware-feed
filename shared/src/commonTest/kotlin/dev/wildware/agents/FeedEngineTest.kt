@@ -404,6 +404,45 @@ class FeedEngineTest {
     }
 
     @Test
+    fun `going back to a channel before its old feed lets go still shows live updates`() = runTest {
+        val server = FakeDashboard(testScheduler).apply {
+            updates = listOf(FakeDashboard.update("u1", 5, projectId = "p1"), FakeDashboard.update("u2", 6, projectId = "p2"))
+        }
+        val dashboard = started(server)
+        val mega = dashboard.feed("mega")
+        runCurrent()
+
+        // Off to another channel and straight back, before the engine has run the first close.
+        val other = dashboard.feed("other")
+        mega.close()
+        val again = dashboard.feed("mega")
+        other.close()
+        runCurrent()
+        assertEquals(listOf("u1"), again.state.value.cards.map { it.id })
+
+        server.seq = 11
+        server.updates += FakeDashboard.update("u3", 11, projectId = "p1")
+        server.connections.single().event("update.created", 11, payload("updateId" to "u3", "projectId" to "p1"))
+        runCurrent()
+        assertEquals(listOf("u3", "u1"), again.state.value.cards.map { it.id })
+    }
+
+    @Test
+    fun `a closed feed lets go and the next open reads afresh`() = runTest {
+        val server = FakeDashboard(testScheduler).apply { updates = listOf(FakeDashboard.update("u1", 5, projectId = "p1")) }
+        val dashboard = started(server)
+        val mega = dashboard.feed("mega")
+        runCurrent()
+        mega.close()
+        runCurrent()
+
+        val again = dashboard.feed("mega")
+        assertTrue(again !== mega, "a feed nobody holds is let go")
+        runCurrent()
+        assertEquals(listOf("u1"), again.state.value.cards.map { it.id })
+    }
+
+    @Test
     fun `while scrolled down new updates wait behind a count`() = runTest {
         val server = FakeDashboard(testScheduler).apply { updates = listOf(FakeDashboard.update("u1", 5)) }
         val dashboard = started(server)

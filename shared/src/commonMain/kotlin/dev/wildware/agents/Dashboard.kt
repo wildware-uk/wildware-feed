@@ -266,9 +266,12 @@ class Dashboard internal constructor(
     /**
      * Every open feed, by project slug. The app opens and closes feeds from its own thread while the
      * engine's thread reads them, so the map is never changed in place: each change swaps in a new one.
+     * Each feed counts who holds it, in the same swap, so a feed opened again is never let go under them.
      */
-    private val openFeeds = MutableStateFlow<Map<String?, Feed>>(emptyMap())
-    private val feeds: Map<String?, Feed> get() = openFeeds.value
+    private class OpenFeeds(val feeds: Map<String?, Feed>, val holders: Map<String?, Int>)
+
+    private val openFeeds = MutableStateFlow(OpenFeeds(emptyMap(), emptyMap()))
+    private val feeds: Map<String?, Feed> get() = openFeeds.value.feeds
     private var timers: Job? = null
     private var now = clock()
 
@@ -550,20 +553,35 @@ class Dashboard internal constructor(
 
     /**
      * One project's feed by slug, or every project's for null. The same slug gives the same feed.
-     * [Feed.close] a project feed when its screen goes away; the all-projects feed stays.
+     * Each call holds the feed: [Feed.close] it once when its screen goes away, and it stops when
+     * the last holder lets go. The all-projects feed stays.
      */
     fun feed(projectSlug: String?): Feed {
-        feeds[projectSlug]?.let { return it }
-        val made = Feed(projectSlug, this, client, confined, pageSize)
-        val feed = openFeeds.updateAndGet { if (projectSlug in it) it else it + (projectSlug to made) }.getValue(projectSlug)
-        if (feed === made && started) made.startReaders()
+        var made: Feed? = null
+        val feed = openFeeds.updateAndGet { open ->
+            val held = open.feeds[projectSlug] ?: made ?: Feed(projectSlug, this, client, confined, pageSize).also { made = it }
+            OpenFeeds(open.feeds + (projectSlug to held), open.holders + (projectSlug to (open.holders[projectSlug] ?: 0) + 1))
+        }.feeds.getValue(projectSlug)
+        if (feed === made && started) feed.startReaders()
         return feed
     }
 
-    internal fun release(feed: Feed) {
-        if (feed.projectSlug == null) return
-        feed.stopReaders()
-        openFeeds.update { if (it[feed.projectSlug] === feed) it - feed.projectSlug else it }
+    /**
+     * One holder of [feed] lets go. Answers true when it was the last, and the feed is gone from the
+     * open ones: the next [feed] for its slug makes a new one, so nothing can pick up this one again.
+     */
+    internal fun release(feed: Feed): Boolean {
+        val slug = feed.projectSlug ?: return false
+        var gone = false
+        openFeeds.update { open ->
+            gone = false
+            if (open.feeds[slug] !== feed) return@update open
+            val left = (open.holders[slug] ?: 0) - 1
+            if (left > 0) return@update OpenFeeds(open.feeds, open.holders + (slug to left))
+            gone = true
+            OpenFeeds(open.feeds - slug, open.holders - slug)
+        }
+        return gone
     }
 
     /** Re-reads everything now, as a pull-to-refresh does. */
@@ -875,7 +893,7 @@ class Feed internal constructor(
 
     /** Lets go of a project feed whose screen has gone. The all-projects feed ignores this. */
     fun close() {
-        scope.launch { dashboard.release(this@Feed) }
+        if (dashboard.release(this)) scope.launch { stopReaders() }
     }
 
     internal fun startReaders() = readers.forEach { it.start() }
