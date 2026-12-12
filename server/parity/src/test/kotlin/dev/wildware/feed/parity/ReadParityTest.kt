@@ -209,7 +209,7 @@ class ReadParityTest : ParityTest() {
         if (limit != null) {
             for (key in listOf("cardTags", "cardFields", "cardApps")) {
                 val all = full[key] as? JsonArray ?: continue
-                wantFields[key] = JsonArray(all.filter { row -> row.o["updateId"].str.let { it == null || it in keptIds } })
+                wantFields[key] = JsonArray(all.filter { row -> updateOf(row.o).let { it == null || it in keptIds } })
             }
         }
         val gotCursor = gotten["updates"].o["nextCursor"].str?.let { ACTIVITY_CURSOR.matchEntire(it)?.groupValues?.get(1) ?: it }
@@ -217,6 +217,10 @@ class ReadParityTest : ParityTest() {
         gotFields["updates"] = JsonObject(gotten["updates"].o + ("nextCursor" to (gotCursor?.let { JsonPrimitive(it) } ?: JsonNull)))
         return JsonObject(wantFields).toString() to JsonObject(gotFields).toString()
     }
+
+    /** The update a card tag, field or app is on: tags and fields name it as `updateId`, apps as `card: {kind, id}`. */
+    private fun updateOf(row: JsonObject): String? =
+        row["updateId"].str ?: (row["card"] as? JsonObject)?.takeIf { it["kind"].str == "update" }?.get("id").str
 
     /** [body] parsed, when it holds an update page: `{…, updates: {items, nextCursor, hasMore}, …}`. */
     private fun updatePage(body: String): JsonObject? {
