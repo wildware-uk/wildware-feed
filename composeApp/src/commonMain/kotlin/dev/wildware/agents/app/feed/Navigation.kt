@@ -64,11 +64,16 @@ internal object FeedPageLinks {
             val sAuthority = s.trim().substringAfter("://").substringBefore('/')
             (sScheme == "http" || sScheme == "https") && originKey(sScheme, sAuthority) == key
         } ?: return null
-        val route = after.substringBefore('#').substringBefore('?')
+        // The web app keeps its place after the `#` (`/#/projects/x?focus=y`). Any other fragment, such
+        // as an invite, isn't a feed place, so the browser gets it.
+        val fragment = after.substringAfter('#', "")
+        if ('#' in after && fragment.isNotEmpty() && !fragment.startsWith("/")) return null
+        val target = if (fragment.startsWith("/")) fragment else after.substringBefore('#')
+        val route = target.substringBefore('?')
         val parts = route.split('/').filter { it.isNotEmpty() }
         val feedPlace = parts.isEmpty() || (parts.size == 2 && parts[0] == "projects")
         if (!feedPlace) return null
-        val query = after.substringBefore('#').let { if ('?' in it) "?" + it.substringAfter('?') else "" }
+        val query = if ('?' in target) "?" + target.substringAfter('?') else ""
         val path = route.trimEnd('/').ifEmpty { "/" } + query
         return server.trim().trimEnd('/') + path
     }
@@ -322,6 +327,12 @@ internal suspend fun FeedUi.goTo(open: OpenCard, unfold: (String) -> Unit = {}) 
     bellOpen = false
     missingLink = false
     drawer.snap(false)
+    // A card opens in the feed, whichever tab was showing.
+    if (open.cardId != null) {
+        docsOpen = false
+        boardOpen = false
+        mediaOpen = false
+    }
     if (open.project != state.current.slug) emit(FeedEvent.SelectProject(open.project))
     val id = open.cardId ?: return
     // Each look is a change in the feed: a project arriving, its first read landing. Never a page more.

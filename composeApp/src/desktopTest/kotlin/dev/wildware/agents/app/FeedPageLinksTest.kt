@@ -53,4 +53,33 @@ class FeedPageLinksTest {
         assertNull(FeedPageLinks.inApp("mailto:a@example.com", servers))
         assertNull(FeedPageLinks.inApp("wildware-doc:Notes", servers))
     }
+
+    @Test
+    fun aPlaceKeptAfterTheHashOpensInTheApp() {
+        assertEquals("$own/projects/game?focus=abc", FeedPageLinks.inApp("$own/#/projects/game?focus=abc", servers))
+        assertEquals("$own/projects/game", FeedPageLinks.inApp("$own/#/projects/game", servers))
+        assertNull(FeedPageLinks.inApp("$own/#/api/updates", servers))
+    }
+
+    @Test
+    fun anyOtherFragmentGoesToTheBrowser() {
+        assertNull(FeedPageLinks.inApp("$own/#invite=CODE", servers))
+        assertNull(FeedPageLinks.inApp("$own/projects/game#section", servers))
+    }
+
+    @Test
+    fun httpAndHttpsAreDifferentServers() {
+        assertNull(FeedPageLinks.inApp("http://feed.example.com/projects/game", servers))
+    }
+
+    @Test
+    fun aDifferentPortIsADifferentServer() {
+        assertNull(FeedPageLinks.inApp("https://feed.example.com:8443/projects/game", servers))
+        assertEquals("$own:8443/", FeedPageLinks.inApp("https://feed.example.com:8443/", listOf("$own:8443")))
+    }
+
+    @Test
+    fun otherQueryPartsStayWithTheFocus() {
+        assertEquals("$own/projects/game?a=1&focus=x&b=2", FeedPageLinks.inApp("$own/projects/game?a=1&focus=x&b=2", servers))
+    }
 }
