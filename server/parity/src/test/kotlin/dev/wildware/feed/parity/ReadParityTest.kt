@@ -73,9 +73,10 @@ class ReadParityTest : ParityTest() {
         else recorded.firstOrNull { it.path == "/api/notifications" }?.let { alertsOf(it.body, deleted) }.orEmpty()
         val failures = mutableListOf<String>()
         for (recordedWant in recorded) {
-            val want = recordedWant.copy(body = withoutWiped(recordedWant.body, wipedAlerts))
-            val r = reader.get(want.path)
-            val got = Recorded(want.path, r.status.value, r.headers[HttpHeaders.ContentType], r.headers[HttpHeaders.CacheControl], r.bodyAsText())
+            val r = reader.get(recordedWant.path)
+            val (wantBody, gotBody) = inActivityOrder(recordedWant.path, withoutWiped(recordedWant.body, wipedAlerts), r.bodyAsText(), recorded, reader)
+            val want = recordedWant.copy(body = wantBody)
+            val got = Recorded(want.path, r.status.value, r.headers[HttpHeaders.ContentType], r.headers[HttpHeaders.CacheControl], gotBody)
             val problems = buildList {
                 if (got.status != want.status) add("status ${got.status}, want ${want.status}")
                 if (got.contentType != want.contentType) add("content-type ${got.contentType}, want ${want.contentType}")
@@ -172,6 +173,58 @@ class ReadParityTest : ParityTest() {
         return parsed.takeIf { it["notifications"] is JsonArray && it["unseen"] is JsonPrimitive }
     }
 
+    /**
+     * An update page in last-activity order (migration 090). The TS server pages update cards newest
+     * posted first; the Kotlin server pages them by when each last had something happen. So the TS
+     * server's page is put in the order the server under test reads the same cards in, and a limited
+     * page is cut from the TS server's full page, with the card tags, fields and apps of the cards it
+     * then holds. Every card is still compared whole; the order itself is checked by the server's own
+     * tests (CardActivityTest). A cursor is compared by the seq it ends in, the part both servers share.
+     * Returns [want] and [got] as compared; any other read as it was.
+     */
+    private suspend fun inActivityOrder(path: String, want: String, got: String, recorded: List<Recorded>, reader: Device): Pair<String, String> {
+        if (!Parity.kotlin) return want to got
+        val wanted = updatePage(want) ?: return want to got
+        val gotten = updatePage(got) ?: return want to got
+        val (base, query) = path.substringBefore('?') to path.substringAfter('?', "").split('&').filter { it.isNotEmpty() }
+        val limit = query.firstOrNull { it.startsWith("limit=") }?.substringAfter('=')?.toInt()
+        val fullPath = query.filterNot { it.startsWith("limit=") }.let { if (it.isEmpty()) base else "$base?${it.joinToString("&")}" }
+        val full = recorded.firstOrNull { it.path == fullPath }?.let { updatePage(it.body) } ?: fail("no full read recorded for $path")
+        val order = updatePage(reader.get(if ('?' in fullPath) "$fullPath&limit=200" else "$fullPath?limit=200").bodyAsText())
+            ?.get("updates").o["items"].arr.map { it.o["id"].s }
+        val rank = order.withIndex().associate { (index, id) -> id to index }
+        val sorted = full["updates"].o["items"].arr.sortedBy { rank[it.o["id"].s] ?: Int.MAX_VALUE }
+        val kept = if (limit == null) sorted else sorted.take(limit)
+        val hasMore = kept.size < sorted.size
+        val keptIds = kept.map { it.o["id"].s }.toSet()
+        val tsCursor = wanted["updates"].o["nextCursor"]
+        val lastSeq = kept.lastOrNull()?.o?.get("seq")?.let { (it as JsonPrimitive).content }
+        val cursor: JsonElement = when {
+            !hasMore || lastSeq == null -> JsonNull
+            tsCursor is JsonPrimitive && !tsCursor.isString -> JsonPrimitive(lastSeq.toLong())
+            else -> JsonPrimitive(lastSeq)
+        }
+        val wantFields = LinkedHashMap<String, JsonElement>(wanted)
+        wantFields["updates"] = JsonObject(wanted["updates"].o + mapOf("items" to JsonArray(kept), "nextCursor" to cursor, "hasMore" to JsonPrimitive(hasMore)))
+        if (limit != null) {
+            for (key in listOf("cardTags", "cardFields", "cardApps")) {
+                val all = full[key] as? JsonArray ?: continue
+                wantFields[key] = JsonArray(all.filter { row -> row.o["updateId"].str.let { it == null || it in keptIds } })
+            }
+        }
+        val gotCursor = gotten["updates"].o["nextCursor"].str?.let { ACTIVITY_CURSOR.matchEntire(it)?.groupValues?.get(1) ?: it }
+        val gotFields = LinkedHashMap<String, JsonElement>(gotten)
+        gotFields["updates"] = JsonObject(gotten["updates"].o + ("nextCursor" to (gotCursor?.let { JsonPrimitive(it) } ?: JsonNull)))
+        return JsonObject(wantFields).toString() to JsonObject(gotFields).toString()
+    }
+
+    /** [body] parsed, when it holds an update page: `{…, updates: {items, nextCursor, hasMore}, …}`. */
+    private fun updatePage(body: String): JsonObject? {
+        if (!body.contains("\"updates\":{\"items\":[")) return null
+        val parsed = runCatching { Parity.json.parseToJsonElement(body) }.getOrNull() as? JsonObject ?: return null
+        return parsed.takeIf { (it["updates"] as? JsonObject)?.get("items") is JsonArray }
+    }
+
     /** `/api/devices` without the reader's own entry. */
     private fun withoutReader(body: String): String {
         if (!body.startsWith("{\"devices\":")) return body
@@ -185,6 +238,8 @@ class ReadParityTest : ParityTest() {
         const val READER_ENTRY = "#reader"
         /** The ids of the cards [seed] deleted, as a JSON list. */
         const val DELETED_ENTRY = "#deleted"
+        /** The Kotlin server's update-page cursor, `<activityAt>.<seq>`. */
+        val ACTIVITY_CURSOR = Regex("^[0-9]+\\.([0-9]+)$")
     }
 
     private fun excerpt(s: String, other: String): String {

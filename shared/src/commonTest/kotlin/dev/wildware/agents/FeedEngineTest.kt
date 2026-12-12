@@ -300,6 +300,42 @@ class FeedEngineTest {
     }
 
     @Test
+    fun `a reply on a card past the loaded page brings that card in at the top`() = runTest {
+        // The page holds the two newest cards; "old" is further back, not loaded.
+        val server = FakeDashboard(testScheduler).apply {
+            updates = listOf(FakeDashboard.update("new", 5, createdAt = 5_000), FakeDashboard.update("newer", 6, createdAt = 6_000))
+        }
+        val dashboard = started(server)
+        assertEquals(listOf("newer", "new"), dashboard.everything.state.value.cards.map { it.id })
+        val pageReads = server.count("/api/snapshot?")
+
+        // An agent replies on it: the server's first page, by last activity, now has it.
+        server.seq = 11
+        server.updates += FakeDashboard.update("old", 1, createdAt = 1_000)
+        server.messages += FakeDashboard.message("reply", 11, "agent:a2", "Still going", 9_000, updateId = "old")
+        server.connections.single().event("message.created", 11, buildJsonObject {
+            put("messageId", "reply"); put("projectId", "p1"); put("author", "agent:a2")
+            put("updateId", "old"); put("replyTo", null as String?); put("requestId", null as String?); put("taskId", null as String?)
+        })
+        runCurrent()
+
+        assertEquals(pageReads + 1, server.count("/api/snapshot?"), "the page is read again for the card it lacks")
+        val cards = dashboard.everything.state.value.cards
+        assertEquals(listOf("old", "newer", "new"), cards.map { it.id })
+        assertEquals(listOf("reply"), cards.first().replies.map { it.message.id })
+
+        // Another reply on it, now held, re-reads only its thread.
+        server.seq = 12
+        server.messages += FakeDashboard.message("again", 12, "agent:a2", "Done", 12_000, updateId = "old")
+        server.connections.single().event("message.created", 12, buildJsonObject {
+            put("messageId", "again"); put("projectId", "p1"); put("author", "agent:a2")
+            put("updateId", "old"); put("replyTo", null as String?); put("requestId", null as String?); put("taskId", null as String?)
+        })
+        runCurrent()
+        assertEquals(pageReads + 1, server.count("/api/snapshot?"), "a card already held needs no page read")
+    }
+
+    @Test
     fun `a burst of events is one read and events at or below the read are ignored`() = runTest {
         val server = FakeDashboard(testScheduler)
         val dashboard = started(server)

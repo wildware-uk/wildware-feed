@@ -621,5 +621,12 @@
   "file": "089-work-details.sql",
   "rebuildsTables": false,
   "checksum": "bb58f5cd9cc48b9a8b6ccc762f876b078a50bae220b964cc47a5b94a0262cb93"
+ },
+ {
+  "version": 90,
+  "name": "card-activity",
+  "file": "090-card-activity.sql",
+  "rebuildsTables": false,
+  "checksum": "7edca4aec5c558bd3891f83a0dbf166bf50983789d785231cac88a5f1768eef4"
  }
 ]

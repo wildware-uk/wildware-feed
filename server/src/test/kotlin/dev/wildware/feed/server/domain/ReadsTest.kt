@@ -126,7 +126,9 @@ class ReadsTest {
         db.update("INSERT INTO update_shares (id, update_id, token_hash, created_at, views) VALUES ('S2', 'U3', 'h2', 9, 4)")
         val page = reads.updatesPage(null, 2, null)
         assertEquals(listOf("U3", "U2"), page.ids)
-        assertEquals("2", page.json["nextCursor"]!!.jsonPrimitive.content)
+        // Newest activity first (migration 090): these rows never moved, so they tie at 0 and go by seq.
+        assertEquals("0.2", page.json["nextCursor"]!!.jsonPrimitive.content)
+        assertEquals(listOf("U1"), reads.updatesPage(null, 50, "0.2").ids)
         assertEquals(null, page.json["items"]!!.jsonArray[0].jsonObject["share"], "a live share row from the TS server is ignored")
         assertEquals(null, page.json["items"]!!.jsonArray[1].jsonObject["share"])
         assertEquals(listOf("U1"), reads.updatesPage("web", 50, "2").ids)
@@ -134,6 +136,10 @@ class ReadsTest {
         assertEquals(
             "cursor is not one this server issued",
             assertFailsWith<DomainError> { reads.updatesPage("nope", 50, "x") }.message,
+        )
+        assertEquals(
+            "cursor is not one this server issued",
+            assertFailsWith<DomainError> { reads.updatesPage(null, 50, "99999999999999999999.1") }.message,
         )
     }
 

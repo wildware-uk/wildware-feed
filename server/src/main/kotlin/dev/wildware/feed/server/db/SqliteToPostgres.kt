@@ -312,6 +312,8 @@ class SqliteToPostgres(private val log: (String) -> Unit = {}) {
             // Deletes wipe (docs/DELETES.md): Postgres ran 082 while it was still empty, so run it again
             // on the copy, or what was deleted in the file would come back.
             82 to SqlScript.split(PostgresMigrations.all.single { it.version == 82 }.sql),
+            // Card activity (migration 090): an older file has none, so work it out on the copy as 090 does.
+            90 to SqlScript.split(PostgresMigrations.all.single { it.version == 90 }.sql).filter { s -> s.lines().any { it.startsWith("UPDATE updates") } },
         )
     }
 }

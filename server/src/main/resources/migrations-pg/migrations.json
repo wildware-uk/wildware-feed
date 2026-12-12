@@ -256,5 +256,11 @@
   "name": "work-details",
   "file": "089-work-details.sql",
   "checksum": "1271e9ad392aca5d6d5c359391795fad26364d4c1e3ebd00b51b97e9d2aad480"
+ },
+ {
+  "version": 90,
+  "name": "card-activity",
+  "file": "090-card-activity.sql",
+  "checksum": "70cde66e90de5af8c9d1cad133ae81fe1459167b07a932cbc9158bcf2b23a01f"
  }
 ]

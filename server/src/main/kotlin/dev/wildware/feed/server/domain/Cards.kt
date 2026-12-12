@@ -77,6 +77,8 @@ class Cards(private val feed: Feed) {
             "UPDATE ${card.table} SET status = ?, status_at = ?, board_hidden_at = NULL, board_kept_at = NULL WHERE team_id = :team AND id = ?",
             status, feed.now(), card.id,
         )
+        // Work moving lifts an update card up the feed (migration 090).
+        if (card.kind == "update") CardActivity.refresh(db, card.id)
         val saved = find(card) ?: throw notFound("no such ${card.kind}: ${card.id}")
         announce(card, saved)
         // Assigned work that moved: the agents waiting on it hear it in its thread (migration 074).

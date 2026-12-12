@@ -67,26 +67,45 @@ class Reads(private val db: Database, private val clock: () -> Long = System::cu
 
     /**
      * `listUpdates` (TS `src/domain/updates.ts`) and the snapshot's dressing of it: the limit is
-     * checked, then the cursor, then the project.
+     * checked, then the cursor, then the project. Cards come newest activity first (migration 090),
+     * so an old card with a new reply or a work change is on the first page; the cursor is
+     * `<activityAt>.<seq>` of the page's last card. A bare seq, the cursor this server gave before
+     * 090, still pages the old way, newest posted first, so a page read with one carries on as it began.
      */
     fun updatesPage(project: String?, limit: Int, cursor: String?): UpdatesPage {
         val pageLimit = minOf(limit, UPDATES_MAX)
+        val activityCursor = ACTIVITY_CURSOR.matchEntire(cursor.orEmpty())?.let { match ->
+            val (at, seq) = match.destructured
+            (at.toLongOrNull() ?: throw invalid("cursor is not one this server issued")) to
+                (seq.toLongOrNull() ?: throw invalid("cursor is not one this server issued"))
+        }
         val beforeSeq: Any? = when {
-            cursor.isNullOrEmpty() -> null
+            cursor.isNullOrEmpty() || activityCursor != null -> null
             !Regex("^[0-9]+$").matches(cursor) -> throw invalid("cursor is not one this server issued")
             else -> cursor.toLongOrNull() ?: cursor.toDouble()
         }
         val projectId = project?.let { resolveProject(it).id }
+        val byActivity = beforeSeq == null
+        val params = mutableListOf<Any?>(projectId, projectId, beforeSeq, beforeSeq)
+        if (activityCursor != null) params.addAll(listOf(activityCursor.first, activityCursor.second))
+        params.add(pageLimit + 1)
         val rows = db.query(
-            "SELECT ${Rows.UPDATE} FROM updates WHERE team_id = :team AND (? IS NULL OR project_id = ?) AND (? IS NULL OR seq < ?) " +
-                "AND deleted_at IS NULL AND created_at >= :since${access.notHidden("project_id")} ORDER BY seq DESC LIMIT ?",
-            projectId, projectId, beforeSeq, beforeSeq, pageLimit + 1,
-        ) { Rows.update(it) }
+            "SELECT ${Rows.UPDATE}, activity_at FROM updates WHERE team_id = :team AND (? IS NULL OR project_id = ?) AND (? IS NULL OR seq < ?) " +
+                (if (activityCursor != null) "AND (activity_at, seq) < (?, ?) " else "") +
+                "AND deleted_at IS NULL AND created_at >= :since${access.notHidden("project_id")} " +
+                "ORDER BY ${if (byActivity) "activity_at DESC, seq DESC" else "seq DESC"} LIMIT ?",
+            *params.toTypedArray(),
+        ) { Rows.update(it) to it.getLong("activity_at") }
         val hasMore = rows.size > pageLimit
-        val updates = if (hasMore) rows.take(pageLimit) else rows
+        val page = if (hasMore) rows.take(pageLimit) else rows
+        val updates = page.map { it.first }
         val ids = updates.map { it.str("id")!! }
         val items = dressed(updates, ids)
-        val nextCursor = if (hasMore && updates.isNotEmpty()) JsonPrimitive(updates.last()["seq"].toString()) else JsonNull
+        val nextCursor = when {
+            !hasMore || page.isEmpty() -> JsonNull
+            byActivity -> JsonPrimitive("${page.last().second}.${page.last().first["seq"]}")
+            else -> JsonPrimitive(page.last().first["seq"].toString())
+        }
         return UpdatesPage(
             buildJsonObject {
                 put("items", JsonArray(items))
@@ -824,6 +843,8 @@ class Reads(private val db: Database, private val clock: () -> Long = System::cu
 
         val ID = Regex("^[0-9A-HJKMNP-TV-Z]{26}$")
         const val UPDATES_MAX = 200
+        /** A page cursor after migration 090: `<activityAt>.<seq>` of the last card read. */
+        private val ACTIVITY_CURSOR = Regex("^([0-9]+)\\.([0-9]+)$")
         const val MESSAGES_MAX = 200
         const val PENDING_REQUEST_LIMIT = 200
         const val ANSWERED_LIMIT = 50

@@ -198,6 +198,8 @@ class Messages(private val feed: Feed) {
             return@op sentAlready(person, sendKey) ?: if (input.replyFor != null) throw conflict(QuickReplies.ANSWERED) else throw IllegalStateException("message $id was not stored")
         }
         val message = find(id)!!
+        // A reply lifts its update card up the feed (migration 090).
+        message.updateId?.let { CardActivity.refresh(db, it) }
         val mentioned = Mentions.record(db, message.id, message.body, message.author, feed.now())
         followLines(message, mentioned)
 
@@ -480,6 +482,8 @@ class Messages(private val feed: Feed) {
             db.update("UPDATE messages SET deleted_at = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", at, id)
             Wipe.message(db, id)
         }
+        // An unsent reply no longer counts as its update card's last activity (migration 090).
+        message.updateId?.let { CardActivity.refresh(db, it) }
         // An unsent quick reply takes the choice back (migration 081): the offer's answers drop it.
         message.replyFor?.let { QuickReplies.refresh(feed, it) }
         feed.publish("message.deleted", buildJsonObject {

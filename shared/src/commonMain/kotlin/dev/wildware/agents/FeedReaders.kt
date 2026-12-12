@@ -233,9 +233,14 @@ internal class TimelineReader(
         "agent.renamed", AccessUpdated, StreamEvent.Resync,
     )
 
-    // An emoji on an update rides on the update row, so it is a reason to re-read the page.
+    // An emoji on an update rides on the update row, so it is a reason to re-read the page. So is a
+    // reply on an update card this page doesn't hold: the server pages cards by their last activity,
+    // so the first page now has that card, and reading it brings the card in at the top.
     override fun alsoWatches(event: StreamEvent) =
-        event.type == "reaction.updated" && event.payload.cardKind() == CardKinds.Update
+        (event.type == "reaction.updated" && event.payload.cardKind() == CardKinds.Update) ||
+            (event.type == "message.created" && event.payload.string("updateId")?.let { !holds(it) } == true)
+
+    private fun holds(updateId: String) = items.any { it.id == updateId } || pending.any { it.id == updateId }
 
     override suspend fun load(replace: Boolean) = apply(client.snapshot(projectSlug, limit), replace)
 

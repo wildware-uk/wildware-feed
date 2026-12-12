@@ -70,10 +70,11 @@ class Updates(private val feed: Feed) {
         val secrets = CardSecrets(db, feed.clock).check(agentId, input.secrets)
 
         val id = Ulid.next()
+        val now = feed.now()
         db.update(
-            "INSERT INTO updates (team_id, id, project_id, agent_id, session_id, title, body, level, priority, task_id, pinned, created_at) " +
-                "VALUES (:team, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)",
-            id, project.id, agentId, sessionId, title, body, input.level ?: "info", priority, feed.now(),
+            "INSERT INTO updates (team_id, id, project_id, agent_id, session_id, title, body, level, priority, task_id, pinned, created_at, activity_at) " +
+                "VALUES (:team, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)",
+            id, project.id, agentId, sessionId, title, body, input.level ?: "info", priority, now, now,
         )
         val update = find(id)!!
         val author = "agent:$agentId"
