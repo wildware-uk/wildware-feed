@@ -238,11 +238,30 @@ internal class TimelineReader(
     // so the first page now has that card, and reading it brings the card in at the top.
     override fun alsoWatches(event: StreamEvent) =
         (event.type == "reaction.updated" && event.payload.cardKind() == CardKinds.Update) ||
-            (event.type == "message.created" && event.payload.string("updateId")?.let { !holds(it) } == true)
+            (event.type == "message.created" && event.payload.string("updateId")?.let { !holds(it) && it !in unreachable } == true)
 
     private fun holds(updateId: String) = items.any { it.id == updateId } || pending.any { it.id == updateId }
 
-    override suspend fun load(replace: Boolean) = apply(client.snapshot(projectSlug, limit), replace)
+    /** Cards whose reply asked for a page read that hasn't gone out yet. */
+    private val sought = mutableSetOf<String>()
+
+    /**
+     * Cards a read for their reply didn't bring in: too old for the team's history, or with only
+     * follow lines. Their replies no longer re-read the page, so every app open on a busy one doesn't
+     * read page 1 again on each line. The oldest are forgotten past [UnreachableKept].
+     */
+    private val unreachable = LinkedHashSet<String>()
+
+    override suspend fun load(replace: Boolean) {
+        val asked = sought.toList()
+        sought.clear()
+        apply(client.snapshot(projectSlug, limit), replace)
+        for (id in asked) {
+            if (holds(id)) continue
+            unreachable += id
+            if (unreachable.size > UnreachableKept) unreachable.remove(unreachable.first())
+        }
+    }
 
     override val cacheKey = FeedCache.key("timeline", projectSlug)
 
@@ -279,6 +298,7 @@ internal class TimelineReader(
             onChange()
             return
         }
+        if (event.type == "message.created") event.payload.string("updateId")?.takeIf { !holds(it) }?.let { sought += it }
         super.handle(event)
     }
 
@@ -373,6 +393,7 @@ internal class TimelineReader(
 
     private companion object {
         const val ArrivedMemory = 200
+        const val UnreachableKept = 200
     }
 }
 

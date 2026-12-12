@@ -1,7 +1,9 @@
 package dev.wildware.feed.server.domain
 
 import dev.wildware.feed.server.db.Database
+import dev.wildware.feed.server.db.Dialect
 import dev.wildware.feed.server.db.Migrations
+import dev.wildware.feed.server.db.PostgresMigrations
 import dev.wildware.feed.server.db.SqlScript
 import dev.wildware.feed.server.events.Bus
 import kotlinx.serialization.json.JsonNull
@@ -108,6 +110,23 @@ class CardActivityTest {
     }
 
     @Test
+    fun `a channel pages past its first page in activity order`() {
+        setup()
+        val ids = cards(5)
+        cards(2, project = "q")
+        reply(ids[0])
+        reply(ids[2])
+        val seen = mutableListOf<String>()
+        var cursor: String? = null
+        do {
+            val page = reads.updatesPage("p", 2, cursor)
+            seen += page.ids
+            cursor = page.json["nextCursor"]!!.takeIf { it != JsonNull }?.jsonPrimitive?.content
+        } while (cursor != null)
+        assertEquals(listOf(ids[2], ids[0], ids[4], ids[3], ids[1]), seen)
+    }
+
+    @Test
     fun `a cursor from before activity paging still pages the old way`() {
         setup()
         val ids = cards(4)
@@ -134,7 +153,10 @@ class CardActivityTest {
         val created = ids.associateWith { id -> db.one("SELECT created_at FROM updates WHERE id = ?", id) { it.getLong(1) }!! }
 
         db.update("UPDATE updates SET activity_at = 0")
-        Migrations.all.single { it.version == 90 }.sql.let(SqlScript::split)
+        // The set this database runs: SQLite's max(), or Postgres's GREATEST().
+        val sql = if (db.dialect == Dialect.SQLITE) Migrations.all.single { it.version == 90 }.sql
+        else PostgresMigrations.all.single { it.version == 90 }.sql
+        SqlScript.split(sql)
             .filter { s -> s.lines().any { it.startsWith("UPDATE updates") } }
             .forEach { db.update(it) }
 

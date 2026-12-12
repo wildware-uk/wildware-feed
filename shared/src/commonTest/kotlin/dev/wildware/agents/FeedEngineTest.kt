@@ -336,6 +336,31 @@ class FeedEngineTest {
     }
 
     @Test
+    fun `a card a page read can't bring in stops costing page reads`() = runTest {
+        val server = FakeDashboard(testScheduler).apply { updates = listOf(FakeDashboard.update("new", 5)) }
+        val dashboard = started(server)
+        val pageReads = server.count("/api/snapshot?")
+        fun reply(id: String) = buildJsonObject {
+            put("messageId", id); put("projectId", "p1"); put("author", "agent:a2")
+            put("updateId", "ancient"); put("replyTo", null as String?); put("requestId", null as String?); put("taskId", null as String?)
+        }
+
+        // A card past the team's history: the server's first page never has it.
+        server.seq = 11
+        server.messages += FakeDashboard.message("r1", 11, "agent:a2", "Still going", 11_000, updateId = "ancient")
+        server.connections.single().event("message.created", 11, reply("r1"))
+        runCurrent()
+        assertEquals(pageReads + 1, server.count("/api/snapshot?"), "the first reply tries once")
+
+        server.seq = 12
+        server.messages += FakeDashboard.message("r2", 12, "agent:a2", "And more", 12_000, updateId = "ancient")
+        server.connections.single().event("message.created", 12, reply("r2"))
+        runCurrent()
+        assertEquals(pageReads + 1, server.count("/api/snapshot?"), "the next ones don't read the page again")
+        assertEquals(listOf("new"), dashboard.everything.state.value.cards.map { it.id })
+    }
+
+    @Test
     fun `a burst of events is one read and events at or below the read are ignored`() = runTest {
         val server = FakeDashboard(testScheduler)
         val dashboard = started(server)
