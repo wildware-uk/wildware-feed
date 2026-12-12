@@ -44,6 +44,46 @@ data class OpenCard(val project: String?, val cardId: String?, val serial: Long 
     }
 }
 
+/** Tells which links point at a page of a team's feed, so the app opens them itself. */
+internal object FeedPageLinks {
+    /**
+     * [uri] as an address [AppNavigator.openUrl] takes (the team's own spelling of its address, then
+     * the path), when it is a feed page (`/` or `/projects/<slug>`, with an optional `?focus=`) of one
+     * of [servers]. Null for any other host, an `/api` or file path, or a path that isn't a feed place.
+     */
+    fun inApp(uri: String, servers: List<String>): String? {
+        val text = uri.trim()
+        val scheme = text.substringBefore("://", "").lowercase()
+        if (scheme != "http" && scheme != "https") return null
+        val rest = text.substringAfter("://")
+        val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+        val after = rest.substring(authority.length)
+        val key = originKey(scheme, authority) ?: return null
+        val server = servers.firstOrNull { s ->
+            val sScheme = s.trim().substringBefore("://", "").lowercase()
+            val sAuthority = s.trim().substringAfter("://").substringBefore('/')
+            (sScheme == "http" || sScheme == "https") && originKey(sScheme, sAuthority) == key
+        } ?: return null
+        val route = after.substringBefore('#').substringBefore('?')
+        val parts = route.split('/').filter { it.isNotEmpty() }
+        val feedPlace = parts.isEmpty() || (parts.size == 2 && parts[0] == "projects")
+        if (!feedPlace) return null
+        val query = after.substringBefore('#').let { if ('?' in it) "?" + it.substringAfter('?') else "" }
+        val path = route.trimEnd('/').ifEmpty { "/" } + query
+        return server.trim().trimEnd('/') + path
+    }
+
+    /** `scheme://host:port` in lower case, with the port a scheme uses anyway left out. */
+    private fun originKey(scheme: String, authority: String): String? {
+        val hostPort = authority.substringAfterLast('@').lowercase()
+        if (hostPort.isEmpty()) return null
+        val host = hostPort.substringBeforeLast(':', hostPort).takeIf { ':' in hostPort && !hostPort.endsWith("]") } ?: hostPort
+        val port = if (':' in hostPort && !hostPort.endsWith("]")) hostPort.substringAfterLast(':') else ""
+        val default = if (scheme == "https") "443" else "80"
+        return "$scheme://$host" + if (port.isEmpty() || port == default) "" else ":$port"
+    }
+}
+
 /**
  * How things outside the feed (a tapped notification, a widget, a search result, Siri) ask it to
  * show a card. A request made before the feed is on screen, such as the one that launched the app,

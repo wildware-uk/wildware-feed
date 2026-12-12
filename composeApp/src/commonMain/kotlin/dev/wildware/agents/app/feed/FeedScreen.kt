@@ -243,7 +243,14 @@ private fun FeedScreenBody(
         val widthPx = constraints.maxWidth.toFloat()
         // A [[Doc name]] link, in a doc or a message, opens in the Docs tab; other links as before.
         val uris = androidx.compose.ui.platform.LocalUriHandler.current
-        val docLinks = remember(ui, uris) { DocLinkUriHandler(uris) { channel, title -> ui.openDocLink(channel, title) } }
+        // A link to a page of this team's feed, or of another team saved here, opens in the app.
+        val here = LocalDashboardAddress.current
+        val teams = LocalTeams.current
+        val teamServers = rememberUpdatedState(listOf(here) + teams?.teams.orEmpty().filter { !it.link }.map { it.server })
+        val appLinks = remember(uris, navigator) {
+            if (navigator == null) uris else AppLinkUriHandler(uris, { teamServers.value.filter { it.isNotBlank() } }) { navigator.openUrl(it) }
+        }
+        val docLinks = remember(ui, appLinks) { DocLinkUriHandler(appLinks) { channel, title -> ui.openDocLink(channel, title) } }
         // On iPhone "Upgrade" opens the App Store paywall; elsewhere the billing site.
         val openPaywall: (() -> Unit)? = if (LocalAppStore.current != null) remember(ui) { { ui.paywallOpen = true } } else null
         CompositionLocalProvider(

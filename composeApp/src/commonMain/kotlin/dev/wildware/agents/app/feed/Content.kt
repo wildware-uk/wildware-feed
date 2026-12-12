@@ -230,6 +230,21 @@ internal class DocLinkUriHandler(
     }
 }
 
+/**
+ * Opens a link to a feed page of one of [servers] (the open team and the teams saved here) in the
+ * app through [open], and hands every other address to [next].
+ */
+internal class AppLinkUriHandler(
+    private val next: androidx.compose.ui.platform.UriHandler,
+    private val servers: () -> List<String>,
+    private val open: (String) -> Unit,
+) : androidx.compose.ui.platform.UriHandler {
+    override fun openUri(uri: String) {
+        val inApp = FeedPageLinks.inApp(uri, servers())
+        if (inApp != null) open(inApp) else next.openUri(uri)
+    }
+}
+
 /** A code block with its language and a copy button above it. Long lines scroll sideways. */
 @Composable
 private fun CodeBlock(code: String, language: String?, content: @Composable () -> Unit) {
