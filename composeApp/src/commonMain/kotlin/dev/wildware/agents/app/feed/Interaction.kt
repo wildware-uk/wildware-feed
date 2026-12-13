@@ -1093,28 +1093,38 @@ class FeedUi(
         }
 
     /**
-     * Reply boxes on screen that are being written in (the cursor in them, or words), by box, each
-     * naming its thread. While any is, the feed holds still around it ([sections]), and a thread
-     * shows a pill for a new message rather than scrolling to it.
+     * Reply boxes on screen that are open (the cursor in them, or words), by box, each naming its
+     * thread. While one is, its thread shows a pill for a new message rather than scrolling to it.
      */
     private val writers = mutableStateMapOf<Any, String>()
 
-    /** Box [box], in thread [threadId], has started or stopped being written in. */
-    fun writing(box: Any, threadId: String, on: Boolean) {
-        if (on) writers[box] = threadId else writers.remove(box)
+    /**
+     * The boxes the owner is typing in right now ([Writing.Typing]), by box, each naming its thread.
+     * While any is, the feed holds still around it ([sections]).
+     */
+    private val typers = mutableStateMapOf<Any, String>()
+
+    /** Box [box], in thread [threadId], is now [how] far into being written in. */
+    fun writing(box: Any, threadId: String, how: Writing) {
+        if (how == Writing.None) writers.remove(box) else writers[box] = threadId
+        if (how == Writing.Typing) typers[box] = threadId else typers.remove(box)
     }
 
-    /** Whether a box in thread [threadId] is being written in. */
+    /** Whether a box in thread [threadId] is open: the cursor in it, or words in it. */
     fun isWriting(threadId: String): Boolean = threadId in writers.values
 
-    /**
-     * The feed's order is held while the owner writes a reply, so a new message (a reply that would
-     * take a card to the top, a card arriving) doesn't move the box out from under them. Their own
-     * reply lets go: the feed follows that card to its new place.
-     */
-    private val holdsFeed: Boolean get() = writers.isNotEmpty() && following == null
+    /** Whether the owner is typing in a box in thread [threadId] right now, so the feed holds still for it. */
+    fun isTyping(threadId: String): Boolean = threadId in typers.values
 
-    /** How many cards wait to show while the feed holds still for a reply being written. */
+    /**
+     * The feed's order is held while the owner types a reply, so a new message (a reply that would
+     * take a card to the top, a card arriving) doesn't move the box out from under them. Only typing
+     * holds it: the cursor resting in an empty box does not, or the feed would freeze unseen. Their
+     * own reply lets go: the feed follows that card to its new place.
+     */
+    private val holdsFeed: Boolean get() = typers.isNotEmpty() && following == null
+
+    /** How many cards wait to show, new or moved up, while the feed holds still for a reply being written. */
     val heldBack: Int
         get() {
             sections // Brings the held order up to date with the newest cards first.
@@ -1607,7 +1617,8 @@ private data class HeldScope(val filter: FeedFilter, val tag: String?, val slug:
 
 /**
  * The feed's cards in the order they had when the owner started writing a reply. Each card is still
- * its newest self; cards that left go, and cards that weren't there wait ([waiting]).
+ * its newest self; cards that left go, and cards that weren't there or that a reply moved up wait
+ * ([waiting]).
  */
 private class HeldOrder(private val order: List<FeedSection>, val scope: HeldScope) {
     private val ids = order.flatMapTo(HashSet()) { s -> s.items.map { it.id } }
@@ -1621,8 +1632,34 @@ private class HeldOrder(private val order: List<FeedSection>, val scope: HeldSco
         val byId = HashMap<String, FeedItem>()
         live.forEach { s -> s.items.forEach { byId[it.id] = it } }
         shown = order.map { s -> s.copy(items = s.items.mapNotNull { byId[it.id] }) }.filter { it.items.isNotEmpty() }
-        waiting = byId.keys.count { it !in ids }
+        waiting = byId.keys.count { it !in ids } + movedUp(shown, live)
         from = live
         return shown
     }
+
+    /**
+     * How many of the cards [shown] in the held order sit higher among the [live] ones than they do
+     * here: a reply moved them up. Cards that are new or gone aren't counted, so a card leaving
+     * doesn't make the ones under it look moved.
+     */
+    private fun movedUp(shown: List<FeedSection>, live: List<FeedSection>): Int {
+        val heldAt = HashMap<String, Int>()
+        shown.forEach { s -> s.items.forEach { heldAt[it.id] = heldAt.size } }
+        var rank = 0
+        var moved = 0
+        live.forEach { s ->
+            s.items.forEach {
+                val was = heldAt[it.id] ?: return@forEach
+                if (rank < was) moved++
+                rank++
+            }
+        }
+        return moved
+    }
 }
+
+/**
+ * How far into writing a reply box is: [None], [Open] (the cursor in it, or words in it) or
+ * [Typing] (the cursor in it with words, or typed in within the last few seconds).
+ */
+enum class Writing { None, Open, Typing }

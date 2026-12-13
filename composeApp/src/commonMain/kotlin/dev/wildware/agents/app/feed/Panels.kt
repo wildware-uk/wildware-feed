@@ -13,6 +13,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import androidx.compose.foundation.text.input.TextFieldState
 import dev.wildware.agents.Composer as Dictation
 import dev.wildware.agents.Emoji
@@ -563,8 +566,8 @@ fun Composer(
      * Null where there is nothing to edit.
      */
     lastOwn: (() -> EditAsk?)? = null,
-    /** Told when the box starts or stops being written in: the cursor in it, or words in it. Remember it: a new one is told afresh. */
-    onWriting: ((Boolean) -> Unit)? = null,
+    /** Told how far into being written in the box is, each time that changes ([Writing]). Remember it: a new one is told afresh. */
+    onWriting: ((Writing) -> Unit)? = null,
 ) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.large
@@ -582,9 +585,12 @@ fun Composer(
             snapshotFlow { text.text.toString().takeIf { editing == null } }.collect { if (it != null) ui.drafts[draftKey] = it }
         }
     }
+    // Set as the box empties itself (a send, an edit put away), so that isn't taken for typing.
+    val quietClear = remember(text) { booleanArrayOf(false) }
     val stopEditing: () -> Unit = {
         if (ui != null && ui.boxEditing == editing?.targetId) ui.boxEditing = null
         editing = null
+        if (text.text.isNotEmpty()) quietClear[0] = true
         text.clearText()
     }
     // Leaving the box (another channel or thread) while editing puts the edit away.
@@ -671,13 +677,31 @@ fun Composer(
     // the mic stayed up while typing after a switch to another project or thread.
     val blank by remember(text) { derivedStateOf { text.text.isBlank() } }
     if (onWriting != null) {
-        val writing = open || !blank
+        // Typed in within the last few seconds. Sending empties the box, but that is not typing.
+        var typedLately by remember(text) { mutableStateOf(false) }
+        LaunchedEffect(text) {
+            snapshotFlow { text.text.toString() }.drop(1).collectLatest { now ->
+                if (now.isEmpty() && quietClear[0]) {
+                    quietClear[0] = false
+                    typedLately = false
+                    return@collectLatest
+                }
+                typedLately = true
+                delay(TypingHoldMillis)
+                typedLately = false
+            }
+        }
+        val writing = when {
+            open && !blank || typedLately -> Writing.Typing
+            open || !blank -> Writing.Open
+            else -> Writing.None
+        }
         // Told as the frame is put together, before it is laid out, so nothing moves even for a frame.
         // Keyed on the callback too (remembered by the caller), so a box that moves to another thread
         // tells the old one it stopped.
         DisposableEffect(writing, onWriting) {
             onWriting(writing)
-            onDispose { if (writing) onWriting(false) }
+            onDispose { if (writing != Writing.None) onWriting(Writing.None) }
         }
     }
     // The @mention under the cursor, if any: only the word at the cursor is read, so other typing
@@ -733,6 +757,7 @@ fun Composer(
             val voice = onSendVoice
             if (dictated && voice != null) voice(typed, files.toList(), OwnerActions.Voice()) else onSend(typed, files.toList())
             dictated = false
+            if (text.text.isNotEmpty()) quietClear[0] = true
             text.clearText()
             files.clear()
             refused = null
@@ -1143,3 +1168,6 @@ internal fun AttachButton(photos: FilePicker, documents: FilePicker?, camera: Fi
         }
     }
 }
+
+/** How long after the last key the owner still counts as typing a reply, so the feed holds still for them. */
+internal const val TypingHoldMillis = 3_000L

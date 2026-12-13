@@ -788,7 +788,7 @@ private fun FollowRepliedCard(ui: FeedUi, list: LazyListState, itemsBefore: Int)
 }
 
 /**
- * While the owner writes a reply under a card, keeps that card where it is on screen as the feed
+ * While the owner types a reply under a card, keeps that card where it is on screen as the feed
  * changes around it: a card above it growing a reply, or one leaving. The feed's order already holds
  * still meanwhile ([FeedUi.sections]). Asked for as the new cards go in, before the list is laid out
  * with them, so nothing jumps even for a frame. The owner's own scrolling, and the feed following
@@ -796,7 +796,7 @@ private fun FollowRepliedCard(ui: FeedUi, list: LazyListState, itemsBefore: Int)
  */
 @Composable
 private fun KeepWritingCardStill(ui: FeedUi, list: LazyListState, itemsBefore: Int) {
-    val id = ui.threadId?.takeIf { ui.isWriting(it) } ?: return
+    val id = ui.threadId?.takeIf { ui.isTyping(it) } ?: return
     val sections = ui.sections
     // A tap on the pill lets the held cards in and goes to them: that once, the card isn't held still.
     val letIn = ui.letInCount

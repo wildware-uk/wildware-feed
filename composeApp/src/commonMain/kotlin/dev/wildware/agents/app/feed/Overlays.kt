@@ -888,7 +888,7 @@ fun ThreadComposer(ui: FeedUi?, threadId: String, modifier: Modifier = Modifier,
             lastOwn = ui?.let { u -> { LastOwn.inThread((u.cardOrLone(threadId) ?: u.state.openThread?.takeIf { it.id == threadId }) as? Threaded) } },
             ask = ui?.mentionAsk?.takeIf { it.threadId == threadId },
             onAsked = { ui?.mentionAsk = null },
-            onWriting = ui?.let { u -> remember(u, threadId) { val box = Any(); { on: Boolean -> u.writing(box, threadId, on) } } },
+            onWriting = ui?.let { u -> remember(u, threadId) { val box = Any(); { how: Writing -> u.writing(box, threadId, how) } } },
         )
     }
 }
