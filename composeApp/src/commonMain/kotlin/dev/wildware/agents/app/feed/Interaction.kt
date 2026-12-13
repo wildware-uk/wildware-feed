@@ -1632,30 +1632,33 @@ private class HeldOrder(private val order: List<FeedSection>, val scope: HeldSco
         val byId = HashMap<String, FeedItem>()
         live.forEach { s -> s.items.forEach { byId[it.id] = it } }
         shown = order.map { s -> s.copy(items = s.items.mapNotNull { byId[it.id] }) }.filter { it.items.isNotEmpty() }
-        waiting = byId.keys.count { it !in ids } + movedUp(shown, live)
+        waiting = byId.keys.count { it !in ids } + movedCards(shown, live)
         from = live
         return shown
     }
+}
 
-    /**
-     * How many of the cards [shown] in the held order sit higher among the [live] ones than they do
-     * here: a reply moved them up. Cards that are new or gone aren't counted, so a card leaving
-     * doesn't make the ones under it look moved.
-     */
-    private fun movedUp(shown: List<FeedSection>, live: List<FeedSection>): Int {
-        val heldAt = HashMap<String, Int>()
-        shown.forEach { s -> s.items.forEach { heldAt[it.id] = heldAt.size } }
-        var rank = 0
-        var moved = 0
-        live.forEach { s ->
-            s.items.forEach {
-                val was = heldAt[it.id] ?: return@forEach
-                if (rank < was) moved++
-                rank++
-            }
+/**
+ * How many cards [live] moved against the [shown] (held) order, up or down. Of the cards both lists
+ * have, the longest run still in held order stays put; the rest moved. So a card that jumps over
+ * three others counts once, not three times. New or gone cards aren't counted.
+ */
+internal fun movedCards(shown: List<FeedSection>, live: List<FeedSection>): Int {
+    val heldAt = HashMap<String, Int>()
+    shown.forEach { s -> s.items.forEach { heldAt[it.id] = heldAt.size } }
+    val seq = live.flatMap { s -> s.items.mapNotNull { heldAt[it.id] } }
+    // Longest increasing subsequence, by patience sorting.
+    val tails = ArrayList<Int>()
+    for (x in seq) {
+        var lo = 0
+        var hi = tails.size
+        while (lo < hi) {
+            val mid = (lo + hi) / 2
+            if (tails[mid] < x) lo = mid + 1 else hi = mid
         }
-        return moved
+        if (lo == tails.size) tails.add(x) else tails[lo] = x
     }
+    return seq.size - tails.size
 }
 
 /**

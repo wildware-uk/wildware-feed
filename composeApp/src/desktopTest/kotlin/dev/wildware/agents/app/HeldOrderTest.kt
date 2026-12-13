@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -26,7 +27,9 @@ import dev.wildware.agents.app.feed.FeedState
 import dev.wildware.agents.app.feed.Level
 import dev.wildware.agents.app.feed.Presence
 import dev.wildware.agents.app.feed.Reply
+import dev.wildware.agents.app.feed.movedCards
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -61,6 +64,7 @@ class HeldOrderTest {
         waitForIdle()
         onNode(replyBox).performClick()
         waitForIdle()
+        onNode(replyBox).assertIsFocused()
         return state
     }
 
@@ -133,5 +137,29 @@ class HeldOrderTest {
         mainClock.advanceTimeBy(500)
         assertTrue(onTop(2), "the sent reply's card went up")
         assertTrue(onTop(4), "the empty box doesn't hold the next one back")
+    }
+
+    @Test
+    fun wordsTypedMoreThanTheTypingWindowAgoStillHoldTheOrder() = runDesktopComposeUiTest(1440, 2400) {
+        val state = start()
+        onNode(replyBox).performTextInput("half a thought")
+        mainClock.autoAdvance = false
+        mainClock.advanceTimeBy(4_500)
+        state.value = feed(replied(cards, cards[3]))
+        mainClock.advanceTimeBy(500)
+        assertTrue(!onTop(4), "words still in the focused box hold the feed past the typing window")
+        onNode(hasText("1 new update") and hasClickAction()).assertIsDisplayed()
+    }
+
+    @Test
+    fun aCardMovingDownCountsOnce() {
+        val ids = listOf("a", "b", "c", "d", "e")
+        fun sections(order: List<String>) = listOf(FeedSection("Today", order.map { card(it.single() - 'a' + 1).copy(id = it) }))
+        val held = sections(ids)
+        // "a" drops below three others.
+        assertEquals(1, movedCards(held, sections(listOf("b", "c", "d", "a", "e"))))
+        // "d" rises past two.
+        assertEquals(1, movedCards(held, sections(listOf("a", "d", "b", "c", "e"))))
+        assertEquals(0, movedCards(held, held))
     }
 }
