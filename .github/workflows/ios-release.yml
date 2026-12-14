@@ -141,7 +141,7 @@ jobs:
     needs: check
     runs-on: macos-26
     # Two release Kotlin builds, an archive and an upload; a hang must still not run for hours.
-    timeout-minutes: 100
+    timeout-minutes: 130
     env:
       VERSION: ${{ needs.check.outputs.version }}
       BUILD: ${{ needs.check.outputs.build }}
@@ -167,13 +167,13 @@ jobs:
       # Release Kotlin links are slow and hungry, so they run here, with their own time limits and
       # more memory. Xcode's own build steps then find them done.
       - name: Build the Kotlin framework the extensions and watch use (release)
-        timeout-minutes: 30
+        timeout-minutes: 45
         env:
           SHARED_CONFIGURATION: Release
         run: iosApp/build-shared.sh --no-daemon -Dorg.gradle.jvmargs=-Xmx5g
 
       - name: Build the Compose framework for iPhone (release)
-        timeout-minutes: 30
+        timeout-minutes: 45
         run: ./gradlew --no-daemon -Dorg.gradle.jvmargs=-Xmx5g :composeApp:linkReleaseFrameworkIosArm64
 
       - name: Generate the Xcode project
