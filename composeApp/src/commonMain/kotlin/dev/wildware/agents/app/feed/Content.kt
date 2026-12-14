@@ -98,7 +98,7 @@ object MarkdownCache {
     private fun parse(markdown: String): State {
         onParse?.invoke(markdown)
         // A :name: an agent wrote shows as its emoji, outside code and web addresses.
-        val state = parseMarkdown(dev.wildware.agents.Emoji.render(markdown))
+        val state = parseMarkdown(dev.wildware.agents.WebLinks.toMarkdownLinks(dev.wildware.agents.Emoji.render(markdown)))
         // Code blocks are highlighted here too, so drawing one only applies colours.
         if (state is State.Success) runCatching { CodeHighlights.warm(state.node, state.content) }
         while (true) {
@@ -130,7 +130,7 @@ fun MarkdownBody(markdown: String, modifier: Modifier = Modifier, color: Color =
     val type = AgentTheme.type
     // [[Doc name]] links (server migration 076) become links the app opens in the Docs tab.
     val channel = LocalDocChannel.current
-    val state = remember(markdown, channel) { MarkdownCache.get(dev.wildware.agents.WebLinks.toMarkdownLinks(dev.wildware.agents.DocLinks.toMarkdownLinks(markdown, channel))) }
+    val state = remember(markdown, channel) { MarkdownCache.get(dev.wildware.agents.DocLinks.toMarkdownLinks(markdown, channel)) }
     val code = colors.code
     val inlineCodeBackground = colors.text.copy(alpha = if (colors.isDark) 0.10f else 0.06f)
     val inlineCode = type.code.copy(fontSize = type.body.fontSize * 0.88f, color = colors.text)

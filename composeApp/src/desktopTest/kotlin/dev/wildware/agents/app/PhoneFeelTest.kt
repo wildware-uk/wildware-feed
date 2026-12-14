@@ -248,8 +248,8 @@ class PhoneFeelTest {
         val server = FakeServer()
         // Bodies no other test has seen, so the cache (shared by every test) cannot already hold them.
         val unique = System.nanoTime()
-        server.updates = server.updates.map { it.copy(body = "${it.body} ($unique)") }
-        server.messages = server.messages.map { it.copy(body = "${it.body} ($unique)") }
+        server.updates = server.updates.map { it.copy(body = "${it.body} ($unique) https://example.com/a?b=$unique") }
+        server.messages = server.messages.map { it.copy(body = "${it.body} ($unique) https://example.com/a?b=$unique") }
         val parsedOn = java.util.concurrent.ConcurrentLinkedQueue<Thread>()
         var uiThread: Thread? = null
         MarkdownCache.onParse = { parsedOn += Thread.currentThread() }

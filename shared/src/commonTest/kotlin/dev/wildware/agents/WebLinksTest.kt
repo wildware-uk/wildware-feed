@@ -47,4 +47,19 @@ class WebLinksTest {
     }
 
     @Test fun markdownWithoutAddressesIsSameText() = assertEquals("plain words", WebLinks.toMarkdownLinks("plain words"))
+
+    @Test fun markdownLinksAfterADocLinkOnTheLine() =
+        assertEquals("See [[Deploy]] then [https://y.dev](https://y.dev) and [[Other]]", WebLinks.toMarkdownLinks("See [[Deploy]] then https://y.dev and [[Other]]"))
+
+    @Test fun tableBarEndsTheAddress() = assertEquals(listOf("https://a.com"), urls("|https://a.com|b|"))
+
+    @Test fun curlyAndFullWidthClosersAreDropped() {
+        assertEquals(listOf("https://a.com"), urls("\u201Chttps://a.com\u201D"))
+        assertEquals(listOf("https://a.com"), urls("\u00ABhttps://a.com\u00BB"))
+        assertEquals(listOf("https://a.com"), urls("https://a.com\u3002"))
+        assertEquals(listOf("https://a.com"), urls("\uFF08https://a.com\uFF09"))
+    }
+
+    @Test fun bangBeforeAddressIsNotAnImage() =
+        assertEquals("Look\\![https://x.dev](https://x.dev)", WebLinks.toMarkdownLinks("Look!https://x.dev"))
 }

@@ -8,8 +8,9 @@ object WebLinks {
     /** One address found: where it sits in the text, and the full address to open. */
     data class Found(val range: IntRange, val url: String)
 
-    private val candidate = Regex("""(?i)(?:https?://|www\.)[^\s<>]+""")
-    private val trailing = ".,;:!?'\"*_~"
+    private val candidate = Regex("""(?i)(?:https?://|www\.)[^\s<>|]+""")
+    private val trailing = ".,;:!?'\"*_~\u2019\u201D\u00BB\u3002\u3001\uFF09\uFF0C\uFF1B\u300D\u300F\u3011"
+    private val referenceDefinition = Regex("""^ {0,3}\[[^\]]+]:\s*$""")
 
     /** The addresses in [text], in order. Plain text: nothing is skipped for code or markdown. */
     fun find(text: String): List<Found> = scan(text, 0, text.length, markdown = false)
@@ -63,18 +64,16 @@ object WebLinks {
         if (before == '<' || before == '"' || before == '=') return true
         if (start >= 2 && text[start - 1] == '(' && text[start - 2] == ']') return true
         if (before == '(' && start >= 3 && text[start - 2] == '<' ) return true
-        // A link's label: the address is followed by `](`.
-        var i = end
-        while (i < text.length && text[i] != '\n' && text[i] != ']') i++
-        if (i + 1 < text.length && text[i] == ']' && text[i + 1] == '(') {
-            // Only when a `[` opens before it on the same line.
-            val lineStart = text.lastIndexOf('\n', start) + 1
-            if (text.substring(lineStart, start).contains('[')) return true
+        val lineStart = text.lastIndexOf('\n', start) + 1
+        // A link's label: the nearest `[` before the address is still open, and `](` follows it.
+        val open = text.lastIndexOf('[', start - 1)
+        if (open >= lineStart && text.indexOf(']', open).let { it < 0 || it >= start }) {
+            var i = end
+            while (i < text.length && text[i] != '\n' && text[i] != ']') i++
+            if (i + 1 < text.length && text[i] == ']' && text[i + 1] == '(') return true
         }
         // A reference definition: `[id]: https://…`.
-        val lineStart = text.lastIndexOf('\n', start) + 1
-        if (Regex("""^ {0,3}\[[^\]]+]:\s*$""").matches(text.substring(lineStart, start))) return true
-        return false
+        return referenceDefinition.matches(text.substring(lineStart, start))
     }
 
     /**
@@ -95,6 +94,8 @@ object WebLinks {
             var last = from
             for (f in scan(markdown, from, at, markdown = true)) {
                 sb.append(markdown, last, f.range.first)
+                // A `!` right before would turn the link into an image.
+                if (f.range.first > last && markdown[f.range.first - 1] == '!') { sb.setLength(sb.length - 1); sb.append("\\!") }
                 sb.append('[').append(escapeLabel(markdown.substring(f.range))).append("](").append(f.url).append(')')
                 last = f.range.last + 1
             }
