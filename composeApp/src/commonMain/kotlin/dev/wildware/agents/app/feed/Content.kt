@@ -130,7 +130,7 @@ fun MarkdownBody(markdown: String, modifier: Modifier = Modifier, color: Color =
     val type = AgentTheme.type
     // [[Doc name]] links (server migration 076) become links the app opens in the Docs tab.
     val channel = LocalDocChannel.current
-    val state = remember(markdown, channel) { MarkdownCache.get(dev.wildware.agents.DocLinks.toMarkdownLinks(markdown, channel)) }
+    val state = remember(markdown, channel) { MarkdownCache.get(dev.wildware.agents.WebLinks.toMarkdownLinks(dev.wildware.agents.DocLinks.toMarkdownLinks(markdown, channel))) }
     val code = colors.code
     val inlineCodeBackground = colors.text.copy(alpha = if (colors.isDark) 0.10f else 0.06f)
     val inlineCode = type.code.copy(fontSize = type.body.fontSize * 0.88f, color = colors.text)
@@ -197,21 +197,30 @@ fun PlainBody(text: String, modifier: Modifier = Modifier, color: Color = AgentT
  */
 val LocalDocChannel = androidx.compose.runtime.staticCompositionLocalOf<String?> { null }
 
-/** [text] with its [[links]] as links to docs, or null when it has none. */
+/** [text] with its [[links]] as links to docs and its bare web addresses as links, or null when it has none. */
 internal fun docLinked(text: String, channel: String?, accent: Color): androidx.compose.ui.text.AnnotatedString? {
-    if (!text.contains("[[")) return null
     val pattern = Regex("""\[\[([^\[\]|\r\n]+)(?:\|([^\[\]\r\n]*))?]]""")
-    if (pattern.find(text) == null) return null
+    val docs = if (text.contains("[[")) pattern.findAll(text).filter { it.groupValues[1].trim().isNotEmpty() }.toList() else emptyList()
+    val webs = dev.wildware.agents.WebLinks.find(text).filter { w -> docs.none { w.range.first in it.range } }
+    if (docs.isEmpty() && webs.isEmpty()) return null
     val style = androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = accent))
+    // Both kinds in the order they sit in the text.
+    val spans = (docs.map { it.range.first to it } .map { (at, m) -> Triple(at, m.range.last + 1, m as Any) } +
+        webs.map { Triple(it.range.first, it.range.last + 1, it as Any) }).sortedBy { it.first }
     return androidx.compose.ui.text.buildAnnotatedString {
         var at = 0
-        for (m in pattern.findAll(text)) {
-            val title = m.groupValues[1].trim()
-            if (title.isEmpty()) continue
-            append(text.substring(at, m.range.first))
-            val shown = m.groups[2]?.value?.trim()?.takeIf { it.isNotEmpty() } ?: title
-            withLink(androidx.compose.ui.text.LinkAnnotation.Url(dev.wildware.agents.DocLinks.urlOf(title, channel), style)) { append(shown) }
-            at = m.range.last + 1
+        for ((from, to, what) in spans) {
+            if (from < at) continue
+            append(text.substring(at, from))
+            if (what is dev.wildware.agents.WebLinks.Found) {
+                withLink(androidx.compose.ui.text.LinkAnnotation.Url(what.url, style)) { append(text.substring(from, to)) }
+            } else {
+                val m = what as MatchResult
+                val title = m.groupValues[1].trim()
+                val shown = m.groups[2]?.value?.trim()?.takeIf { it.isNotEmpty() } ?: title
+                withLink(androidx.compose.ui.text.LinkAnnotation.Url(dev.wildware.agents.DocLinks.urlOf(title, channel), style)) { append(shown) }
+            }
+            at = to
         }
         append(text.substring(at))
     }

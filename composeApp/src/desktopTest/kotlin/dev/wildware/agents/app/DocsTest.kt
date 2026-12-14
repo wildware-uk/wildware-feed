@@ -165,6 +165,14 @@ class DocsTest {
     }
 
     @Test
+    fun aBareWebAddressInPlainWordsBecomesALink() {
+        val linked = docLinked("See https://x.dev/a?b=c. And [[Deploy]] at www.y.com/z!", "mega", Color.Red)!!
+        assertEquals("See https://x.dev/a?b=c. And Deploy at www.y.com/z!", linked.text)
+        val urls = linked.getLinkAnnotations(0, linked.length).map { (it.item as LinkAnnotation.Url).url }
+        assertEquals(listOf("https://x.dev/a?b=c", "wildware-doc:mega/Deploy", "https://www.y.com/z"), urls)
+    }
+
+    @Test
     fun docLinksOpenInTheAppAndOtherLinksGoOnAsBefore() {
         val opened = mutableListOf<String>()
         val passed = mutableListOf<String>()
