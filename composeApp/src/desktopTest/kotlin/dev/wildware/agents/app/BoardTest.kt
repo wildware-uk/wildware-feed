@@ -4,10 +4,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -123,8 +126,28 @@ class BoardTest {
         server.board = board("done" to listOf(card("u1", "update", "done", "Fixed the unread counts")))
         app()
         openBoard()
-        waitForNode(hasText("Remove from board") and hasClickAction()).performClick()
+        val remove = waitForNode(hasText("Remove from board") and hasClickAction())
+        // Time only moves a frame at a time from here, so a card left drawing a fade-out shows.
+        mainClock.autoAdvance = false
+        remove.performClick()
         assertEquals("""{"removed":true}""", waitForWrite("POST", "/api/cards/update/u1/board"))
+        val until = System.currentTimeMillis() + 10_000
+        while (onAllNodes(hasText("Nothing here") and hasAnyAncestor(hasTestTag("board-column-done")), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
+            if (System.currentTimeMillis() > until) throw AssertionError("the Done column never emptied; the screen had:\n" + onRoot().printToString())
+            mainClock.advanceTimeByFrame()
+            Thread.sleep(10)
+        }
+        // Gone in the frame its column empties: a card that waits on an animation to leave can stay
+        // drawn under "Nothing here" when the browser stops drawing frames. A fading card is out of
+        // the semantics tree but still drawn, so this looks at the pixels under "Nothing here".
+        val column = onNode(hasTestTag("board-column-done")).fetchSemanticsNode().boundsInRoot
+        val empty = onAllNodes(hasText("Nothing here") and hasAnyAncestor(hasTestTag("board-column-done")), useUnmergedTree = true).onFirst().fetchSemanticsNode().boundsInRoot
+        val pixels = onNode(hasTestTag("board-column-done")).captureToImage().toPixelMap()
+        val background = pixels[pixels.width / 2, pixels.height - 4]
+        val below = (empty.bottom - column.top).toInt() + 8
+        var drawn = 0
+        for (y in below until pixels.height - 8) for (x in 4 until pixels.width - 4) if (pixels[x, y] != background) drawn++
+        assertEquals(0, drawn, "the removed card is still drawn under \"Nothing here\"")
     }
 
     @Test

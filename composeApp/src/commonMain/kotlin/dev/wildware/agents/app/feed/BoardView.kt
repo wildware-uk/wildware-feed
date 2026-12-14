@@ -380,7 +380,9 @@ private fun BoardColumnView(ui: FeedUi, board: BoardState, column: BoardColumn, 
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(column.cards, key = { it.id }) { card ->
-                BoardCardItem(ui, card, multi, drag, open, Modifier.animateItem())
+                // No fade-out: a card that leaves the column goes in the same frame. One kept for its
+                // fade waits on frames the browser can stop drawing, and stayed under "Nothing here".
+                BoardCardItem(ui, card, multi, drag, open, Modifier.animateItem(fadeOutSpec = null))
             }
             if (column.more) item(key = "more") {
                 // Reaching the end of what is read reads the next page.
