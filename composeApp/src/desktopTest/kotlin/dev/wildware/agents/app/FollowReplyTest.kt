@@ -10,6 +10,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
@@ -43,9 +46,9 @@ class FollowReplyTest {
     private var state by mutableStateOf(feed(cards, open = cards[4]))
     private val replyBox = hasSetTextAction() and hasContentDescription("Reply")
 
-    private fun ComposeUiTest.show() {
+    private fun ComposeUiTest.show(startAt: String = "c4") {
         // Opened at card 4, so card 5 with its reply box sits under it, away from the top.
-        setContent { AgentTheme(dark = false) { FeedScreen(state, startAt = "c4", onEvent = { events += it }) } }
+        setContent { AgentTheme(dark = false) { FeedScreen(state, startAt = startAt, onEvent = { events += it }) } }
         waitForIdle()
     }
 
@@ -102,5 +105,60 @@ class FollowReplyTest {
         waitForIdle()
         onNodeWithText("Card number 4").assertIsDisplayed()
         onNodeWithText("Card number 1").assertDoesNotExist()
+    }
+
+    @Test
+    fun theFeedGoesWithTheCardInTheFrameItMovesWithoutScrollingThroughTheFeed() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        show()
+        reply("on it")
+        mainClock.autoAdvance = false
+        state = bumped(5)
+        // No long scroll up through the feed: the card and the top are there at once.
+        repeat(2) { mainClock.advanceTimeByFrame() }
+        onNodeWithText("Card number 5").assertIsDisplayed()
+        onNodeWithText("Card number 1").assertIsDisplayed()
+        assertTrue(top("Card number 5") < top("Card number 1"), "card 5 is first, and the feed is at its top")
+    }
+
+    @Test
+    fun scrollingAwayBeforeTheReplyLandsLeavesTheViewWhereTheOwnerWent() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        show()
+        reply("on it")
+        // The owner reads on down while the reply is on its way.
+        onRoot().performMouseInput {
+            moveTo(Offset(720f, 450f))
+            scroll(3f)
+        }
+        waitForIdle()
+        onNodeWithText("Card number 1").assertDoesNotExist()
+        state = bumped(5)
+        waitForIdle()
+        // They chose where to be: the reply landing late doesn't take them back up.
+        onNodeWithText("Card number 1").assertDoesNotExist()
+    }
+
+    @Test
+    fun aCardAtTheTopOfTheScreenMovingUpLeavesTheViewWhereItWas() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        // Opened at card 4: it is the first card on screen.
+        show(startAt = "c4")
+        onNodeWithText("Card number 4").assertIsDisplayed()
+        // An agent replies on card 4: it goes to the top of the feed. The list used to hold on to
+        // it and go to the top too; the owner stays with the cards they were reading.
+        state = bumped(4)
+        waitForIdle()
+        onNodeWithText("Card number 1").assertDoesNotExist()
+        onNodeWithText("Card number 5").assertIsDisplayed()
+    }
+
+    @Test
+    fun onAPhoneACardAtTheTopOfTheScreenMovingUpLeavesTheViewWhereItWas() = runDesktopComposeUiTest(width = 390, height = 844) {
+        state = feed(cards)
+        show(startAt = "c4")
+        onNodeWithText("Card number 4").assertIsDisplayed()
+        // As the owner's own reply from the thread screen does once it lands.
+        state = bumped(4)
+        waitForIdle()
+        onNodeWithText("Card number 1").assertDoesNotExist()
+        onNodeWithText("Card number 5").assertIsDisplayed()
     }
 }

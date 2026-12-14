@@ -853,6 +853,8 @@ internal fun Modifier.keepsBelowStill(scroll: ScrollState, hold: Boolean): Modif
 fun ThreadComposer(ui: FeedUi?, threadId: String, modifier: Modifier = Modifier, focus: FocusRequester? = null) {
     val colors = AgentTheme.colors
     val keeper = LocalBoxKeeper.current
+    // Only a box in the feed's own list takes the feed with its card when the reply moves it up.
+    val inFeed = LocalInFeedList.current
     val placed = if (keeper == null || ui == null) Modifier else Modifier.onGloballyPositioned { keeper.placed(threadId, ui.isWriting(threadId), it) }
     Column(modifier.tourTarget(ui?.tour, TourTarget.Reply).then(placed)) {
         val replying = ui?.replyingTo
@@ -881,8 +883,14 @@ fun ThreadComposer(ui: FeedUi?, threadId: String, modifier: Modifier = Modifier,
             placeholder = replying?.let { if (it.author is Author.Owner) "Add to what you said…" else "Answer ${it.author.name}…" } ?: "Reply to the thread…",
             label = "Reply",
             compact = true,
-            onSend = { text, files -> ui?.emit(FeedEvent.SendReply(threadId, text, replying?.id, files)) },
-            onSendVoice = { text, files, voice -> ui?.emit(FeedEvent.SendReply(threadId, text, replying?.id, files, voice)) },
+            onSend = { text, files ->
+                if (inFeed) ui?.followReply(threadId)
+                ui?.emit(FeedEvent.SendReply(threadId, text, replying?.id, files))
+            },
+            onSendVoice = { text, files, voice ->
+                if (inFeed) ui?.followReply(threadId)
+                ui?.emit(FeedEvent.SendReply(threadId, text, replying?.id, files, voice))
+            },
             focus = focus,
             draftKey = "thread:$threadId",
             lastOwn = ui?.let { u -> { LastOwn.inThread((u.cardOrLone(threadId) ?: u.state.openThread?.takeIf { it.id == threadId }) as? Threaded) } },

@@ -36,6 +36,12 @@ import kotlinx.coroutines.delay
  */
 val LocalInlineThreads = staticCompositionLocalOf { false }
 
+/**
+ * Whether this is inside the feed's own list, where sending a reply takes the feed along with its
+ * card. Elsewhere (the phone's thread screen, a card on its own, a board card) the feed stays put.
+ */
+val LocalInFeedList = staticCompositionLocalOf { false }
+
 /** How many of a long thread's newest replies show before "Show earlier replies". */
 internal const val InlineReplies = 5
 

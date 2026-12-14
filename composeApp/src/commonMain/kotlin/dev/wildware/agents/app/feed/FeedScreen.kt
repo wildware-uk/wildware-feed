@@ -62,6 +62,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -411,8 +412,8 @@ private fun DesktopColumns(ui: FeedUi, showRail: Boolean, startAt: String?, feed
             }
             LoadOlderWhenNearEnd(ui, list)
             ScrollToRevealed(ui, list, itemsBefore = 1)
-            FollowRepliedCard(ui, list, itemsBefore = 1)
             KeepWritingCardStill(ui, list, itemsBefore = 1)
+            KeepPlace(ui, list, itemsBefore = 1, keepsWritingStill = true)
             ScrollToTopWhenAsked(ui, list)
             HoldArrivalsWhileAway(ui, list)
             NewOrBackToTop(ui, list, scrolledPast = 3, Modifier.align(Alignment.TopCenter).padding(top = 14.dp), toTop)
@@ -556,7 +557,7 @@ private fun PhoneFeed(ui: FeedUi, safeArea: SafeArea, startAt: String?, widthPx:
                 }
                 LoadOlderWhenNearEnd(ui, list)
                 ScrollToRevealed(ui, list, itemsBefore = 2)
-                FollowRepliedCard(ui, list, itemsBefore = 2)
+                    KeepPlace(ui, list, itemsBefore = 2, keepsWritingStill = false)
                 ScrollToTopWhenAsked(ui, list)
             }
             // Tapping the status bar area scrolls to the top, as it does across iOS.
@@ -762,28 +763,67 @@ private fun ScrollToRevealed(ui: FeedUi, list: LazyListState, itemsBefore: Int) 
 }
 
 /**
- * After the owner replies on a card, follows it to where the reply puts it (the top, usually), so
- * it doesn't vanish from under them. It waits for the card to move up, which it does once the reply
- * lands (another card jumping above it doesn't count); other people's replies never set this, so their activity leaves the view alone. A card
- * that ends up first takes the feed right back to its top, which also lets held updates in.
+ * Stops following the card the owner replied on ([FeedUi.following]) if it hasn't moved up within
+ * [RevealWaitMillis], or as soon as the owner scrolls: they chose where to be. The feed going off
+ * screen (the board, docs) ends it too, so it can't fire on the way back. Gives the room to leave
+ * above the card once it lands.
  */
 @Composable
-private fun FollowRepliedCard(ui: FeedUi, list: LazyListState, itemsBefore: Int) {
-    val target = ui.following ?: return
-    val motion = AgentTheme.motion
-    val room = with(LocalDensity.current) { 64.dp.roundToPx() }
+private fun EndFollow(ui: FeedUi, list: LazyListState, target: FeedUi.Follow): Int {
     LaunchedEffect(target) {
-        val moved = withTimeoutOrNull(RevealWaitMillis) {
-            snapshotFlow { cardIndex(ui.sections, target.id) }.first { it != null && it < target.from }
-        }
-        val index = moved?.let { indexIn(ui.sections, target.id, itemsBefore) }
-        when {
-            index == null -> Unit
-            moved == 0 -> if (motion.reduced) list.scrollToItem(0) else list.animateScrollToItem(0)
-            motion.reduced -> list.scrollToItem(index, -room)
-            else -> list.animateScrollToItem(index, -room)
-        }
+        withTimeoutOrNull(RevealWaitMillis) { snapshotFlow { list.isScrollInProgress }.first { it } }
         if (ui.following == target) ui.following = null
+    }
+    DisposableEffect(target) { onDispose { if (ui.following == target) ui.following = null } }
+    return with(LocalDensity.current) { 64.dp.roundToPx() }
+}
+
+/**
+ * Keeps the owner's place when the feed's order changes under them. Cards go by latest activity,
+ * so a reply sends its card to the top. The list on its own holds on to its first card on screen,
+ * so when that card is the one that moved, the view went to the top with it: a big jump, unasked.
+ * Instead the view holds on to the first card on screen that didn't move.
+ *
+ * The one card the view goes with is the one the owner just replied on from its box in the feed
+ * ([FeedUi.following]): it lands at the top in the same frame as the card does, so the card and
+ * its box never leave the screen and nothing scrolls through the feed to get there. A card that
+ * ends up first takes the feed right back to its top, which also lets held updates in.
+ *
+ * Asked for as the new cards go in, before the list is laid out with them, so nothing jumps even
+ * for a frame. The owner's own scrolling and a card they asked to go to are left alone, as is the
+ * card being written in ([KeepWritingCardStill], when [keepsWritingStill]).
+ */
+@Composable
+private fun KeepPlace(ui: FeedUi, list: LazyListState, itemsBefore: Int, keepsWritingStill: Boolean) {
+    val sections = ui.sections
+    val target = ui.following
+    // Read only while following: this runs on every change to the feed, and each read is a redraw.
+    val room = if (target == null) 0 else EndFollow(ui, list, target)
+    val last = remember { arrayOfNulls<List<FeedSection>>(1) }
+    SideEffect {
+        val before = last[0]
+        last[0] = sections
+        if (before == null || before === sections) return@SideEffect
+        if (ui.revealing != null || list.isScrollInProgress) return@SideEffect
+        val follow = ui.following
+        val at = follow?.let { cardIndex(sections, it.id) }
+        if (follow != null && at != null && at < follow.from) {
+            val index = indexIn(sections, follow.id, itemsBefore) ?: return@SideEffect
+            if (at == 0) list.requestScrollToItem(0) else list.requestScrollToItem(index, -room)
+            ui.following = null
+            return@SideEffect
+        }
+        val visible = list.layoutInfo.visibleItemsInfo
+        if (keepsWritingStill) {
+            val writing = ui.threadId?.takeIf { ui.isTyping(it) }
+            if (writing != null && visible.any { it.key == writing }) return@SideEffect
+        }
+        val first = visible.firstOrNull { it.index == list.firstVisibleItemIndex }?.key as? String ?: return@SideEffect
+        val moved = movedIds(cardIds(before), cardIds(sections))
+        if (first !in moved) return@SideEffect
+        val anchor = keptAnchor(visible.map { it.key }, moved, cardIds(sections).toHashSet()) ?: return@SideEffect
+        val index = indexIn(sections, anchor, itemsBefore) ?: return@SideEffect
+        list.requestScrollToItem(index, -visible.first { it.key == anchor }.offset)
     }
 }
 
@@ -897,7 +937,7 @@ private fun LazyListScope.feedItems(ui: FeedUi, density: Density, list: LazyList
                 }
                 Box(Modifier.feedItemMotion(this).widthIn(max = FeedMaxWidth).fillMaxWidth().then(spot)) {
                     // A [[Doc name]] in the card links to its own channel's doc; one provider for both, as each costs a redraw.
-                    CompositionLocalProvider(LocalLit provides lit, LocalDocChannel provides item.channelSlug) { FeedRow(
+                    CompositionLocalProvider(LocalLit provides lit, LocalDocChannel provides item.channelSlug, LocalInFeedList provides true) { FeedRow(
                         item,
                         selected = density == Density.Comfortable && item.id == ui.threadId,
                         density = density,

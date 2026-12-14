@@ -1048,8 +1048,12 @@ class FeedUi(
     /** The card the feed follows to its new place, until it moves up or the wait runs out. */
     var following by mutableStateOf<Follow?>(null)
 
-    /** Follows card [id] once it moves: what sending a reply on it asks. */
-    private fun follow(id: String) {
+    /**
+     * Follows card [id] once it moves: what sending a reply from its box in the feed asks. A reply
+     * sent from anywhere else (the phone's thread screen, a card on its own, a board card) leaves
+     * the feed where it was.
+     */
+    fun followReply(id: String) {
         val from = cardIndex(sections, id) ?: return
         following = Follow(id, from, ++revealSerial)
     }
@@ -1483,11 +1487,9 @@ class FeedUi(
                     mentionAsk = MentionAsk(card.id, mention = null, focus = true, quote = words)
                 }
             }
-            is FeedEvent.SendReply -> {
-                replyingTo = null
-                // The reply makes this the newest card, so it jumps up the feed: the owner goes with it.
-                follow(event.threadId)
-            }
+            // The reply makes this the newest card, so it jumps up the feed. A box in the feed has
+            // asked to follow it there already ([followReply]); anywhere else, the feed stays put.
+            is FeedEvent.SendReply -> replyingTo = null
             is FeedEvent.SelectText -> selecting = textOf(event.targetId)?.let { SelectingText(event.targetId, it) }
             is FeedEvent.SetField -> fieldsHere[event.targetId] = fieldsHere[event.targetId].orEmpty() + (event.name to event.value)
             is FeedEvent.Tag -> noteTag(event)
@@ -1643,23 +1645,48 @@ private class HeldOrder(private val order: List<FeedSection>, val scope: HeldSco
  * have, the longest run still in held order stays put; the rest moved. So a card that jumps over
  * three others counts once, not three times. New or gone cards aren't counted.
  */
-internal fun movedCards(shown: List<FeedSection>, live: List<FeedSection>): Int {
-    val heldAt = HashMap<String, Int>()
-    shown.forEach { s -> s.items.forEach { heldAt[it.id] = heldAt.size } }
-    val seq = live.flatMap { s -> s.items.mapNotNull { heldAt[it.id] } }
-    // Longest increasing subsequence, by patience sorting.
+internal fun movedCards(shown: List<FeedSection>, live: List<FeedSection>): Int = movedIds(cardIds(shown), cardIds(live)).size
+
+/** The cards' ids, in feed order. */
+internal fun cardIds(sections: List<FeedSection>): List<String> = sections.flatMap { s -> s.items.map { it.id } }
+
+/**
+ * Which of the ids in both lists moved from [before] to [after]: all but the longest run still in
+ * the old order. A card a reply sent to the top moved; the cards it jumped over didn't.
+ */
+internal fun movedIds(before: List<String>, after: List<String>): Set<String> {
+    val was = HashMap<String, Int>()
+    before.forEach { was.getOrPut(it) { was.size } }
+    val seq = after.filter { it in was }
+    // Longest increasing run of old places, by patience sorting, with links back to rebuild it.
     val tails = ArrayList<Int>()
-    for (x in seq) {
+    val back = IntArray(seq.size) { -1 }
+    seq.forEachIndexed { i, id ->
+        val x = was.getValue(id)
         var lo = 0
         var hi = tails.size
         while (lo < hi) {
             val mid = (lo + hi) / 2
-            if (tails[mid] < x) lo = mid + 1 else hi = mid
+            if (was.getValue(seq[tails[mid]]) < x) lo = mid + 1 else hi = mid
         }
-        if (lo == tails.size) tails.add(x) else tails[lo] = x
+        if (lo > 0) back[i] = tails[lo - 1]
+        if (lo == tails.size) tails.add(i) else tails[lo] = i
     }
-    return seq.size - tails.size
+    val kept = HashSet<String>()
+    var i = tails.lastOrNull() ?: -1
+    while (i >= 0) {
+        kept += seq[i]
+        i = back[i]
+    }
+    return seq.filterTo(HashSet()) { it !in kept }
 }
+
+/**
+ * The card on screen to keep still when the feed's order changes: the first of [visible] (keys,
+ * top first) that is a card still in the feed ([cards]) and didn't move. Null when there is none.
+ */
+internal fun keptAnchor(visible: List<Any>, moved: Set<String>, cards: Set<String>): String? =
+    visible.firstNotNullOfOrNull { key -> (key as? String)?.takeIf { it in cards && it !in moved } }
 
 /**
  * How far into writing a reply box is: [None], [Open] (the cursor in it, or words in it) or

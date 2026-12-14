@@ -27,7 +27,9 @@ import dev.wildware.agents.app.feed.FeedState
 import dev.wildware.agents.app.feed.Level
 import dev.wildware.agents.app.feed.Presence
 import dev.wildware.agents.app.feed.Reply
+import dev.wildware.agents.app.feed.keptAnchor
 import dev.wildware.agents.app.feed.movedCards
+import dev.wildware.agents.app.feed.movedIds
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -161,5 +163,22 @@ class HeldOrderTest {
         // "d" rises past two.
         assertEquals(1, movedCards(held, sections(listOf("a", "d", "b", "c", "e"))))
         assertEquals(0, movedCards(held, held))
+    }
+
+    @Test
+    fun theCardAReplySentToTheTopIsTheOneThatMoved() {
+        val before = listOf("a", "b", "c", "d", "x", "y", "z")
+        assertEquals(setOf("x"), movedIds(before, listOf("x", "a", "b", "c", "d", "y", "z")))
+        // A new card on top, or one gone, moves nothing.
+        assertEquals(emptySet(), movedIds(before, listOf("n") + before))
+        assertEquals(emptySet(), movedIds(before, before - "c"))
+    }
+
+    @Test
+    fun theViewHoldsOnToTheFirstCardOnScreenThatStayed() {
+        val cards = setOf("a", "x", "y", "z")
+        // The heading and card x went by; y is the first that stayed.
+        assertEquals("y", keptAnchor(listOf("section-1", "x", "y", "z"), moved = setOf("x"), cards))
+        assertEquals(null, keptAnchor(listOf("header", "x"), moved = setOf("x"), cards))
     }
 }

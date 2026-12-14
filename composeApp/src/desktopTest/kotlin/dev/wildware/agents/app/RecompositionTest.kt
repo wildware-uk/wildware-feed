@@ -95,8 +95,10 @@ class RecompositionTest {
         // 443 once the sidebar gained its "New project" row (channels grouped into projects).
         // 460 once the header gained the free plan's "files nearly full" note: it checks the offer
         // and draws nothing, a call or so each time the header redraws.
+        // 467 once the feed kept the owner's place when cards move (an effect that compares the
+        // order before and after): the same pass, two more calls.
         println("one reply redrew ${calls.values.sum()} composables")
-        assertTrue(calls.values.sum() < 466, "one reply redrew ${calls.values.sum()} composables: ${calls.entries.sortedByDescending { it.value }}")
+        assertTrue(calls.values.sum() < 468, "one reply redrew ${calls.values.sum()} composables: ${calls.entries.sortedByDescending { it.value }}")
     }
 
     @Test
