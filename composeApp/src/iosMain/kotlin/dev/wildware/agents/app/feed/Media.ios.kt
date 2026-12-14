@@ -58,15 +58,18 @@ actual fun InAppVideo(video: VideoSource, auth: MediaAuth?, modifier: Modifier) 
     DisposableEffect(player) {
         onDispose { player.pause() }
     }
-    // Loud through the silent switch only while it plays: paused, ended or gone, the app's own
-    // sounds follow the switch again.
+    // Loud through the silent switch only while it plays: paused, stalled, ended or gone, the app's
+    // own sounds follow the switch again. Held from the start, while the first part loads.
     LaunchedEffect(player) {
         var loud: LoudClaims.Claim? = IosAudio.claims.claim(AudioMode.Loud)
+        var started = false
         player.play()
         try {
             while (true) {
                 delay(250)
-                val playing = player.rate != 0f
+                val status = player.timeControlStatus
+                if (status == AVPlayerTimeControlStatusPlaying) started = true
+                val playing = status == AVPlayerTimeControlStatusPlaying || (!started && player.rate != 0f)
                 if (playing && loud == null) loud = IosAudio.claims.claim(AudioMode.Loud)
                 if (!playing) loud = loud?.let { it.release(); null }
             }
@@ -162,6 +165,8 @@ private class IosSoundPlayer(
                     if (ended) p.seekToTime(CMTimeMakeWithSeconds(0.0, 600))
                     break
                 }
+                // Paused by the phone itself (a call, headphones out, a recording): not loud any more.
+                if (p.rate == 0f) quiet()
                 delay(200)
             }
         }

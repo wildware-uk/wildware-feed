@@ -45,3 +45,18 @@ class LoudClaims(private val apply: (AudioMode) -> Unit) {
         }
     }
 }
+
+/** What the phone's audio is set to now, as far as the app's sounds care. */
+enum class AudioCategory { Ambient, Playback, Recording, Other }
+
+/**
+ * Whether to set the phone's audio to [mode] now, when it is [current]. Never while a voice note
+ * records: the microphone has it, and changing it would cut the recording off. Otherwise always when
+ * a claim [changed] it, and when only checking, just if it is set wrong.
+ */
+fun shouldSetAudio(mode: AudioMode, current: AudioCategory, changed: Boolean): Boolean = when {
+    current == AudioCategory.Recording -> false
+    changed -> true
+    mode == AudioMode.Quiet -> current != AudioCategory.Ambient
+    else -> current != AudioCategory.Playback
+}

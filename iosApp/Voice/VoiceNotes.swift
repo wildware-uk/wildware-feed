@@ -55,6 +55,10 @@ final class VoiceNotes: ObservableObject {
         let session = AVAudioSession.sharedInstance()
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
         try? session.setCategory(.ambient)
+        #if COMPOSE_APP
+        // A video or voice note still playing gets its loud sound back.
+        _ = IosAudio.shared.settle()
+        #endif
     }
 
     private func record() throws {

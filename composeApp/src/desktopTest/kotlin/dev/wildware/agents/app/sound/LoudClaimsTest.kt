@@ -58,4 +58,31 @@ class LoudClaimsTest {
             critical,
         )
     }
+
+    @Test
+    fun `nothing changes the audio while a voice note records`() {
+        for (mode in AudioMode.entries) {
+            assertFalse(shouldSetAudio(mode, AudioCategory.Recording, changed = true))
+            assertFalse(shouldSetAudio(mode, AudioCategory.Recording, changed = false))
+        }
+    }
+
+    @Test
+    fun `a changed claim always sets the audio`() {
+        for (mode in AudioMode.entries) {
+            for (current in AudioCategory.entries - AudioCategory.Recording) {
+                assertTrue(shouldSetAudio(mode, current, changed = true))
+            }
+        }
+    }
+
+    @Test
+    fun `a check sets the audio only when it is wrong`() {
+        assertFalse(shouldSetAudio(AudioMode.Quiet, AudioCategory.Ambient, changed = false))
+        assertTrue(shouldSetAudio(AudioMode.Quiet, AudioCategory.Playback, changed = false))
+        assertTrue(shouldSetAudio(AudioMode.Quiet, AudioCategory.Other, changed = false))
+        assertFalse(shouldSetAudio(AudioMode.Loud, AudioCategory.Playback, changed = false))
+        assertTrue(shouldSetAudio(AudioMode.Loud, AudioCategory.Ambient, changed = false))
+        assertFalse(shouldSetAudio(AudioMode.LoudMixed, AudioCategory.Playback, changed = false))
+    }
 }

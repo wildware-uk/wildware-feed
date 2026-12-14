@@ -12,11 +12,19 @@ import platform.AVFAudio.setActive
 /**
  * The phone's one audio session, shared by the app's sounds, its videos and its voice notes. It is
  * "ambient" (follows the silent switch, mixes with music) unless something holds it loud ([claims]):
- * a video or voice note while it plays, a critical sound while it sounds. Main thread only.
+ * a video or voice note while it plays, a critical sound while it sounds. A voice note being
+ * recorded is never disturbed ([shouldSetAudio]). Main thread only.
  */
 @OptIn(ExperimentalForeignApi::class)
 object IosAudio {
-    val claims = LoudClaims(::set)
+    val claims = LoudClaims { mode -> if (shouldSetAudio(mode, current(), changed = true)) set(mode) }
+
+    private fun current(): AudioCategory = when (AVAudioSession.sharedInstance().category) {
+        AVAudioSessionCategoryAmbient -> AudioCategory.Ambient
+        AVAudioSessionCategoryPlayback -> AudioCategory.Playback
+        AVAudioSessionCategoryRecord, AVAudioSessionCategoryPlayAndRecord -> AudioCategory.Recording
+        else -> AudioCategory.Other
+    }
 
     private fun set(mode: AudioMode) {
         val session = AVAudioSession.sharedInstance()
@@ -31,15 +39,15 @@ object IosAudio {
     }
 
     /**
-     * Puts the session back to what [claims] wants, in case something else changed it. False while
-     * a voice note is being recorded: the microphone has it then, and the app plays nothing.
+     * Puts the session back to what [claims] wants, in case something else changed it (a voice note
+     * that finished recording calls this too). False while a voice note is being recorded: the
+     * microphone has it then, and the app plays nothing.
      */
     fun settle(): Boolean {
-        val category = AVAudioSession.sharedInstance().category
-        if (category == AVAudioSessionCategoryRecord || category == AVAudioSessionCategoryPlayAndRecord) return false
+        val current = current()
+        if (current == AudioCategory.Recording) return false
         val mode = claims.mode
-        val wanted = if (mode == AudioMode.Quiet) AVAudioSessionCategoryAmbient else AVAudioSessionCategoryPlayback
-        if (category != wanted) set(mode)
+        if (shouldSetAudio(mode, current, changed = false)) set(mode)
         return true
     }
 }
