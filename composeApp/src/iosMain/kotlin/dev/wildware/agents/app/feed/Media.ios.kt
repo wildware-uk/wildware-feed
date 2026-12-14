@@ -4,10 +4,14 @@ package dev.wildware.agents.app.feed
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitViewController
+import dev.wildware.agents.app.sound.AudioMode
+import dev.wildware.agents.app.sound.IosAudio
+import dev.wildware.agents.app.sound.LoudClaims
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.request.get
@@ -52,9 +56,23 @@ private fun asset(url: String, auth: MediaAuth?): AVURLAsset {
 actual fun InAppVideo(video: VideoSource, auth: MediaAuth?, modifier: Modifier) {
     val player = remember(video.url) { AVPlayer.playerWithPlayerItem(AVPlayerItem.playerItemWithAsset(asset(video.url, auth))) }
     DisposableEffect(player) {
-        playAloud()
-        player.play()
         onDispose { player.pause() }
+    }
+    // Loud through the silent switch only while it plays: paused, ended or gone, the app's own
+    // sounds follow the switch again.
+    LaunchedEffect(player) {
+        var loud: LoudClaims.Claim? = IosAudio.claims.claim(AudioMode.Loud)
+        player.play()
+        try {
+            while (true) {
+                delay(250)
+                val playing = player.rate != 0f
+                if (playing && loud == null) loud = IosAudio.claims.claim(AudioMode.Loud)
+                if (!playing) loud = loud?.let { it.release(); null }
+            }
+        } finally {
+            loud?.release()
+        }
     }
     UIKitViewController(
         factory = {
@@ -65,11 +83,6 @@ actual fun InAppVideo(video: VideoSource, auth: MediaAuth?, modifier: Modifier) 
         },
         modifier = modifier,
     )
-}
-
-/** Sound even with the ring switch on silent, as a video app plays. */
-private fun playAloud() {
-    AVAudioSession.sharedInstance().setCategory(AVAudioSessionCategoryPlayback, error = null)
 }
 
 @Composable
@@ -90,10 +103,18 @@ private class IosSoundPlayer(
     private var player: AVPlayer? = null
     private var ticking: Job? = null
 
+    /** Sound even with the ring switch on silent, as a video app plays: held only while it plays. */
+    private var loud: LoudClaims.Claim? = null
+
+    private fun quiet() {
+        loud?.release()
+        loud = null
+    }
+
     private fun ensure(): AVPlayer = player ?: AVPlayer.playerWithPlayerItem(AVPlayerItem.playerItemWithAsset(asset(sound.url, auth))).also { player = it }
 
     override fun play() {
-        playAloud()
+        if (loud == null) loud = IosAudio.claims.claim(AudioMode.Loud)
         ensure().play()
         mutableState.value = mutableState.value.copy(playing = true, failed = false)
         tick()
@@ -102,6 +123,7 @@ private class IosSoundPlayer(
     override fun pause() {
         player?.pause()
         ticking?.cancel()
+        quiet()
         mutableState.value = mutableState.value.copy(playing = false)
     }
 
@@ -114,6 +136,7 @@ private class IosSoundPlayer(
         ticking?.cancel()
         player?.pause()
         player = null
+        quiet()
     }
 
     /** Follows the player while it plays: where it is, how long it is, whether it ended or failed. */
@@ -135,6 +158,7 @@ private class IosSoundPlayer(
                     failed = failed,
                 )
                 if (failed || ended) {
+                    quiet()
                     if (ended) p.seekToTime(CMTimeMakeWithSeconds(0.0, 600))
                     break
                 }

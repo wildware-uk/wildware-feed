@@ -42,6 +42,22 @@ final class VoiceNotes: ObservableObject {
 
     func start() throws {
         guard recorder == nil else { return }
+        do {
+            try record()
+        } catch {
+            Self.releaseAudio()
+            throw error
+        }
+    }
+
+    /// Gives the phone's audio back, set as the app's own sounds want it: following the silent switch.
+    private static func releaseAudio() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        try? session.setCategory(.ambient)
+    }
+
+    private func record() throws {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .default)
         try session.setAllowHapticsAndSystemSoundsDuringRecording(true)
@@ -56,7 +72,6 @@ final class VoiceNotes: ObservableObject {
         ])
         recorder.isMeteringEnabled = true
         guard recorder.record() else {
-            try? session.setActive(false)
             throw VoiceNoteError.couldNotRecord
         }
         self.recorder = recorder
@@ -165,7 +180,7 @@ final class VoiceNotes: ObservableObject {
         metering?.cancel()
         startedAt = nil
         level = 0
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        Self.releaseAudio()
         return (recorder.url, seconds)
     }
 
