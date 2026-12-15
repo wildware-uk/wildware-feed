@@ -108,6 +108,10 @@ fun ToolRegistry.registerSubscriptionTools(app: App) {
     register("subscribe") { call -> val feed = app.feed; feed.op {
         val t = target(call)
         refuseRemoved(call.agent.id, t)
+        // A teammate (migration 091) follows only its own threads: a whole channel or project is its lead's.
+        if (call.agent.parentId != null && t.thread == null) {
+            throw dev.wildware.feed.server.domain.forbidden("a teammate follows only threads: its own cards and the threads it posts in or is @mentioned in. Ask your lead to watch the ${if (t.kind == "group") "project" else "channel"}")
+        }
         val me = Subscriptions.agent(call.agent.id)
         // The write says whether it changed anything: two calls at once can't both say "followed".
         val already = when (t.kind) {

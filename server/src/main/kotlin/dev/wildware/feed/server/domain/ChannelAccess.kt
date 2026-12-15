@@ -66,6 +66,9 @@ class ChannelAccess(private val db: Database, private val clock: () -> Long = Sy
         val hiddenGroups: Set<String> = groups.filterValues { it.level == Level.NONE }.keys -
             groupOf.filter { (id, g) -> g != null && id !in hidden }.values.filterNotNull().toSet()
 
+        /** The project channel [channelId] is in, if any. */
+        fun groupOfChannel(channelId: String): String? = groupOf[channelId]
+
         /** The level on [channelId]; content in no channel is everyone's to read and post. */
         fun level(channelId: String?): Level = when (channelId) {
             null -> if (baseline == Level.NONE) Level.NONE else Level.POST
@@ -79,6 +82,9 @@ class ChannelAccess(private val db: Database, private val clock: () -> Long = Sy
 
     /** Everything [principal] may do, now. */
     fun view(principal: String): View {
+        if (principal.startsWith(Viewer.AGENT)) Teammates.parentOf(db, principal.removePrefix(Viewer.AGENT))?.let { (lead, limited) ->
+            return teammateView(principal, lead, limited)
+        }
         val role = roleOf(principal)
         val channels = db.query(
             "SELECT p.id, p.group_id, p.private, coalesce(g.private, 0) FROM projects AS p " +
@@ -105,6 +111,28 @@ class ChannelAccess(private val db: Database, private val clock: () -> Long = Sy
         }
         val byGroup = groups.associate { (id, private) -> id to grant(null, false, rows["group" to id], private) }
         return View(principal, byChannel, byGroup, channels.associate { it.id to it.groupId }, if (owner) Level.MANAGE else base, clock(), version())
+    }
+
+    /**
+     * A teammate's view (migration 091): its lead's, never more than post, and only the channels it
+     * was limited to when it was given some. Rows for the teammate itself are not read: it is its lead's
+     * helper, so the owner sets the lead's access. A released or expired teammate sees nothing.
+     */
+    private fun teammateView(principal: String, leadId: String, limited: List<String>?): View {
+        val lead = view(Viewer.AGENT + leadId)
+        val live = agentLive(principal.removePrefix(Viewer.AGENT))
+        fun cap(g: Grant) = if (g.level.rank > Level.POST.rank) Grant(Level.POST, g.via) else g
+        val channels = lead.channels.mapValues { (id, g) ->
+            when {
+                !live -> Grant(Level.NONE, PRIVATE)
+                limited != null && id !in limited -> Grant(Level.NONE, PRIVATE)
+                else -> cap(g)
+            }
+        }
+        val groups = lead.groups.mapValues { (_, g) -> if (!live || limited != null) Grant(Level.NONE, PRIVATE) else cap(g) }
+        val leadBase = lead.level(null)
+        val baseline = if (!live || limited != null) Level.NONE else if (leadBase.rank > Level.POST.rank) Level.POST else leadBase
+        return View(principal, channels, groups, lead.channels.keys.associateWith { lead.groupOfChannel(it) }, baseline, clock(), version())
     }
 
     /** The level everyone of [role] has where nothing says otherwise: today's rule. */
@@ -306,7 +334,8 @@ class ChannelAccess(private val db: Database, private val clock: () -> Long = Sy
         val people = db.query(
             "SELECT m.id, u.name, m.role FROM memberships AS m JOIN users AS u ON u.id = m.user_id WHERE m.team_id = :team AND m.removed_at IS NULL ORDER BY m.seq",
         ) { Who(Viewer.MEMBER + it.getString(1), "member", it.getString(1), it.getString(2), People.Role.of(it.getString(3))) }
-        val agents = db.query("SELECT id, name FROM agents WHERE team_id = :team AND revoked_at IS NULL ORDER BY lower(name), seq") {
+        // A teammate's access is its lead's (migration 091): it has no row of its own to set.
+        val agents = db.query("SELECT id, name FROM agents WHERE team_id = :team AND revoked_at IS NULL AND parent_agent_id IS NULL ORDER BY lower(name), seq") {
             Who(Viewer.AGENT + it.getString(1), "agent", it.getString(1), it.getString(2), null)
         }
         return people + agents

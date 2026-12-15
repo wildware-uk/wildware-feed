@@ -718,6 +718,8 @@ fun Route.feedRoutes(app: App) {
                         put("profileRole", a.profileRole)
                         put("description", a.description)
                         put("avatarMediaId", a.avatarMediaId)
+                        // A teammate's lead (migration 091): null for an agent of its own.
+                        put("leadId", a.parentId)
                     }
                 }))
             })
@@ -730,10 +732,12 @@ fun Route.feedRoutes(app: App) {
             // Removing an agent revokes it: its token and every OAuth connection stop working at once,
             // its sessions end (so it leaves the agent lists), and what it posted stays.
             val id = param("id")
+            // Its teammates (migration 091) go with it.
+            val teammates = app.agents.teammatesOf(id)
             val revoked = app.agents.revoke(id)
             if (revoked) {
-                app.sessions.endAll(id)
-                app.bus.publish("agent.revoked", buildJsonObject { put("agentId", id) })
+                app.agentGone(id)
+                teammates.forEach(app::agentGone)
             }
             call.respondOwner(200, buildJsonObject { put("revoked", revoked) })
         },

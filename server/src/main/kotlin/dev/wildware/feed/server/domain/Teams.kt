@@ -345,8 +345,8 @@ class Teams(
         }
     }
 
-    /** Agents with a live token in this team. */
-    fun agentsLive(): Long = db.one("SELECT count(*) FROM agents WHERE team_id = :team AND revoked_at IS NULL") { it.getLong(1) } ?: 0
+    /** Agents with a live token in this team. Teammates (migration 091) come and go with their lead and don't count. */
+    fun agentsLive(): Long = db.one("SELECT count(*) FROM agents WHERE team_id = :team AND revoked_at IS NULL AND parent_agent_id IS NULL") { it.getLong(1) } ?: 0
 
     /** Refuse one more agent when this team is free and has its [Free.AGENTS] already. */
     fun checkAgent() {

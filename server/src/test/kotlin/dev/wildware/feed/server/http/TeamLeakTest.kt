@@ -361,7 +361,8 @@ class TeamLeakTest {
                     // card alone, and nothing at all (a list tool's "everything").
                     val tries = (0 until 3).flatMap { i -> listOf(bodyAt(b, i)) + listOf("update", "message", "request").map { onlyCard(bodyAt(b, i), it) } } +
                         listOf(JsonObject(emptyMap()))
-                    for (args in tries) {
+                    // wait_for_messages waits up to 25 s for something unread: a second is enough here.
+                    for (args in tries.map { if (name == "wait_for_messages") JsonObject(it + ("timeout_seconds" to JsonPrimitive(1))) else it }) {
                         // Far more calls than an agent or a team may make in a minute: a refusal for that proves nothing.
                         app.mcpLimiter.reset(alpha.agentId)
                         app.teamMcpLimiter.reset(alpha.id)

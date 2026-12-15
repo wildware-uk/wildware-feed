@@ -170,6 +170,12 @@ class ToolRegistry {
                 outcome = "refused"
                 return ToolResult.failed("suspended", dev.wildware.feed.server.http.Suspension.message(team))
             }
+            // A teammate (migration 091) is its lead's helper: some tools are its lead's alone.
+            if (agent.parentId != null && name in dev.wildware.feed.server.domain.Teammates.DENIED) {
+                outcome = "refused"
+                val e = dev.wildware.feed.server.domain.Teammates.refused(name)
+                return ToolResult.failed(e.code, e.message)
+            }
             return try {
                 // Every tool sees as this agent does (spec/15): a channel it has no access to doesn't exist for it.
                 kotlinx.coroutines.withContext(dev.wildware.feed.server.db.Viewer.element(dev.wildware.feed.server.db.Viewer.agent(agent.id))) {

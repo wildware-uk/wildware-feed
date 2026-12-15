@@ -206,6 +206,8 @@ class Subscriptions(private val db: Database, private val clock: () -> Long = Sy
      * there) only ever starts a follow: it never undoes an unsubscribe, and never makes a row chosen.
      */
     fun followProject(who: String, projectId: String, afterSeq: Long = now(), chosen: Boolean = false) {
+        // A teammate (migration 091) follows only its own threads, never a whole channel.
+        if (Teammates.isTeammate(db, who)) return
         // The owner keeps it out: posting there does not bring it back (`subscribe` is refused first).
         if (who.startsWith(AGENT) && removedFrom(who.removePrefix(AGENT), projectId) != null) return
         if (!chosen) {
@@ -232,6 +234,7 @@ class Subscriptions(private val db: Database, private val clock: () -> Long = Sy
 
     /** [who] follows a group, so every channel in it, as [followProject] does a channel. */
     fun followGroup(who: String, groupId: String, afterSeq: Long = now()) {
+        if (Teammates.isTeammate(db, who)) return
         if (who.startsWith(AGENT) && removedFromGroup(who.removePrefix(AGENT), groupId)) return
         db.update(
             "INSERT INTO group_subscriptions (team_id, id, subscriber, group_id, level, after_seq, created_at) VALUES (:team, ?, ?, ?, 'all', ?, ?) " +

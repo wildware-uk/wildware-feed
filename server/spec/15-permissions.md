@@ -73,6 +73,14 @@ as making one is, so nobody else can probe for a hidden one's slug.
 What is not per channel: agents, people, devices, secrets, pairings, registered apps and embed
 types are the team's, as before. There is no search route.
 
+
+## Teammates (migration 091)
+
+A teammate (spec/05 "Teammates") has no grants of its own. Its level anywhere is its lead's,
+capped at Post. When the lead gave it a channel list, every other channel is None for it, and so
+is any content that sits in no channel. A teammate is never a member of a channel or project,
+and is not in the access lists.
+
 ## How it is enforced
 
 Every owner request runs with its caller as the viewer (`Viewer`, set by the route wrapper next to

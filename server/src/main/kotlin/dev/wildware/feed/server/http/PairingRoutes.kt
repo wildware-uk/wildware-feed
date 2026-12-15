@@ -91,10 +91,10 @@ fun Route.pairingRoutes(app: App) {
 }
 
 /** The client's address, or null when the configured address header is missing. */
-private fun ApplicationCall.clientAddressOrNull(app: App): String? = runCatching { limiterAddress(app.config) }.getOrNull()
+internal fun ApplicationCall.clientAddressOrNull(app: App): String? = runCatching { limiterAddress(app.config) }.getOrNull()
 
 /** Take one from [limiter] for [key], or answer 429 with Retry-After and return false. */
-private suspend fun ApplicationCall.allowed(limiter: dev.wildware.feed.server.auth.SlidingLimiter, key: String): Boolean {
+internal suspend fun ApplicationCall.allowed(limiter: dev.wildware.feed.server.auth.SlidingLimiter, key: String): Boolean {
     val verdict = limiter.take(key)
     if (verdict.allowed) return true
     val s = verdict.retryAfterSeconds
@@ -103,7 +103,7 @@ private suspend fun ApplicationCall.allowed(limiter: dev.wildware.feed.server.au
 }
 
 /** A JSON object body of at most [PAIR_BODY_MAX] bytes, or null with the refusal already sent. */
-private suspend fun ApplicationCall.smallObjectBody(): JsonObject? {
+internal suspend fun ApplicationCall.smallObjectBody(): JsonObject? {
     if (request.headers["Content-Type"] == null) throw invalid("body must be JSON: {\"name\": \"…\"}")
     val bytes = receiveAtMost(PAIR_BODY_MAX)
     if (bytes == null) {

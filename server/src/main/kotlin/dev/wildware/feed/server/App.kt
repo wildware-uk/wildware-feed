@@ -10,6 +10,7 @@ import dev.wildware.feed.server.domain.Devices
 import dev.wildware.feed.server.domain.Reads
 import dev.wildware.feed.server.mcp.registerEmbedAppTools
 import dev.wildware.feed.server.mcp.registerCatchUp
+import dev.wildware.feed.server.mcp.registerTeammateTools
 import dev.wildware.feed.server.mcp.registerFeedTools
 import dev.wildware.feed.server.mcp.registerDocTools
 import dev.wildware.feed.server.mcp.registerMemberTools
@@ -167,6 +168,9 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
     val pairStartLimiter = SlidingLimiter(limit = 5, windowMs = 600_000, clock = clock)
     val pairPollLimiter = SlidingLimiter(limit = 60, windowMs = 60_000, clock = clock)
 
+    /** Teammate claim codes swapped for tokens (`POST /api/agent/teammates/claim`, no bearer): 30 tries in 10 minutes per address. */
+    val teammateClaimLimiter = SlidingLimiter(limit = 30, windowMs = 600_000, clock = clock)
+
     /**
      * OAuth for MCP clients (migration 051), keyed by client address: 20 registrations an hour, 60
      * authorize-page loads and 60 token calls a minute. Wrong passwords also count on [loginLimiter].
@@ -262,6 +266,21 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
     /** Agent sessions and presence. */
     val sessions = dev.wildware.feed.server.domain.Sessions(db, bus, work, clock)
 
+    /** Teammates: helper agents a lead registers (migration 091, spec/05-mcp.md "Teammates"). */
+    val teammates = dev.wildware.feed.server.domain.Teammates(db, agents, config.tokenSecret, clock).also { t ->
+        t.onExpired = { id -> agentGone(id) }
+        agents.expireTeammate = { a -> t.expireIfDue(a) }
+    }
+
+    /**
+     * An agent's token just died (removed, released or expired): end its sessions so it leaves
+     * the agent lists, and tell the screens. Call it after the write, outside any transaction.
+     */
+    fun agentGone(id: String) {
+        sessions.endAll(id)
+        bus.publish("agent.revoked", kotlinx.serialization.json.buildJsonObject { put("agentId", kotlinx.serialization.json.JsonPrimitive(id)) })
+    }
+
     private val scheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "feed-jobs").apply { isDaemon = true }
     }
@@ -317,6 +336,7 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
         everyTeam(dev.wildware.feed.server.domain.Requests.SWEEP_INTERVAL_MS, "request sweep") { requests.expireDue() }
         everyTeam(dev.wildware.feed.server.domain.Pairings.SWEEP_INTERVAL_MS, "pairing sweep") { pairings.expireDue() }
         everyTeam(dev.wildware.feed.server.domain.OAuth.SWEEP_INTERVAL_MS, "oauth sweep") { oauth.sweep() }
+        everyTeam(dev.wildware.feed.server.domain.Teammates.SWEEP_INTERVAL_MS, "teammate sweep") { teammates.sweep() }
         everyTeam(dev.wildware.feed.server.domain.Secrets.SWEEP_INTERVAL_MS, "secret sweep") { secrets.sweep() }
         resealSecrets()
         everyTeam(dev.wildware.feed.server.media.Derive.WORKER_INTERVAL_MS, "media derive") { derive.tick() }
@@ -333,6 +353,7 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
     init {
         tools.registerFeedTools(this)
         tools.registerCatchUp(this)
+        tools.registerTeammateTools(this)
         tools.registerDocTools(this)
         tools.registerEmbedAppTools(this)
         tools.registerRequestTools(this)

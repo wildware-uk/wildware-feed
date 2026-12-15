@@ -16,6 +16,10 @@ class Agents(private val db: Database, private val tokenSecret: String, private 
         val profileRole: String? = null, val description: String? = null,
         /** Its picture's media id, served as `/media/<id>/avatar`; null for the letter avatar. */
         val avatarMediaId: String? = null,
+        /** The lead agent that registered it, when it is a teammate (migration 091, [Teammates]); null for an agent of its own. */
+        val parentId: String? = null,
+        /** A teammate's idle limit: its token dies when it goes unused this long. */
+        val idleLimitMs: Long? = null,
     )
 
     /** Why a bearer was refused, with the TS server's code and message. */
@@ -26,6 +30,9 @@ class Agents(private val db: Database, private val tokenSecret: String, private 
 
     /** Told of each new agent once it is saved, so the app can tell the team's screens; set by the app. */
     @Volatile var onCreated: (Agent) -> Unit = {}
+
+    /** Revokes a teammate whose time is up, true when it did ([Teammates.expireIfDue]); set by the app. */
+    @Volatile var expireTeammate: (Agent) -> Boolean = { false }
 
     /** A new agent and its token. [createdBy] is the membership id of the person letting it in, if a person is. */
     fun mint(name: String, createdBy: String? = null): Pair<Agent, String> {
@@ -52,12 +59,23 @@ class Agents(private val db: Database, private val tokenSecret: String, private 
 
     fun find(id: String): Agent? = db.one("SELECT * FROM agents WHERE team_id = :team AND id = ?", id) { row(it) }
 
-    /** True when this call revoked it, false when it already was. */
+    /**
+     * True when this call revoked it, false when it already was. Its teammates go with it
+     * ([teammatesOf] beforehand says which, for the caller to end their sessions too).
+     */
     fun revoke(id: String): Boolean {
         find(id) ?: throw notFound("no such agent: $id")
         MemberGroups.forget(db, Tenant.id, MemberGroups.AGENT, id)
+        for (child in teammatesOf(id)) {
+            MemberGroups.forget(db, Tenant.id, MemberGroups.AGENT, child)
+            db.update("UPDATE agents SET revoked_at = ? WHERE team_id = :team AND id = ? AND revoked_at IS NULL", clock(), child)
+        }
         return db.update("UPDATE agents SET revoked_at = ? WHERE team_id = :team AND id = ? AND revoked_at IS NULL", clock(), id) == 1
     }
+
+    /** The live teammates [leadId] registered (migration 091). */
+    fun teammatesOf(leadId: String): List<String> =
+        db.query("SELECT id FROM agents WHERE team_id = :team AND parent_agent_id = ? AND revoked_at IS NULL", leadId) { it.getString(1) }
 
     fun rename(id: String, name: String): Agent {
         find(id) ?: throw notFound("no such agent: $id")
@@ -68,6 +86,8 @@ class Agents(private val db: Database, private val tokenSecret: String, private 
     }
 
     companion object {
+        private val TEAMMATE_GONE = Refusal("revoked_token", "this teammate token was released or expired: ask your lead to register you again")
+
         /** Words an agent can't be called: what the bridge and the feed call people and the server, and the @groups. */
         val RESERVED = setOf("owner", "human", "system", "server", Mentions.EVERYONE, Mentions.HERE)
 
@@ -110,7 +130,12 @@ class Agents(private val db: Database, private val tokenSecret: String, private 
             ?: return oauthAccess(hash)
         if (!Tokens.same(row.first, hash)) return null to Refusal("unknown_token", "unknown bearer token: no agent holds it")
         val agent = row.second
-        if (agent.revokedAt != null) return null to Refusal("revoked_token", "revoked bearer token: ask the dashboard owner to mint a new one")
+        if (agent.revokedAt != null) {
+            if (agent.parentId != null) return null to TEAMMATE_GONE
+            return null to Refusal("revoked_token", "revoked bearer token: ask the dashboard owner to mint a new one")
+        }
+        // A teammate's token dies with its lead's, or when it sits idle too long: checked here, so never late.
+        if (agent.parentId != null && expireTeammate(agent)) return null to TEAMMATE_GONE
         db.update("UPDATE agents SET last_seen_at = ${db.greatest("coalesce(last_seen_at, 0)", "?")} WHERE team_id = :team AND id = ?", clock(), agent.id)
         return agent to null
     }
@@ -141,6 +166,7 @@ class Agents(private val db: Database, private val tokenSecret: String, private 
     private fun row(rs: java.sql.ResultSet) = Agent(
         rs.getString("id"), rs.getString("name"), rs.getLong("created_at"), rs.longOrNull("revoked_at"), rs.longOrNull("last_seen_at"),
         rs.getString("profile_role"), rs.getString("profile_description"), rs.getString("avatar_media_id"),
+        rs.getString("parent_agent_id"), rs.longOrNull("idle_limit_ms"),
     )
 }
 

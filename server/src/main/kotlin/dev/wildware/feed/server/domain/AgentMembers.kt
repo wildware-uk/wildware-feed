@@ -29,12 +29,16 @@ class AgentMembers(private val feed: Feed) {
         }
     }
 
+    /** The team's live agents of their own: a teammate (migration 091) follows only its own threads, so it is never a channel's member. */
     private fun agents(): List<Pair<String, String>> =
-        db.query("SELECT id, name FROM agents WHERE team_id = :team AND revoked_at IS NULL ORDER BY lower(name), seq") { it.getString(1) to it.getString(2) }
+        db.query("SELECT id, name FROM agents WHERE team_id = :team AND revoked_at IS NULL AND parent_agent_id IS NULL ORDER BY lower(name), seq") { it.getString(1) to it.getString(2) }
 
-    private fun agentName(agentId: String): String =
-        db.one("SELECT name FROM agents WHERE team_id = :team AND id = ? AND revoked_at IS NULL", agentId) { it.getString(1) }
+    private fun agentName(agentId: String): String {
+        val (name, lead) = db.one("SELECT name, parent_agent_id FROM agents WHERE team_id = :team AND id = ? AND revoked_at IS NULL", agentId) { it.getString(1) to it.getString(2) }
             ?: throw notFound("no such agent: $agentId")
+        if (lead != null) throw conflict("$name is a teammate: it follows only its own threads, so it can't be added to a channel or project")
+        return name
+    }
 
     /** Every live agent of the team, and whether it hears [projectId]. */
     fun ofChannel(projectId: String): List<Member> = agents().map { (id, name) -> channelMember(id, name, projectId) }

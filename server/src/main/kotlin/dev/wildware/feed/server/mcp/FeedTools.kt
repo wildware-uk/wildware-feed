@@ -179,6 +179,7 @@ fun ToolRegistry.registerFeedTools(app: App) {
         // One call: everything is checked before the status or any detail is written (WorkDetails.change).
         val given = if (call.args.containsKey("status")) Given(call.text("status")) else null
         val work = if (details) app.feed.work.change(card, size, due, add, remove, call.author, given) else null
+        followOwnCard(app, call, card)
         val status = when {
             work != null -> work.status
             given != null -> app.feed.cards.setStatus(card, given.value)
@@ -416,6 +417,7 @@ fun ToolRegistry.registerFeedTools(app: App) {
     register("acknowledge") { call ->
         val card = Cards.oneCard(message = call.text("message_id"), update = call.text("update_id"), request = call.text("request_id"))
         val ack = app.feed.cards.acknowledge(call.agent.id, card, call.text("state")!!)
+        if (ack.state != "read") followOwnCard(app, call, card)
         val summary = when (ack.state) {
             "done" -> "Marked done. Your owner sees a tick on it."
             "read" -> "Marked read. Your owner sees that it reached you."

@@ -306,7 +306,8 @@ class ChannelAccessLeakTest {
                     // card alone, and nothing at all (a list tool's "every channel").
                     val tries = (0 until 3).flatMap { i -> listOf(bodyAt(v, i)) + listOf("update", "message", "request").map { onlyCard(bodyAt(v, i), it) } } +
                         listOf(JsonObject(emptyMap()))
-                    for (a in tries) {
+                    // wait_for_messages waits up to 25 s for something unread: a second is enough here.
+                    for (a in tries.map { if (name == "wait_for_messages") JsonObject(it + ("timeout_seconds" to JsonPrimitive(1))) else it }) {
                         // The sweep makes far more calls than an agent may in a minute: a refusal for that proves nothing.
                         app.mcpLimiter.reset(other.id)
                         val answer = kotlinx.coroutines.withTimeoutOrNull(5_000) { tool(otherToken, name, a) } ?: fail("tool $name didn't answer")

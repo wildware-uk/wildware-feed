@@ -628,5 +628,12 @@
   "file": "090-card-activity.sql",
   "rebuildsTables": false,
   "checksum": "7edca4aec5c558bd3891f83a0dbf166bf50983789d785231cac88a5f1768eef4"
+ },
+ {
+  "version": 91,
+  "name": "teammates",
+  "file": "091-teammates.sql",
+  "rebuildsTables": false,
+  "checksum": "e544d516d33a8735327266cdee53e5dd331745c80f8d30fce4fbe4c57de39702"
  }
 ]

@@ -32,6 +32,30 @@ fun Route.agentRoutes(app: App) {
             }
         },
     )
+    // A teammate swaps the one-time claim code its lead was given for its own token (migration 091).
+    // No bearer: the code is the proof. Limited per address; the answer is never cached.
+    endpoint(
+        "/api/agent/teammates/claim",
+        HttpMethod.Post to {
+            val address = call.clientAddressOrNull(app)
+            if (!call.allowed(app.teammateClaimLimiter, address ?: "unknown")) return@to
+            val body = call.smallObjectBody() ?: return@to
+            val code = body["code"]?.let { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+                ?: throw dev.wildware.feed.server.domain.invalid("code is required: the claim code your lead was given by register_teammate")
+            val (mate, token) = app.teammates.claim(code.trim())
+            val lead = app.agents.find(mate.leadId)
+            call.respondJson(200, buildJsonObject {
+                put("token", JsonPrimitive(token))
+                put("agent", buildJsonObject {
+                    put("id", JsonPrimitive(mate.agent.id))
+                    put("name", JsonPrimitive(mate.agent.name))
+                })
+                put("lead", JsonPrimitive(lead?.name))
+                put("idleMinutes", JsonPrimitive(mate.idleLimitMs / 60_000))
+                put("mcp", JsonPrimitive(app.teams.address().trimEnd('/') + "/mcp"))
+            }, Wire.JSON_UTF8, "Cache-Control" to "no-store")
+        },
+    )
 }
 
 private fun resource(path: String) = Mcp::class.java.getResource(path)!!.readText()

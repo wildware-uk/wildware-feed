@@ -47,7 +47,9 @@ fun ToolRegistry.registerMemberTools(app: App) {
                 put("team_role", p.role.wire)
             }
         }
-        val agents = app.agents.list(includeRevoked = false).filter { reads("agent:${it.id}") }.map { a ->
+        val all = app.agents.list(includeRevoked = false)
+        val names = all.associate { it.id to it.name }
+        val agents = all.filter { reads("agent:${it.id}") }.map { a ->
             buildJsonObject {
                 put("kind", "agent")
                 put("id", a.id)
@@ -57,6 +59,8 @@ fun ToolRegistry.registerMemberTools(app: App) {
                 put("description", a.description)
                 put("has_picture", a.avatarMediaId != null)
                 put("online", a.id in live)
+                // A teammate (migration 091) names its lead: @mention the lead for anything beyond its own task.
+                a.parentId?.let { put("teammate_of", names[it]) }
                 if (a.id == me) put("you", true)
             }
         }
