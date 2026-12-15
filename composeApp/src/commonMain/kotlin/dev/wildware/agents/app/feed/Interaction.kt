@@ -1647,11 +1647,12 @@ private data class HeldScope(val filter: FeedFilter, val tag: String?, val slug:
 /**
  * The feed's cards in the order they had when the owner started writing a reply (or a scroll began
  * to hold it). Each card is still its newest self; cards that left go, and cards that weren't there
- * or that a reply moved up wait ([waiting]). New cards below the last held card show at once: an
- * older page loading as the owner scrolls down, whatever holds the order, so it never stalls.
+ * or that a reply moved up wait ([waiting]). New cards below the last held card show at once, and
+ * join the held order: an older page loading as the owner scrolls down, whatever holds the order,
+ * so it never stalls.
  */
-private class HeldOrder(private val order: List<FeedSection>, val scope: HeldScope) {
-    private val ids = order.flatMapTo(HashSet()) { s -> s.items.map { it.id } }
+private class HeldOrder(private var order: List<FeedSection>, val scope: HeldScope) {
+    private val ids: MutableSet<String> = order.flatMapTo(HashSet()) { s -> s.items.map { it.id } }
     private var from: List<FeedSection>? = null
     private var shown: List<FeedSection> = order
     var waiting = 0
@@ -1668,6 +1669,12 @@ private class HeldOrder(private val order: List<FeedSection>, val scope: HeldSco
         // The cards below show, so they don't wait.
         waiting = byId.keys.count { it !in ids } - below.size + movedCards(kept, live)
         shown = withNewBelow(kept, below)
+        // Once shown, they join the held order: a held card dropping below them later (unpinned, or
+        // a waiting question answered) must not hide them again, the card being typed in with them.
+        if (below.isNotEmpty()) {
+            order = withNewBelow(order, below)
+            below.forEach { ids += it.second.id }
+        }
         from = live
         return shown
     }
