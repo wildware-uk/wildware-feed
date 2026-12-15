@@ -80,7 +80,10 @@ class DeriveStallTest {
             val pid = pidOf(pidFile)
             waitFor("the media failed", timeoutMs = 8_000) { db.status(id) == "failed" }
             waitFor("the hung ffprobe is gone") { !alive(pid) }
-            assertTrue(Files.readString(paths.dir(id).resolve("error.txt")).contains("timed out"))
+            // The status is set before error.txt is written, so wait for the file too.
+            val error = paths.dir(id).resolve("error.txt")
+            waitFor("the reason is written") { Files.exists(error) }
+            assertTrue(Files.readString(error).contains("timed out"))
             // Its slot is free: the next upload is derived.
             val next = "01J00000000000000000000F02"
             db.add(paths, next, "file", "application/pdf", "pending")
