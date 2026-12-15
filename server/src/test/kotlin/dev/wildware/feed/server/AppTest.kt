@@ -61,4 +61,20 @@ class AppTest {
             assertEquals(200, status("right", "192.0.2.7"), "a phone on the network keeps its own")
         }
     }
+
+    @Test
+    fun `a background job that throws an Error keeps running`() {
+        App(config, Database.memory()).use { app ->
+            val runs = java.util.concurrent.atomic.AtomicInteger()
+            app.every(10, "test job") {
+                runs.incrementAndGet()
+                throw StackOverflowError("thrown by the test")
+            }
+            val deadline = System.currentTimeMillis() + 5_000
+            while (runs.get() < 3) {
+                kotlin.test.assertTrue(System.currentTimeMillis() < deadline, "the job ran ${runs.get()} times, then stopped")
+                Thread.sleep(10)
+            }
+        }
+    }
 }

@@ -1,5 +1,6 @@
 package dev.wildware.feed.server.media
 
+import dev.wildware.feed.server.Telemetry
 import dev.wildware.feed.server.db.Database
 import dev.wildware.feed.server.db.Tenant
 import dev.wildware.feed.server.db.Ulid
@@ -71,30 +72,65 @@ class FfmpegTools(
         return if (parsed.isFinite() && parsed >= 0) Math.round(parsed * 1000) else null
     }
 
-    /** stdout and stderr; a failure is `<binary> failed: <last 4 stderr lines>`. */
+    /**
+     * stdout and stderr; a failure is `<binary> failed: <last 4 stderr lines>`. Stops at [timeoutMs],
+     * at the end of the running [DeriveJob]'s time, or when that job is stopped; the process is killed
+     * whichever way this ends (an interrupt too), so no ffmpeg outlives its job.
+     */
     private fun run(binary: String, args: List<String>, timeoutMs: Long): Pair<String, String> {
+        val job = DeriveJob.current.get()
+        job?.check(binary)
         val process = try {
             ProcessBuilder(listOf(binary) + args).redirectInput(ProcessBuilder.Redirect.from(java.io.File("/dev/null").takeIf { it.exists() } ?: java.io.File("NUL"))).start()
         } catch (e: java.io.IOException) {
             throw IllegalStateException("$binary failed: ${e.message ?: "not found"} (is it installed?)")
         }
-        val stdout = java.util.concurrent.CompletableFuture.supplyAsync { process.inputStream.readAllBytes().toString(Charsets.UTF_8) }
-        val stderr = java.util.concurrent.CompletableFuture.supplyAsync { process.errorStream.readAllBytes().toString(Charsets.UTF_8) }
-        if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
-            process.destroyForcibly()
-            throw IllegalStateException("$binary failed: timed out after $timeoutMs ms")
+        try {
+            // Read on threads of their own: on the shared pool they could wait behind other work while
+            // the process blocks on a full pipe.
+            val stdout = Drain(process.inputStream, "$binary-out")
+            val stderr = Drain(process.errorStream, "$binary-err")
+            val limit = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+            while (!process.waitFor(WAIT_SLICE_MS, TimeUnit.MILLISECONDS)) {
+                job?.check(binary)
+                if (System.nanoTime() >= limit) throw IllegalStateException("$binary failed: timed out after $timeoutMs ms")
+            }
+            val err = stderr.text()
+            if (process.exitValue() != 0) {
+                val tail = err.trim().split('\n').takeLast(4).joinToString("; ").trim()
+                throw IllegalStateException("$binary failed: ${tail.ifEmpty { "Command failed: $binary ${args.joinToString(" ")}" }}")
+            }
+            return stdout.text() to err
+        } finally {
+            if (process.isAlive) {
+                process.descendants().forEach { it.destroyForcibly() }
+                process.destroyForcibly()
+            }
         }
-        val err = stderr.get()
-        if (process.exitValue() != 0) {
-            val tail = err.trim().split('\n').takeLast(4).joinToString("; ").trim()
-            throw IllegalStateException("$binary failed: ${tail.ifEmpty { "Command failed: $binary ${args.joinToString(" ")}" }}")
+    }
+
+    /** Reads a stream to its end on a daemon thread of its own. */
+    private class Drain(stream: java.io.InputStream, name: String) {
+        @Volatile private var bytes: ByteArray = ByteArray(0)
+        private val thread = Thread({ bytes = runCatching { stream.use { it.readAllBytes() } }.getOrDefault(ByteArray(0)) }, name).apply {
+            isDaemon = true
+            start()
         }
-        return stdout.get() to err
+
+        /** What was read; the process has ended, so the stream ends soon (unless a child it left holds it open). */
+        fun text(): String {
+            thread.join(DRAIN_WAIT_MS)
+            return bytes.toString(Charsets.UTF_8)
+        }
     }
 
     companion object {
         const val PROBE_TIMEOUT_MS = 30_000L
         const val FFMPEG_TIMEOUT_MS = 15 * 60_000L
+
+        /** How often a running ffmpeg's job is checked for being stopped or out of time. */
+        const val WAIT_SLICE_MS = 200L
+        private const val DRAIN_WAIT_MS = 10_000L
 
         fun posterSeconds(durationMs: Long?): Double =
             if (durationMs == null || durationMs > 1200) 1.0 else maxOf(0.0, Math.round(durationMs / 2000.0 * 1000) / 1000.0)
@@ -111,6 +147,36 @@ class FfmpegTools(
 
         /** JS `String(n)` for a seek time. */
         fun js(n: Double): String = if (n == Math.floor(n)) n.toLong().toString() else n.toString()
+    }
+}
+
+/**
+ * One derive running on a worker: its time limit, and a switch that stops it. Every ffmpeg and
+ * ffprobe it runs checks both ([FfmpegTools]), and is killed when either trips.
+ */
+class DeriveJob(val id: String, val kind: String, val limitMs: Long) {
+    val startedNanos: Long = System.nanoTime()
+    private val deadline = startedNanos + TimeUnit.MILLISECONDS.toNanos(limitMs)
+
+    @Volatile var stopped = false
+        private set
+
+    fun stop() { stopped = true }
+
+    fun runningMs(): Long = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
+
+    /** Throws [Stopped] once stopped, or a time-out failure once past the limit. */
+    fun check(binary: String) {
+        if (stopped) throw Stopped()
+        if (System.nanoTime() >= deadline) throw IllegalStateException("$binary failed: timed out: the derive ran past its limit of ${limitMs / 1000} s")
+    }
+
+    /** The job was stopped to make way for an upload: not a failure. */
+    class Stopped : IllegalStateException("stopped to let an upload go first")
+
+    companion object {
+        /** The job the current worker thread is running, if any. */
+        val current = ThreadLocal<DeriveJob?>()
     }
 }
 
@@ -143,6 +209,8 @@ class Derive(
      * a sound is measured from the link. Keeps a multi-GB video from swamping a small dyno.
      */
     private val largeBytes: Long = LARGE_BYTES,
+    /** The most one derive (every ffmpeg it runs) may take; past it the job is killed and fails. */
+    private val jobTimeoutMs: Long = JOB_TIMEOUT_MS,
 ) {
     private class Produced(val kind: String, val width: Int?, val height: Int?, val name: String, val bytes: Long)
     private class Measured(val files: List<Produced>, val width: Int?, val height: Int?, val durationMs: Long?)
@@ -156,6 +224,12 @@ class Derive(
 
     /** How many jobs are queued or running, every team's: playback copies wait for none. */
     private val running = java.util.concurrent.atomic.AtomicInteger()
+
+    /** The jobs running on a worker now, by media id. */
+    private val active = ConcurrentHashMap<String, DeriveJob>()
+
+    /** When a slow job was last reported ([watch]). */
+    private val lastWarned = java.util.concurrent.atomic.AtomicLong()
 
     /**
      * When this server started. A playback copy tried before then and still missing was cut off by a
@@ -173,16 +247,20 @@ class Derive(
     fun tick() {
         val team = Tenant.id
         val count = inFlight.computeIfAbsent(team) { java.util.concurrent.atomic.AtomicInteger() }
-        val room = perTeam - count.get()
-        if (room <= 0) return
+        watch()
         // The ones already queued come first in the list, so ask for enough to get past them.
         val ids = db.query(
             "SELECT id FROM media WHERE team_id = :team AND status IN ('pending') AND sha256 <> '' ORDER BY seq LIMIT ?", minOf(BATCH, perTeam),
         ) { it.getString(1) }
+        // An upload not being derived yet waits for a worker: a playback copy (any team's) gives way to
+        // it. A copy of a long video can hold the only worker for many minutes (15 Dec 2026).
+        if (ids.any { !active.containsKey(it) }) stopPlaybackCopies()
+        val room = perTeam - count.get()
+        if (room <= 0) return
         var added = 0
         for (id in ids) {
             if (added >= room) break
-            if (!queue(team, id, count) { process(id) }) continue
+            if (!queue(team, id, count, "upload") { process(id) }) continue
             added++
         }
         // Playback copies come last: one at a time, only while no upload anywhere is waiting. A team
@@ -191,22 +269,56 @@ class Derive(
             playbackIdleUntil.remove(team)
         } else if (running.get() == 0 && clock() >= (playbackIdleUntil[team] ?: 0L)) {
             val id = nextPlayback()
-            if (id == null) playbackIdleUntil[team] = clock() + PLAYBACK_IDLE_MS else queue(team, id, count) { playback(id) }
+            if (id == null) playbackIdleUntil[team] = clock() + PLAYBACK_IDLE_MS else queue(team, id, count, PLAYBACK) { playback(id) }
         }
     }
 
-    /** Runs [job] for [team] on the pool, unless [id] is queued already. */
-    private fun queue(team: String, id: String, count: java.util.concurrent.atomic.AtomicInteger, job: () -> Unit): Boolean {
+    private fun stopPlaybackCopies() {
+        for (job in active.values) {
+            if (job.kind == PLAYBACK && !job.stopped) {
+                System.err.println("derive: stopping the playback copy of ${job.id} after ${job.runningMs() / 1000} s, an upload is waiting")
+                job.stop()
+            }
+        }
+    }
+
+    /**
+     * Says when a job has run [SLOW_MS] or more, at most once a [SLOW_MS]: a stuck worker shows in
+     * the logs (and as a `derive.slow` event) rather than only as uploads that never get ready.
+     */
+    private fun watch() {
+        val now = System.nanoTime()
+        val last = lastWarned.get()
+        if (last != 0L && now - last < TimeUnit.MILLISECONDS.toNanos(SLOW_MS)) return
+        val slow = active.values.filter { it.runningMs() >= SLOW_MS }
+        if (slow.isEmpty() || !lastWarned.compareAndSet(last, now)) return
+        val waiting = maxOf(0, running.get() - active.size)
+        for (job in slow) {
+            System.err.println("derive: ${job.id} (${job.kind}) has run ${job.runningMs() / 60_000} min; $waiting waiting for a worker")
+            Telemetry.event(Telemetry.Level.WARN, "derive.slow", "job" to job.kind, "duration_ms" to job.runningMs())
+        }
+    }
+
+    /** Runs [job] for [team] on the pool, unless [id] is queued already; it is stopped at [jobTimeoutMs]. */
+    private fun queue(team: String, id: String, count: java.util.concurrent.atomic.AtomicInteger, kind: String, job: () -> Unit): Boolean {
         if (!queued.add(id)) return false
         running.incrementAndGet()
         onQueued?.invoke(team, count.incrementAndGet())
         pool.execute {
+            val handle = DeriveJob(id, kind, jobTimeoutMs)
+            active[id] = handle
+            DeriveJob.current.set(handle)
             try {
                 // The worker thread works for the team that queued it.
                 Tenant.with(team) { job() }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Throwable: an Error must not leave the media pending, retried for ever.
                 System.err.println("derive $id failed: $e")
             } finally {
+                DeriveJob.current.remove()
+                active.remove(id)
+                val ms = handle.runningMs()
+                if (ms >= LOGGED_MS) System.err.println("derive: $id ($kind) took ${ms / 1000} s")
                 queued.remove(id)
                 count.decrementAndGet()
                 running.decrementAndGet()
@@ -248,7 +360,11 @@ class Derive(
         val older = db.query("SELECT path FROM derivatives WHERE team_id = :team AND media_id = ? AND kind = 'mp4'", id) { it.getString(1) }
         val made = try {
             withFiles(media) { source, work -> Measured(listOf(playbackCopy(source, work)), null, null, null) }
-        } catch (e: Exception) {
+        } catch (e: DeriveJob.Stopped) {
+            // It gave way to an upload: tried again when the workers are free.
+            db.update("UPDATE media SET playback_tried_at = NULL WHERE team_id = :team AND id = ?", id)
+            return
+        } catch (e: Throwable) {
             System.err.println("playback copy $id failed: ${reason(e)}")
             return
         }
@@ -289,7 +405,7 @@ class Derive(
                     else -> image(media)
                 }
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             return fail(id, reason(e))
         }
         for (f in measured.files) {
@@ -331,7 +447,7 @@ class Derive(
                 Measured(listOf(Produced("thumb", AVATAR_SIZE, AVATAR_SIZE, name, Files.size(target))), null, null, null)
             }
         }.getOrElse {
-            System.err.println("avatar $id failed: ${reason(it as? Exception ?: RuntimeException(it))}")
+            System.err.println("avatar $id failed: ${reason(it)}")
             return false
         }
         for (f in made.files) {
@@ -361,6 +477,7 @@ class Derive(
     private fun failureKey(id: String) = paths.relative(id, "error.txt")
 
     private fun fail(id: String, reason: String) {
+        System.err.println("derive $id failed: $reason")
         db.update("UPDATE media SET status = 'failed' WHERE team_id = :team AND id = ?", id)
         runCatching { paths.store.writeText(failureKey(id), "${Wire.isoOf(clock())} $reason\n") }
     }
@@ -385,7 +502,7 @@ class Derive(
         }
     }
 
-    private fun reason(e: Exception): String {
+    private fun reason(e: Throwable): String {
         val flat = (e.message ?: e.javaClass.simpleName).replace(Regex("\\s+"), " ").trim()
         return flat.ifEmpty { "unknown failure" }.take(500)
     }
@@ -559,6 +676,18 @@ class Derive(
         const val MAX_PIXELS = 50_000_000L
         private val CONTENT_TYPES = mapOf("webp" to "image/webp", "jpg" to "image/jpeg", "mp4" to "video/mp4")
         const val WORKER_INTERVAL_MS = 1000L
+
+        /** [queue]'s job kinds: a pending upload, or a background playback copy. */
+        private const val PLAYBACK = "playback"
+
+        /** The most one derive may take, every ffmpeg in it together. */
+        const val JOB_TIMEOUT_MS = 20 * 60_000L
+
+        /** A job running this long is reported as slow ([watch]). */
+        const val SLOW_MS = 5 * 60_000L
+
+        /** A job that took this long is logged when it ends. */
+        private const val LOGGED_MS = 10_000L
 
         /** Most of one team's media queued in one tick. */
         const val BATCH = 50

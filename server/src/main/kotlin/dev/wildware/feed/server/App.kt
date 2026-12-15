@@ -266,12 +266,13 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
         Thread(r, "feed-jobs").apply { isDaemon = true }
     }
 
-    /** Run [block] every [periodMs], first after one period; a failure is logged and the job carries on. */
+    /** Run [block] every [periodMs], first after one period; any failure, an Error too, is logged and the job carries on. */
     fun every(periodMs: Long, name: String = "job", block: () -> Unit) {
         scheduler.scheduleAtFixedRate({
+            // Throwable, not Exception: an Error that escaped would stop this job for good, silently.
             try {
                 block()
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 System.err.println("$name failed: $e")
                 Telemetry.event(Telemetry.Level.ERROR, "job.failed", "job" to name, "error.type" to Telemetry.errorType(e))
             }
@@ -289,7 +290,7 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
         for (team in teamIds()) {
             try {
                 dev.wildware.feed.server.db.Tenant.with(team, block)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 System.err.println("$name failed for a team: $e")
                 Telemetry.event(Telemetry.Level.ERROR, "job.failed", "job" to name, "error.type" to Telemetry.errorType(e))
             }
