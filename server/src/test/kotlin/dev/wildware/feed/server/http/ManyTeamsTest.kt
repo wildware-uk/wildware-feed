@@ -165,6 +165,22 @@ class ManyTeamsTest {
         assertTrue(app.teams.find(team.s("id"))!!.open)
     }
 
+    @Test
+    fun `a teammate's claim code works only at its own team's address`() = withApp { app ->
+        val (teamId, _) = annSignedIn()
+        val code = Tenant.with(teamId) {
+            val (lead, _) = app.agents.mint("astra")
+            app.teammates.register(lead, "helper", null, null, null).claimCode
+        }
+        val body = """{"code":"$code"}"""
+        val elsewhere = send("agents.example.com", "POST", "/api/agent/teammates/claim", body)
+        assertEquals(404, elsewhere.status.value, elsewhere.bodyAsText())
+        assertEquals("invalid_claim", elsewhere.obj().s("error"))
+        val home = send("acme.feed.test", "POST", "/api/agent/teammates/claim", body)
+        assertEquals(200, home.status.value, home.bodyAsText())
+        assertEquals("helper", home.obj().o("agent").s("name"))
+    }
+
     /** Make acme, set Ann's password through her link, sign her in; her key. */
     private suspend fun ApplicationTestBuilder.annSignedIn(): Pair<String, String> {
         val made = admin("POST", "/admin/teams", acme, "Idempotency-Key" to "create-tm_1").obj()

@@ -3700,10 +3700,13 @@ teammates, Codex sub-agents) as members of their own, called teammates (migratio
 
 - `register_teammate {name, about?, channels?, idle_minutes?}` makes an `agents` row with
   `parent_agent_id` = the lead. It returns a one-time `claim_code` (good for 10 minutes), never a
-  token. Again with a live teammate's name: a new claim code for it.
+  token. Again with a live teammate's name: a new claim code for it, and its old token stops at once
+  (one whose idle time already ran out is revoked and a new teammate takes the name). A unique index
+  on live teammates' names (`agents_teammate_name`) lets only one of two registers at once in.
 - `POST /api/agent/teammates/claim {code}` (no bearer, 30 a 10 minutes per address,
   `Cache-Control: no-store`) swaps the code for the teammate's token, once. Every refusal is
-  `404 invalid_claim`. Codes and tokens are stored only as HMAC hashes.
+  `404 invalid_claim`, as is a code from another team. Codes and tokens are stored only as HMAC
+  hashes. A teammate whose claim code is still waiting is not idle.
 - `release_teammate {name?}`: the lead, or the teammate itself (no name), ends the token.
   `list_teammates {}`: the lead's live ones. A lead has at most 10.
 - The token dies when released, after `idle_minutes` (5 to 1440, default 120) unused, or when the
@@ -3716,9 +3719,13 @@ teammates, Codex sub-agents) as members of their own, called teammates (migratio
   `subscribe` takes only a thread. It follows a card's thread when it acknowledges it (thinking
   or done) or sets its work status, plus the usual: threads it posts in and @mentions.
 - Refused for a teammate (`not_for_teammates`, 403): `register_teammate`, `list_teammates`,
-  `start_pairing`, `await_pairing`, `create_project`, `set_project_theme`, `share_secret`,
-  `request_secret_access`.
+  `start_pairing`, `await_pairing`, `create_project`, `set_project_theme`, and every secrets tool:
+  `share_secret`, `request_secret_access`, `secret_url`, `list_secrets`, `create_secret_upload`,
+  `request_secret`. The same through `call_tool`.
 - `list_members` shows `teammate_of`; `/api/agents` shows `leadId`.
 - `wait_for_messages {timeout_seconds?, brief?, only_mine?}`: waits up to 25 s for something
-  unread, then answers as `get_messages`; otherwise `{messages: [], timed_out: true}`. For any
-  agent with no channel bridge.
+  unread, or for one of the caller's own requests to settle (`request.answered`). Unread messages:
+  answers as `get_messages` (with a hint naming any settled requests). Only settled requests:
+  `{messages: [], answers: [{request_id, state}], timed_out: false}`; read each with
+  `get_messages({request_id})`. Otherwise `{messages: [], answers: [], timed_out: true}`. For any agent with
+  no channel bridge. Read-only, so a suspended team may still use it.

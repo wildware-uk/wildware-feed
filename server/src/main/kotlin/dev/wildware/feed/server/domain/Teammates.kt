@@ -61,13 +61,17 @@ class Teammates(private val db: Database, private val agents: Agents, private va
         ) { it.getString(1) to it.getString(2) }
         if (sameName != null) {
             if (sameName.second != lead.id) throw DomainError("name_taken", "an agent is already called \"$clean\"; choose another name", 409)
-            // The same lead again: a fresh claim code for the same teammate, with what it now says about it.
-            db.update(
-                "UPDATE agents SET claim_hash = ?, claim_expires_at = ?, idle_limit_ms = ?, teammate_channels = ?, profile_description = ?, " +
-                    "last_seen_at = ? WHERE team_id = :team AND id = ?",
-                hash(code), claimExpires, idle, channelsJson, description, now, sameName.first,
-            )
-            return Registered(find(sameName.first)!!, false, code, claimExpires)
+            val existing = agents.find(sameName.first)!!
+            // Its time already ran out: it is revoked now, and a fresh teammate takes the name (below).
+            // Otherwise the same teammate gets a fresh claim code, and its old token stops at once.
+            if (!expireIfDue(existing)) {
+                db.update(
+                    "UPDATE agents SET token_hash = ?, claim_hash = ?, claim_expires_at = ?, idle_limit_ms = ?, teammate_channels = ?, profile_description = ? " +
+                        "WHERE team_id = :team AND id = ? AND revoked_at IS NULL",
+                    hash(Tokens.random()), hash(code), claimExpires, idle, channelsJson, description, sameName.first,
+                )
+                return Registered(find(sameName.first)!!, false, code, claimExpires)
+            }
         }
         MemberGroups.refuseTaken(db, clean)
         if (live(lead.id).size >= MAX_PER_LEAD) {
@@ -76,11 +80,19 @@ class Teammates(private val db: Database, private val agents: Agents, private va
         val createdBy = db.one("SELECT created_by FROM agents WHERE team_id = :team AND id = ?", lead.id) { it.getString(1) }
         val id = Ulid.next(now)
         // A hash of a token nobody holds: nothing signs in as the teammate until its code is claimed.
-        db.update(
-            "INSERT INTO agents (team_id, id, name, token_hash, created_at, created_by, parent_agent_id, idle_limit_ms, teammate_channels, " +
-                "claim_hash, claim_expires_at, profile_role, profile_description) VALUES (:team, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            id, clean, hash(Tokens.random()), now, createdBy, lead.id, idle, channelsJson, hash(code), claimExpires, role, description,
-        )
+        try {
+            db.update(
+                "INSERT INTO agents (team_id, id, name, token_hash, created_at, created_by, parent_agent_id, idle_limit_ms, teammate_channels, " +
+                    "claim_hash, claim_expires_at, profile_role, profile_description) VALUES (:team, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                id, clean, hash(Tokens.random()), now, createdBy, lead.id, idle, channelsJson, hash(code), claimExpires, role, description,
+            )
+        } catch (e: java.sql.SQLException) {
+            // Two registers of one name at once: the unique index (migration 091) lets only one in.
+            if (db.one("SELECT 1 FROM agents WHERE team_id = :team AND revoked_at IS NULL AND parent_agent_id IS NOT NULL AND lower(name) = lower(?)", clean) { true } == true) {
+                throw DomainError("name_taken", "a teammate called \"$clean\" was registered a moment ago; register again for a fresh claim code", 409)
+            }
+            throw e
+        }
         val teammate = find(id)!!
         agents.onCreated(teammate.agent)
         return Registered(teammate, true, code, claimExpires)
@@ -143,7 +155,11 @@ class Teammates(private val db: Database, private val agents: Agents, private va
         val leadLive = db.one("SELECT 1 FROM agents WHERE team_id = :team AND id = ? AND revoked_at IS NULL", leadId) { true } == true
         if (!leadLive) return "its lead was removed"
         val idle = agent.idleLimitMs ?: (DEFAULT_IDLE_MINUTES * 60_000L)
-        if (clock() - (agent.lastSeenAt ?: agent.createdAt) > idle) return "it was idle for longer than ${idle / 60_000} minutes"
+        val now = clock()
+        // A claim code still waiting to be swapped keeps it alive: its idle time starts at the claim.
+        val claimPending = db.one("SELECT claim_expires_at FROM agents WHERE team_id = :team AND id = ?", agent.id) { it.longOrNull("claim_expires_at") }
+        if (claimPending != null && claimPending > now) return null
+        if (now - (agent.lastSeenAt ?: agent.createdAt) > idle) return "it was idle for longer than ${idle / 60_000} minutes"
         return null
     }
 
@@ -174,13 +190,14 @@ class Teammates(private val db: Database, private val agents: Agents, private va
         const val SWEEP_INTERVAL_MS = 60_000L
 
         /**
-         * What a teammate may not do: bring in more agents, make or restyle channels, hand out or
-         * ask for access to secrets, or list its lead's teammates. `subscribe` it may use for a
-         * thread only ([Subscriptions]); `release_teammate` only on itself.
+         * What a teammate may not do: bring in more agents, make or restyle channels, touch secrets
+         * in any way (list, fetch, hand over, ask for one or for access), or list its lead's
+         * teammates. `subscribe` it may use for a thread only ([Subscriptions]); `release_teammate`
+         * only on itself.
          */
         val DENIED = setOf(
             "register_teammate", "list_teammates", "start_pairing", "await_pairing", "create_project", "set_project_theme",
-            "share_secret", "request_secret_access",
+            "share_secret", "request_secret_access", "secret_url", "list_secrets", "create_secret_upload", "request_secret",
         )
 
         fun refused(tool: String) = DomainError(

@@ -12,6 +12,12 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -22,6 +28,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -235,5 +242,122 @@ class TeammatesTest {
         assertFalse("secret-stuff" in seen, seen)
         val (_, bad) = call(leadToken, "register_teammate", buildJsonObject { put("name", "x"); put("channels", JsonArray(listOf(JsonPrimitive("nope")))) })
         assertEquals("not_found", bad.errorCode())
+    }
+
+    /** Arguments that pass each refused tool's schema, so the refusal is what answers. */
+    private val refusedArgs: Map<String, JsonObject> = mapOf(
+        "register_teammate" to buildJsonObject { put("name", "more") },
+        "list_teammates" to JsonObject(emptyMap()),
+        "start_pairing" to buildJsonObject { put("name", "more") },
+        "await_pairing" to buildJsonObject { put("pairing_id", "x"); put("poll_secret", "y") },
+        "create_project" to buildJsonObject { put("name", "x") },
+        "set_project_theme" to JsonObject(emptyMap()),
+        "share_secret" to buildJsonObject { put("name", "x"); put("agent", "astra") },
+        "request_secret_access" to buildJsonObject { put("name", "x"); put("reason", "y") },
+        "secret_url" to buildJsonObject { put("name", "STRIPE_KEY") },
+        "list_secrets" to JsonObject(emptyMap()),
+        "create_secret_upload" to buildJsonObject { put("name", "x") },
+        "request_secret" to buildJsonObject { put("question", "The key?") },
+    )
+
+    @Test
+    fun `a teammate gets no secrets and none of its lead's tools, directly or through call_tool`() = withApp { app, _ ->
+        val (_, leadToken) = app.agents.mint("astra")
+        val token = teammate(leadToken, "helper")
+        assertEquals(dev.wildware.feed.server.domain.Teammates.DENIED, refusedArgs.keys, "every refused tool is tested")
+        for (tool in listOf("secret_url", "list_secrets", "create_secret_upload", "request_secret")) {
+            assertTrue(tool in dev.wildware.feed.server.domain.Teammates.DENIED, tool)
+        }
+        for ((tool, args) in refusedArgs) {
+            assertEquals("not_for_teammates", call(token, tool, args).second.errorCode(), tool)
+            val via = call(token, "call_tool", buildJsonObject { put("name", tool); put("arguments", args) }).second
+            assertEquals("not_for_teammates", via.errorCode(), "$tool through call_tool: $via")
+        }
+        // The lead itself still has them.
+        assertFalse(call(leadToken, "list_secrets").second.errorCode() == "not_for_teammates")
+    }
+
+    @Test
+    fun `of two claims of one code at once, only one wins`() = withApp { app, _ ->
+        val (_, leadToken) = app.agents.mint("astra")
+        val (_, reg) = call(leadToken, "register_teammate", buildJsonObject { put("name", "racer") })
+        val code = reg.data()["claim_code"]!!.jsonPrimitive.content
+        val statuses = coroutineScope { (1..6).map { async(Dispatchers.Default) { claim(code).status.value } }.awaitAll() }
+        assertEquals(1, statuses.count { it == 200 }, "$statuses")
+        assertEquals(5, statuses.count { it == 404 }, "$statuses")
+        // And at the domain level, straight at the database, from threads at once.
+        val (_, reg2) = call(leadToken, "register_teammate", buildJsonObject { put("name", "racer-2") })
+        val code2 = reg2.data()["claim_code"]!!.jsonPrimitive.content
+        val start = java.util.concurrent.CountDownLatch(1)
+        val wins = java.util.concurrent.atomic.AtomicInteger()
+        val threads = (1..6).map {
+            Thread {
+                start.await()
+                if (runCatching { app.teammates.claim(code2) }.isSuccess) wins.incrementAndGet()
+            }.also { it.start() }
+        }
+        start.countDown()
+        threads.forEach { it.join() }
+        assertEquals(1, wins.get())
+    }
+
+    @Test
+    fun `registering a live name again ends its old token at once, and an idle one is not revived`() = withApp { app, _ ->
+        val (lead, leadToken) = app.agents.mint("astra")
+        val old = teammate(leadToken, "mate", { JsonObject(this + ("idle_minutes" to JsonPrimitive(5))) })
+        val firstId = app.teammates.live(lead.id).single().agent.id
+        val (_, again) = call(leadToken, "register_teammate", buildJsonObject { put("name", "mate"); put("idle_minutes", 5) })
+        assertEquals("false", again.data()["created"]!!.jsonPrimitive.content)
+        assertEquals(401, call(old, "list_members").first, "the old token stops before the new code is even claimed")
+        // While its new code waits to be claimed it is not idle, even past its limit.
+        now += 6 * 60_000L
+        app.teammates.sweep()
+        val fresh = claim(again.data()["claim_code"]!!.jsonPrimitive.content)
+        assertEquals(200, fresh.status.value)
+        val token = Wire.json.parseToJsonElement(fresh.bodyAsText()).jsonObject["token"]!!.jsonPrimitive.content
+        assertEquals(200, call(token, "list_members").first)
+
+        // Idle past its limit (not yet swept): registering the name again makes a new teammate.
+        now += 6 * 60_000L
+        val (_, revived) = call(leadToken, "register_teammate", buildJsonObject { put("name", "mate") })
+        assertEquals("true", revived.data()["created"]!!.jsonPrimitive.content, "$revived")
+        assertEquals(401, call(token, "list_members").first)
+        assertNotEquals(firstId, app.teammates.live(lead.id).single().agent.id)
+    }
+
+    @Test
+    fun `the database lets in only one live teammate per name`() = withApp { app, _ ->
+        val (lead, leadToken) = app.agents.mint("astra")
+        teammate(leadToken, "twin")
+        assertFailsWith<java.sql.SQLException> {
+            app.db.update(
+                "INSERT INTO agents (team_id, id, name, token_hash, created_at, parent_agent_id) VALUES (:team, ?, ?, ?, ?, ?)",
+                "01TWINTWINTWINTWINTWINTWIN", "TWIN", "h", now, lead.id,
+            )
+        }
+    }
+
+    @Test
+    fun `wait_for_messages wakes when one of its own requests is answered`() = withApp { app, _ ->
+        val (_, leadToken) = app.agents.mint("astra")
+        val (_, ownerToken) = app.agents.mint("planner")
+        call(ownerToken, "create_project", buildJsonObject { put("name", "work") })
+        val mate = teammate(leadToken, "asker")
+        val (_, asked) = call(mate, "request_input", buildJsonObject { put("kind", "confirm"); put("question", "Ship it?"); put("channel", "work") })
+        assertFalse(asked.isError(), "$asked")
+        val requestId = asked.data()["request_id"]!!.jsonPrimitive.content
+        call(mate, "get_messages")
+
+        val result = coroutineScope {
+            launch(Dispatchers.Default) {
+                delay(500)
+                app.requests.answer(requestId, JsonPrimitive(true))
+            }
+            call(mate, "wait_for_messages", buildJsonObject { put("timeout_seconds", 20) }).second
+        }
+        val text = result["result"]!!.jsonObject["content"]!!.jsonArray.first().jsonObject["text"]!!.jsonPrimitive.content
+        assertTrue(requestId in text, text)
+        assertTrue("get_messages({request_id})" in text, text)
+        assertFalse("\"timed_out\": true" in text, text)
     }
 }

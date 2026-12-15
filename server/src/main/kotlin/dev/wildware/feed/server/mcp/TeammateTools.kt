@@ -18,6 +18,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /**
@@ -44,7 +46,8 @@ fun ToolRegistry.registerTeammateTools(app: App) {
         val summary = buildString {
             append(if (made.created) "Registered teammate $name." else "$name is already your teammate: here is a new claim code (its old token stops once this is claimed).")
             append(" Hand the claim code to that helper and nobody else, and never post it: it is good once, for ${Teammates.CLAIM_MS / 60_000} minutes. ")
-            append("The helper swaps it for its own token: `node <plugin>/feed.mjs mate claim` with the code, or POST $address/api/agent/teammates/claim {\"code\": \"…\"}. ")
+            append("Swap it for the helper's token at once, straight into a file only you can read: `node <plugin>/bin/feed.mjs mate claim $name <code>` ")
+            append("(then brief the helper with the file's path), or POST $address/api/agent/teammates/claim {\"code\": \"…\"}. ")
             append("It then calls tools at $address/mcp with that token, follows only its own threads, and its token dies after ")
             append("${made.teammate.idleLimitMs / 60_000} idle minutes or when you release_teammate it.")
         }
@@ -81,14 +84,24 @@ fun ToolRegistry.registerTeammateTools(app: App) {
         val me = call.agent.id
         val author = "agent:$me"
         // Listen first, then look: a message landing between the two still wakes the wait.
-        // The listener only signals (it runs under the bus lock); the counting happens here.
+        // The listener only signals and notes answers (it runs under the bus lock); the counting happens here.
         val signal = Channel<Unit>(Channel.CONFLATED)
+        val answered = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String>>()
         val stop = app.bus.subscribe { e ->
-            if (e.type == "message.created" && (e.payload["author"] as? JsonPrimitive)?.content != author) signal.trySend(Unit)
+            when (e.type) {
+                "message.created" -> if ((e.payload["author"] as? JsonPrimitive)?.content != author) signal.trySend(Unit)
+                // An answer to one of this agent's own request_input calls (or its timeout or withdrawal).
+                "request.answered" -> if ((e.payload["agentId"] as? JsonPrimitive)?.content == me) {
+                    val id = (e.payload["requestId"] as? JsonPrimitive)?.content
+                    val state = (e.payload["state"] as? JsonPrimitive)?.content
+                    if (id != null && state != null) answered.add(id to state)
+                    signal.trySend(Unit)
+                }
+            }
         }
         val waited = try {
             withTimeoutOrNull(seconds * 1000L) {
-                while (app.work.countWork(me).unreadMessages == 0) signal.receive()
+                while (answered.isEmpty() && app.work.countWork(me).unreadMessages == 0) signal.receive()
                 true
             } ?: false
         } finally {
@@ -97,8 +110,22 @@ fun ToolRegistry.registerTeammateTools(app: App) {
         if (!waited) {
             return@register ToolResult.ok("Nothing new in $seconds s. Call wait_for_messages again to keep listening.", buildJsonObject {
                 put("messages", JsonArray(emptyList()))
+                put("answers", JsonArray(emptyList()))
                 put("timed_out", true)
             })
+        }
+        val answers = JsonArray(answered.distinctBy { it.first }.map { (id, state) ->
+            buildJsonObject { put("request_id", id); put("state", state) }
+        })
+        if (app.work.countWork(me).unreadMessages == 0) {
+            return@register ToolResult.ok(
+                "${answers.size} of your requests settled. Read each answer with get_messages({request_id}).",
+                buildJsonObject {
+                    put("messages", JsonArray(emptyList()))
+                    put("answers", answers)
+                    put("timed_out", false)
+                },
+            )
         }
         val read = buildJsonObject {
             put("name", "get_messages")
@@ -107,7 +134,9 @@ fun ToolRegistry.registerTeammateTools(app: App) {
                 call.args["only_mine"]?.let { put("only_mine", it) }
             })
         }
-        app.tools.call(app, call.agent, read)
+        val messages = app.tools.call(app, call.agent, read)
+        if (answers.isEmpty()) messages
+        else messages.withHint("Also settled: ${answers.joinToString(", ") { it.jsonObject["request_id"]!!.jsonPrimitive.content }}. Read each answer with get_messages({request_id}).")
     }
 }
 

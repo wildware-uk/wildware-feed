@@ -79,7 +79,7 @@ types are the team's, as before. There is no search route.
 A teammate (spec/05 "Teammates") has no grants of its own. Its level anywhere is its lead's,
 capped at Post. When the lead gave it a channel list, every other channel is None for it, and so
 is any content that sits in no channel. A teammate is never a member of a channel or project,
-and is not in the access lists.
+and is not in the access lists. It gets no secrets at all: every secrets tool is refused to it.
 
 ## How it is enforced
 

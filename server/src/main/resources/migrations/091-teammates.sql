@@ -11,3 +11,5 @@ ALTER TABLE agents ADD COLUMN claim_expires_at INTEGER;
 
 CREATE INDEX agents_parent ON agents (team_id, parent_agent_id) WHERE parent_agent_id IS NOT NULL;
 CREATE INDEX agents_claim ON agents (team_id, claim_hash) WHERE claim_hash IS NOT NULL;
+-- One live teammate per name in a team, so two registers of one name at once can't both get in.
+CREATE UNIQUE INDEX agents_teammate_name ON agents (team_id, lower(name)) WHERE parent_agent_id IS NOT NULL AND revoked_at IS NULL;
