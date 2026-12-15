@@ -3,6 +3,7 @@ package dev.wildware.feed.server.mcp
 import dev.wildware.feed.server.App
 import dev.wildware.feed.server.domain.CardRef
 import dev.wildware.feed.server.domain.ChannelAccess
+import dev.wildware.feed.server.domain.Requests
 import dev.wildware.feed.server.domain.Subscriptions
 import dev.wildware.feed.server.domain.Teammates
 import dev.wildware.feed.server.domain.feed
@@ -18,8 +19,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /**
@@ -46,7 +45,8 @@ fun ToolRegistry.registerTeammateTools(app: App) {
         val summary = buildString {
             append(if (made.created) "Registered teammate $name." else "$name is already your teammate: here is a new claim code (its old token stops once this is claimed).")
             append(" Hand the claim code to that helper and nobody else, and never post it: it is good once, for ${Teammates.CLAIM_MS / 60_000} minutes. ")
-            append("Swap it for the helper's token at once, straight into a file only you can read: `node <plugin>/bin/feed.mjs mate claim $name <code>` ")
+            append("Swap it for the helper's token at once, straight into a file only you can read, with the code on stdin so it stays out of ")
+            append("the process list and shell history: `node <plugin>/bin/feed.mjs mate claim $name - --url $address/api/agent/teammates/claim` ")
             append("(then brief the helper with the file's path), or POST $address/api/agent/teammates/claim {\"code\": \"…\"}. ")
             append("It then calls tools at $address/mcp with that token, follows only its own threads, and its token dies after ")
             append("${made.teammate.idleLimitMs / 60_000} idle minutes or when you release_teammate it.")
@@ -83,47 +83,49 @@ fun ToolRegistry.registerTeammateTools(app: App) {
         val seconds = (call.args["timeout_seconds"]?.jsNumber?.toInt() ?: MAX_WAIT_SECONDS).coerceIn(1, MAX_WAIT_SECONDS)
         val me = call.agent.id
         val author = "agent:$me"
-        // Listen first, then look: a message landing between the two still wakes the wait.
-        // The listener only signals and notes answers (it runs under the bus lock); the counting happens here.
+        // Answers settled after this cursor are reported, so one that lands between two waits isn't lost:
+        // the caller passes back the "since" each wait returns. Without one, only answers from now on.
+        val since = call.args.stringOrNull("since")?.let {
+            Requests.SettledCursor.parse(it) ?: throw invalid("since is the \"since\" a previous wait_for_messages returned")
+        } ?: Requests.SettledCursor(app.clock())
+        // Listen first, then look: a message or answer landing between the two still wakes the wait.
+        // The listener only signals (it runs under the bus lock); the looking happens here.
         val signal = Channel<Unit>(Channel.CONFLATED)
-        val answered = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String>>()
         val stop = app.bus.subscribe { e ->
             when (e.type) {
                 "message.created" -> if ((e.payload["author"] as? JsonPrimitive)?.content != author) signal.trySend(Unit)
                 // An answer to one of this agent's own request_input calls (or its timeout or withdrawal).
-                "request.answered" -> if ((e.payload["agentId"] as? JsonPrimitive)?.content == me) {
-                    val id = (e.payload["requestId"] as? JsonPrimitive)?.content
-                    val state = (e.payload["state"] as? JsonPrimitive)?.content
-                    if (id != null && state != null) answered.add(id to state)
-                    signal.trySend(Unit)
-                }
+                "request.answered" -> if ((e.payload["agentId"] as? JsonPrimitive)?.content == me) signal.trySend(Unit)
             }
         }
         val waited = try {
             withTimeoutOrNull(seconds * 1000L) {
-                while (answered.isEmpty() && app.work.countWork(me).unreadMessages == 0) signal.receive()
+                while (app.requests.settledSince(me, since, 1).isEmpty() && app.work.countWork(me).unreadMessages == 0) signal.receive()
                 true
             } ?: false
         } finally {
             stop()
         }
-        if (!waited) {
-            return@register ToolResult.ok("Nothing new in $seconds s. Call wait_for_messages again to keep listening.", buildJsonObject {
+        val settled = app.requests.settledSince(me, since)
+        val next = JsonPrimitive((settled.lastOrNull()?.cursor ?: since).toString())
+        val answers = JsonArray(settled.map { buildJsonObject { put("request_id", it.id); put("state", it.state) } })
+        val again = "Pass since: \"${next.content}\" to your next wait_for_messages."
+        if (!waited && settled.isEmpty()) {
+            return@register ToolResult.ok("Nothing new in $seconds s. Call wait_for_messages again to keep listening. $again", buildJsonObject {
                 put("messages", JsonArray(emptyList()))
-                put("answers", JsonArray(emptyList()))
+                put("answers", answers)
                 put("timed_out", true)
+                put("since", next)
             })
         }
-        val answers = JsonArray(answered.distinctBy { it.first }.map { (id, state) ->
-            buildJsonObject { put("request_id", id); put("state", state) }
-        })
         if (app.work.countWork(me).unreadMessages == 0) {
             return@register ToolResult.ok(
-                "${answers.size} of your requests settled. Read each answer with get_messages({request_id}).",
+                "${answers.size} of your requests settled. Read each answer with get_messages({request_id}). $again",
                 buildJsonObject {
                     put("messages", JsonArray(emptyList()))
                     put("answers", answers)
                     put("timed_out", false)
+                    put("since", next)
                 },
             )
         }
@@ -134,9 +136,9 @@ fun ToolRegistry.registerTeammateTools(app: App) {
                 call.args["only_mine"]?.let { put("only_mine", it) }
             })
         }
-        val messages = app.tools.call(app, call.agent, read)
-        if (answers.isEmpty()) messages
-        else messages.withHint("Also settled: ${answers.joinToString(", ") { it.jsonObject["request_id"]!!.jsonPrimitive.content }}. Read each answer with get_messages({request_id}).")
+        val messages = app.tools.call(app, call.agent, read).withData("answers" to answers, "since" to next)
+        if (settled.isEmpty()) messages.withHint(again)
+        else messages.withHint("Also settled: ${settled.joinToString(", ") { it.id }}. Read each answer with get_messages({request_id}). $again")
     }
 }
 

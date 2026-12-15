@@ -3723,9 +3723,13 @@ teammates, Codex sub-agents) as members of their own, called teammates (migratio
   `share_secret`, `request_secret_access`, `secret_url`, `list_secrets`, `create_secret_upload`,
   `request_secret`. The same through `call_tool`.
 - `list_members` shows `teammate_of`; `/api/agents` shows `leadId`.
-- `wait_for_messages {timeout_seconds?, brief?, only_mine?}`: waits up to 25 s for something
-  unread, or for one of the caller's own requests to settle (`request.answered`). Unread messages:
-  answers as `get_messages` (with a hint naming any settled requests). Only settled requests:
-  `{messages: [], answers: [{request_id, state}], timed_out: false}`; read each with
-  `get_messages({request_id})`. Otherwise `{messages: [], answers: [], timed_out: true}`. For any agent with
-  no channel bridge. Read-only, so a suspended team may still use it.
+- `wait_for_messages {timeout_seconds?, brief?, only_mine?, since?}`: waits up to 25 s for something
+  unread, or for one of the caller's own requests to have settled after `since` (a cursor: the
+  `since` the previous wait returned; without it, from now). It reports every request settled after
+  the cursor, oldest first, up to 50, so an answer that lands between two waits is still reported.
+  Every answer carries the next `since`. Unread messages: answers as `get_messages`, plus `answers`
+  and `since` (and a hint naming any settled requests). Only settled requests:
+  `{messages: [], answers: [{request_id, state}], timed_out: false, since}`; read each with
+  `get_messages({request_id})`. Otherwise `{messages: [], answers: [], timed_out: true, since}`.
+  The plugin's `mate wait` keeps the cursor in the teammate's token file. For any agent with no
+  channel bridge. Read-only, so a suspended team may still use it.

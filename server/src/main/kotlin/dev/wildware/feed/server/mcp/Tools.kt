@@ -48,6 +48,12 @@ class ToolResult private constructor(val json: JsonObject, val invalidArguments:
         return ToolResult(JsonObject(json + ("content" to JsonArray(listOf(hinted) + content.drop(1)))), invalidArguments)
     }
 
+    /** The same answer with [fields] added to its structuredContent (the text keeps its own JSON). */
+    fun withData(vararg fields: Pair<String, JsonElement>): ToolResult {
+        val data = json["structuredContent"] as? JsonObject ?: return this
+        return ToolResult(JsonObject(json + ("structuredContent" to JsonObject(data + fields))), invalidArguments)
+    }
+
     companion object {
         @OptIn(ExperimentalSerializationApi::class)
         private val pretty = Json { prettyPrint = true; prettyPrintIndent = "  " }

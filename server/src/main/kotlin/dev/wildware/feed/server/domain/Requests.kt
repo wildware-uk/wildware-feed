@@ -410,6 +410,40 @@ class Requests(
         return edited
     }
 
+    /** One of an agent's own requests settled at [at] (ms), as wait_for_messages reports it. */
+    data class Settled(val id: String, val state: String, val at: Long) {
+        /** Where a wait that reported this one goes on from. */
+        val cursor get() = SettledCursor(at, id)
+    }
+
+    /**
+     * A place in an agent's settled requests, ordered by when they settled then by id: `<ms>:<id>` on
+     * the wire. Two settled in the same millisecond still each get reported once.
+     */
+    data class SettledCursor(val at: Long, val id: String = "") {
+        override fun toString() = "$at:$id"
+
+        companion object {
+            private val SHAPE = Regex("""^(\d{1,19})(?::([0-9A-Za-z]{0,40}))?$""")
+            fun parse(text: String): SettledCursor? = SHAPE.matchEntire(text.trim())?.let { m ->
+                m.groupValues[1].toLongOrNull()?.let { SettledCursor(it, m.groupValues[2]) }
+            }
+        }
+    }
+
+    /**
+     * [agentId]'s own requests settled after [after], oldest first, at most [limit]: the answers a
+     * wait_for_messages loop hasn't reported yet. A reopened request is pending again, so it drops out.
+     */
+    fun settledSince(agentId: String, after: SettledCursor, limit: Int = 50): List<Settled> = db.query(
+        "SELECT id, state, decided_at FROM approvals WHERE team_id = :team AND agent_id = ? AND state <> 'pending' " +
+            "AND (decided_at > ? OR (decided_at = ? AND id > ?)) ORDER BY decided_at, id LIMIT ?",
+        agentId, after.at, after.at, after.id, limit,
+    ) {
+        val state = it.getString("state")
+        Settled(it.getString("id"), if (state == "approved" || state == "rejected") "answered" else state, it.getLong("decided_at"))
+    }
+
     /** Flip every pending request past its deadline, one `request.answered` each (the sweeper). */
     fun expireDue(): List<OwnerRequest> {
         val now = clock()

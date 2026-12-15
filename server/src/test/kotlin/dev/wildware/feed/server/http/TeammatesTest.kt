@@ -22,6 +22,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -359,5 +360,43 @@ class TeammatesTest {
         assertTrue(requestId in text, text)
         assertTrue("get_messages({request_id})" in text, text)
         assertFalse("\"timed_out\": true" in text, text)
+    }
+
+    @Test
+    fun `an answer that lands between two waits is reported by the next wait, once`() = withApp { app, _ ->
+        val (_, leadToken) = app.agents.mint("astra")
+        val (_, ownerToken) = app.agents.mint("planner")
+        call(ownerToken, "create_project", buildJsonObject { put("name", "work") })
+        val mate = teammate(leadToken, "asker")
+        val (_, asked) = call(mate, "request_input", buildJsonObject { put("kind", "confirm"); put("question", "Ship it?"); put("channel", "work") })
+        val requestId = asked.data()["request_id"]!!.jsonPrimitive.content
+        call(mate, "get_messages")
+
+        // First wait: nothing yet. It hands back a cursor.
+        val first = call(mate, "wait_for_messages", buildJsonObject { put("timeout_seconds", 1) }).second.data()
+        assertEquals(true, first["timed_out"]?.jsonPrimitive?.boolean, "$first")
+        val since = first["since"]!!.jsonPrimitive.content
+
+        // The answer lands while nobody is waiting.
+        now += 1_000
+        app.requests.answer(requestId, JsonPrimitive(true))
+
+        // The next wait, from that cursor, reports it at once.
+        val second = call(mate, "wait_for_messages", buildJsonObject { put("timeout_seconds", 20); put("since", since) }).second.data()
+        assertEquals(false, second["timed_out"]?.jsonPrimitive?.boolean, "$second")
+        assertEquals(listOf(requestId to "answered"), second["answers"]!!.jsonArray.map { it.jsonObject["request_id"]!!.jsonPrimitive.content to it.jsonObject["state"]!!.jsonPrimitive.content })
+
+        // And only once: from the cursor it returned, nothing is left.
+        val third = call(mate, "wait_for_messages", buildJsonObject { put("timeout_seconds", 1); put("since", second["since"]!!.jsonPrimitive.content) }).second.data()
+        assertEquals(true, third["timed_out"]?.jsonPrimitive?.boolean, "$third")
+        assertEquals(0, third["answers"]!!.jsonArray.size, "$third")
+
+        // A wait with no cursor only hears what happens from now on.
+        now += 1_000
+        val fresh = call(mate, "wait_for_messages", buildJsonObject { put("timeout_seconds", 1) }).second.data()
+        assertEquals(0, fresh["answers"]!!.jsonArray.size, "$fresh")
+
+        // A cursor that isn't one is refused.
+        assertTrue(call(mate, "wait_for_messages", buildJsonObject { put("since", "yesterday") }).second.isError())
     }
 }
