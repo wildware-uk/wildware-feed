@@ -155,6 +155,9 @@ class DeriveJob(val id: String, val limitMs: Long) {
 
     fun runningMs(): Long = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
 
+    /** How long the job has left before its limit; zero once past it. */
+    fun remainingMs(): Long = maxOf(0L, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()))
+
     /** Throws a time-out failure once past the limit. */
     fun check(binary: String) {
         if (System.nanoTime() >= deadline) throw IllegalStateException("$binary failed: timed out: the derive ran past its limit of ${limitMs / 1000} s")
@@ -200,12 +203,17 @@ class Derive(
     private class Measured(val files: List<Produced>, val width: Int?, val height: Int?, val durationMs: Long?)
     private class Row(val id: String, val kind: String, val mime: String, val sha256: String, val status: String)
 
+    /**
+     * Two lanes, so a picture never waits behind a video: [workers] threads for pictures, sounds and
+     * files, and one of its own for videos (a probe and a poster grab each).
+     */
     private val pool = Executors.newFixedThreadPool(workers) { r -> Thread(r, "media-derive").apply { isDaemon = true } }
+    private val videoPool = Executors.newSingleThreadExecutor { r -> Thread(r, "media-derive-video").apply { isDaemon = true } }
 
     /** Media queued or being derived now, every team's. */
     private val queued = ConcurrentHashMap.newKeySet<String>()
 
-    /** How many of each team's media are queued or being derived now. */
+    /** How many of each team's media are queued or being derived now, by team and lane. */
     private val inFlight = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
 
     /** The jobs running on a worker now, by media id. */
@@ -217,21 +225,31 @@ class Derive(
     /** For tests: told the team and how many of its media are in flight, each time one is queued. */
     internal var onQueued: ((team: String, inFlight: Int) -> Unit)? = null
 
-    /** One worker tick for this team: queue its pending media with bytes, oldest first, up to [perTeam] at once. */
+    /**
+     * One worker tick for this team: queue its pending media with bytes, oldest first, up to [perTeam]
+     * at once in each lane (pictures and the rest; videos).
+     */
     fun tick() {
         watch()
+        lane(videos = false)
+        lane(videos = true)
+    }
+
+    private fun lane(videos: Boolean) {
         val team = Tenant.id
-        val count = inFlight.computeIfAbsent(team) { java.util.concurrent.atomic.AtomicInteger() }
+        val count = inFlight.computeIfAbsent(if (videos) "$team/video" else team) { java.util.concurrent.atomic.AtomicInteger() }
         val room = perTeam - count.get()
         if (room <= 0) return
         // The ones already queued come first in the list, so ask for enough to get past them.
         val ids = db.query(
-            "SELECT id FROM media WHERE team_id = :team AND status IN ('pending') AND sha256 <> '' ORDER BY seq LIMIT ?", minOf(BATCH, perTeam),
+            "SELECT id FROM media WHERE team_id = :team AND status IN ('pending') AND sha256 <> '' AND " +
+                (if (videos) "kind = 'video'" else "kind <> 'video'") + " ORDER BY seq LIMIT ?",
+            minOf(BATCH, perTeam),
         ) { it.getString(1) }
         var added = 0
         for (id in ids) {
             if (added >= room) break
-            if (!queue(team, id, count) { process(id) }) continue
+            if (!queue(if (videos) videoPool else pool, team, id, count) { process(id) }) continue
             added++
         }
     }
@@ -253,11 +271,17 @@ class Derive(
         }
     }
 
-    /** Runs [job] for [team] on the pool, unless [id] is queued already; it is stopped at [jobTimeoutMs]. */
-    private fun queue(team: String, id: String, count: java.util.concurrent.atomic.AtomicInteger, job: () -> Unit): Boolean {
+    /** Runs [job] for [team] on [lane], unless [id] is queued already; it is stopped at [jobTimeoutMs]. */
+    private fun queue(
+        lane: java.util.concurrent.ExecutorService,
+        team: String,
+        id: String,
+        count: java.util.concurrent.atomic.AtomicInteger,
+        job: () -> Unit,
+    ): Boolean {
         if (!queued.add(id)) return false
         onQueued?.invoke(team, count.incrementAndGet())
-        pool.execute {
+        lane.execute {
             val handle = DeriveJob(id, jobTimeoutMs)
             active[id] = handle
             DeriveJob.current.set(handle)
@@ -279,7 +303,10 @@ class Derive(
         return true
     }
 
-    fun close() = pool.shutdownNow()
+    fun close() {
+        pool.shutdownNow()
+        videoPool.shutdownNow()
+    }
 
     /** Derive one media; never throws for a bad file (it is marked failed instead), and a video never fails. */
     fun process(id: String) {
@@ -471,14 +498,22 @@ class Derive(
         Files.createDirectories(work)
         try {
             val poster = work.resolve("poster.jpg")
-            val seek = FfmpegTools.js(FfmpegTools.posterSeconds(probe?.durationMs))
-            runCatching {
-                tools.ffmpeg(
-                    listOf("-y", "-ss", seek, "-i", source, "-frames:v", "1", "-an", "-q:v", "3", "-f", "image2", poster.toString()),
-                    FfmpegTools.POSTER_TIMEOUT_MS,
-                )
-            }.onFailure { System.err.println("derive ${media.id}: no poster: ${reason(it)}") }
-            if (!Files.isRegularFile(poster) || Files.size(poster) == 0L) return Measured(emptyList(), probe?.width, probe?.height, probe?.durationMs)
+            fun made() = Files.isRegularFile(poster) && Files.size(poster) > 0L
+            // Both tries share the poster's time limit. The second, from the very start, is for a clip
+            // shorter than the first seek (its length unknown, say).
+            val started = System.nanoTime()
+            for (seek in listOf(FfmpegTools.js(FfmpegTools.posterSeconds(probe?.durationMs)), "0").distinct()) {
+                val left = FfmpegTools.POSTER_TIMEOUT_MS - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                if (left < 1000) break
+                runCatching {
+                    tools.ffmpeg(
+                        listOf("-y", "-ss", seek, "-i", source, "-frames:v", "1", "-an", "-q:v", "3", "-f", "image2", poster.toString()),
+                        left,
+                    )
+                }.onFailure { System.err.println("derive ${media.id}: no poster at $seek s: ${reason(it)}") }
+                if (made()) break
+            }
+            if (!made()) return Measured(emptyList(), probe?.width, probe?.height, probe?.durationMs)
             val dims = runCatching { javax.imageio.ImageIO.read(poster.toFile())?.let { it.width to it.height } }.getOrNull()
             val made = Produced("poster", dims?.first ?: probe?.width, dims?.second ?: probe?.height, "poster.jpg", Files.size(poster))
             paths.store.put(paths.relative(media.id, made.name), poster, "image/jpeg")

@@ -170,7 +170,7 @@ class DeriveStallTest {
     }
 
     @Test
-    fun `a picture queued behind a video whose ffmpeg hangs is derived soon after`() {
+    fun `a picture never waits behind a video whose ffmpeg hangs`() {
         assumeTrue(FfmpegTools().available, "needs ffmpeg")
         // Real ffmpeg, except a video's poster grab, which hangs.
         val pidFile = dir.resolve("poster.pid")
@@ -180,7 +180,7 @@ class DeriveStallTest {
         val tools = FfmpegTools(ffmpeg = script.toString())
         val db = Database.memory()
         val paths = MediaPaths(dir.toString())
-        val derive = Derive(db, Bus(boot = "t"), paths, tools, workers = 1, perTeam = 1, jobTimeoutMs = 2_000)
+        val derive = Derive(db, Bus(boot = "t"), paths, tools, workers = 1, perTeam = 1, jobTimeoutMs = 60_000)
         try {
             val video = "01J00000000000000000000V05"
             db.add(paths, video, "video", "video/mp4", "pending")
@@ -195,13 +195,63 @@ class DeriveStallTest {
                 derive.tick()
                 db.status(picture) == "ready"
             }
-            assertEquals("ready", db.status(video), "the video went first, and is ready without a poster")
-            val pid = pidOf(pidFile)
-            waitFor("the hung poster grab is gone") { !alive(pid) }
+            // Videos have a worker of their own: the picture didn't wait for the hung poster grab.
+            pidOf(pidFile)
+            assertEquals("pending", db.status(video), "the video's poster grab still hangs")
             // The real limits are short too: no derive holds a worker for long.
             assertTrue(FfmpegTools.POSTER_TIMEOUT_MS <= 30_000 && Derive.JOB_TIMEOUT_MS <= 2 * 60_000)
         } finally {
             derive.close()
+        }
+    }
+
+    @Test
+    fun `a child ffmpeg starts is killed with it`() {
+        val childFile = dir.resolve("child.pid")
+        val script = dir.resolve("ffmpeg")
+        Files.writeString(script, "#!/bin/sh\ncase \"\$1\" in -version) echo fake; exit 0;; esac\nsleep 600 &\necho \$! > '$childFile'\nwait\n")
+        script.toFile().setExecutable(true)
+        val tools = FfmpegTools(ffmpeg = script.toString(), ffprobe = failing("ffprobe"))
+        val db = Database.memory()
+        val paths = MediaPaths(dir.toString())
+        val derive = Derive(db, Bus(boot = "t"), paths, tools, workers = 1, jobTimeoutMs = 1_000)
+        try {
+            val id = "01J00000000000000000000V06"
+            db.add(paths, id, "video", "video/mp4", "pending")
+            derive.tick()
+            val child = pidOf(childFile)
+            waitFor("the video is ready", timeoutMs = 8_000) { db.status(id) == "ready" }
+            waitFor("the child is gone") { !alive(child) }
+        } finally {
+            derive.close()
+        }
+    }
+
+    @Test
+    fun `a bucket fetch that stops sending gives up instead of holding the worker`() {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val release = java.util.concurrent.CountDownLatch(1)
+        server.createContext("/") { exchange ->
+            exchange.sendResponseHeaders(200, 1_000_000)
+            exchange.responseBody.write(ByteArray(100))
+            exchange.responseBody.flush()
+            // Then nothing more, until the test ends.
+            release.await(60, TimeUnit.SECONDS)
+            runCatching { exchange.close() }
+        }
+        server.executor = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r).apply { isDaemon = true } }
+        server.start()
+        try {
+            val client = S3Client("http://127.0.0.1:${server.address.port}", "bucket", "key", "secret")
+            val store = S3MediaStore(client, dir.resolve("fetch"), stallMs = 1_000)
+            val failure = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+                java.time.Duration.ofSeconds(10),
+                org.junit.jupiter.api.function.ThrowingSupplier { runCatching { store.local("01/x/original.png") { "read" } }.exceptionOrNull() },
+            )
+            assertTrue(failure?.message.orEmpty().contains("timed out: no data"), "failure: $failure")
+        } finally {
+            release.countDown()
+            server.stop(0)
         }
     }
 }

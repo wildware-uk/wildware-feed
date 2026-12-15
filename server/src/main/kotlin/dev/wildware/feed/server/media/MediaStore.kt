@@ -121,7 +121,12 @@ class LocalMediaStore(val root: Path) : MediaStore {
  * An S3-compatible bucket (Cloudflare R2, AWS S3, Bucketeer, MinIO). Private: everything is served
  * through the server. Objects never change once written, so sizes are remembered.
  */
-class S3MediaStore(private val client: S3Client, private val workDir: Path) : MediaStore {
+class S3MediaStore(
+    private val client: S3Client,
+    private val workDir: Path,
+    /** A whole-object fetch gives up when no byte arrives for this long. */
+    private val stallMs: Long = 30_000L,
+) : MediaStore {
     private val sizes: MutableMap<String, Long> = Collections.synchronizedMap(
         object : LinkedHashMap<String, Long>(1024, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>) = size > 20_000
@@ -160,11 +165,49 @@ class S3MediaStore(private val client: S3Client, private val workDir: Path) : Me
         Files.createDirectories(workDir)
         val temp = workDir.resolve("${UUID.randomUUID()}-${key.substringAfterLast('/')}")
         try {
-            download.use { Files.copy(it.body, temp, StandardCopyOption.REPLACE_EXISTING) }
+            download.use { copyWatched(it, temp, key) }
             return block(temp)
         } finally {
             Files.deleteIfExists(temp)
         }
+    }
+
+    /**
+     * Copies [download]'s body to [target], giving up when no byte arrives for [stallMs] or when the
+     * derive job running it ([DeriveJob]) reaches its limit: a stalled stream would otherwise hold
+     * the worker for good, since the request timeout covers only the response headers.
+     */
+    private fun copyWatched(download: S3Client.Download, target: Path, key: String) {
+        val job = DeriveJob.current.get()
+        val lastByte = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
+        val gaveUp = java.util.concurrent.atomic.AtomicReference<String?>()
+        val watch = WATCHDOG.scheduleWithFixedDelay({
+            val why = when {
+                job != null && job.remainingMs() == 0L -> "the derive ran past its limit of ${job.limitMs / 1000} s"
+                System.nanoTime() - lastByte.get() > java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(stallMs) ->
+                    "no data for ${stallMs / 1000} s"
+                else -> null
+            }
+            // Closing the body wakes the read below with an error.
+            if (why != null && gaveUp.compareAndSet(null, why)) runCatching { download.close() }
+        }, WATCH_EVERY_MS, WATCH_EVERY_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        try {
+            Files.newOutputStream(target).use { out ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = download.body.read(buffer)
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    lastByte.set(System.nanoTime())
+                }
+            }
+        } catch (e: java.io.IOException) {
+            val why = gaveUp.get() ?: throw e
+            throw IllegalStateException("fetching $key failed: timed out: $why")
+        } finally {
+            watch.cancel(false)
+        }
+        gaveUp.get()?.let { throw IllegalStateException("fetching $key failed: timed out: $it") }
     }
 
     override fun writeText(key: String, text: String) = io { client.put(key, text.toByteArray(Charsets.UTF_8), "text/plain; charset=utf-8") }
@@ -198,3 +241,7 @@ private class Bounded(inner: InputStream, private var left: Long) : FilterInputS
         return n
     }
 }
+
+/** Checks [S3MediaStore]'s whole-object fetches for a stalled stream. */
+private val WATCHDOG = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "media-fetch-watch").apply { isDaemon = true } }
+private const val WATCH_EVERY_MS = 250L

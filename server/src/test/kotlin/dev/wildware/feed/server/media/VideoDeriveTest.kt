@@ -123,4 +123,31 @@ class VideoDeriveTest {
             derive.close()
         }
     }
+
+    @Test
+    fun `an mp4 copy made before is still served, and deriving again leaves it`() {
+        val db = Database.memory()
+        val paths = MediaPaths(dir.toString())
+        val id = "01J0V1DE0000000000000000C1"
+        Files.createDirectories(paths.dir(id))
+        Files.write(paths.original(id, "video/quicktime"), ByteArray(64))
+        Files.write(paths.dir(id).resolve("playback.mp4"), ByteArray(32))
+        insert(db, id, "video/quicktime", 64)
+        db.update(
+            "INSERT INTO derivatives (id, media_id, kind, path, bytes, width, height) VALUES ('01J0V1DE0000000000000000D1', ?, 'mp4', ?, 32, 1280, 720)",
+            id, paths.relative(id, "playback.mp4"),
+        )
+        // A pending video derives again (the server restarted mid-derive, say): the copy stays.
+        val derive = Derive(db, Bus(boot = "t"), paths, tools, workers = 1)
+        try {
+            derive.process(id)
+        } finally {
+            derive.close()
+        }
+        assertEquals("ready", row(db, id)[0])
+        assertTrue("mp4" in derivatives(db, id))
+        val served = assertNotNull(Serve(db, paths).open(id, "video"))
+        assertEquals("video/mp4", served.mime)
+        assertEquals(paths.relative(id, "playback.mp4"), served.key)
+    }
 }

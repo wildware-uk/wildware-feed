@@ -16,7 +16,7 @@ Source of truth: the `agent-dashboard` working tree. All paths below are relativ
 | `MAX_VIDEO_BYTES` | 209715200 (200 MiB) | cap for kind `video` | `src/config.ts:72` |
 | `MAX_FILE_BYTES` | 52428800 (50 MiB) | cap for kind `file` **and `audio`** | `src/config.ts:81`, `src/media/upload.ts:99-106` |
 | `BODY_SIZE_LIMIT` | adapter default 512K | boot fails unless ≥ max of the three caps | `src/config.ts:290-307`, `src/hooks.server.ts:39` |
-| `LARGE_MEDIA_BYTES` | 2147483648 (2 GiB) | Kotlin only: an original bigger than this is measured from a presigned link and never fetched whole or transcoded (§5) | `Config.kt`, `media/Derive.kt` |
+| `LARGE_MEDIA_BYTES` | 2147483648 (2 GiB) | Kotlin only: a picture bigger than this is measured from a presigned link and never fetched whole or thumbnailed (§5) | `Config.kt`, `media/Derive.kt` |
 
 The three caps apply to the single-PUT paths (§3a, §3b, §4) only. Large uploads (§3c) have no
 per-file cap: only the team's storage allowance, and 5 TB.
@@ -230,15 +230,16 @@ Exact messages:
 
 **Audio** (`derive.ts:351-365`): ffprobe for duration only; any probe failure ignored. No files. Always `ready`.
 
-**Large originals** (Kotlin only; over `LARGE_MEDIA_BYTES`, 2 GiB by default, `media/Derive.kt`
-`large`). Nothing is fetched whole to the server's disk and nothing is transcoded, so a multi-GB
-video can't swamp a 512 MB dyno. ffmpeg and ffprobe read the original from a presigned GET link
-(1 hour; on disk, the file itself) and ask only for the byte ranges they need. A video gets its
-probe (width, height, duration) and a poster (the same seeks as above) and **never a playback
-copy**, not later either (`nextPlayback` skips it): it plays from its original, through the media
-edge where there is one. A picture gets its size and no thumbnails, so it is shown from its
-original. A sound gets its length. A probe or poster that fails leaves the file `ready` without
-it, never `failed`.
+**Kotlin: videos are never transcoded** (15 Dec 2026, `media/Derive.kt`). The web-playable test
+and the `video.mp4` re-encode above are TS only. A video gets its probe (width, height, duration)
+and a poster (the seek above, then once more at `0` if that made nothing; 30 s for both), and is
+`ready` even when either fails, never `failed`. It plays from its original, through the media edge
+where there is one; an mp4 copy made before (kind `mp4`) is still served as `video`. ffmpeg and
+ffprobe read the original from a presigned GET link (15 minutes; on disk, the file itself) and ask
+only for the byte ranges they need. Videos derive on a worker of their own, so pictures never wait
+behind them, and every derive is stopped after 2 minutes. A sound gets its length the same way. A
+picture over `LARGE_MEDIA_BYTES` (2 GiB) gets its size and no thumbnails and is shown from its
+original; a smaller one is fetched whole, and the fetch gives up after 30 s without data.
 
 **Event `media.ready`** (exactly once per media; not on `force`) payload: `{ mediaId, updateId, messageId, requestId, kind }` (row as read back after the status flip) (`derive.ts:144-150`, `:207-215`; type `src/events/types.ts:100-107`). No `taskId`. Published synchronously right after the `ready` UPDATE.
 
