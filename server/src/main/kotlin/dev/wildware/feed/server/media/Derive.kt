@@ -52,8 +52,9 @@ class FfmpegTools(
         )
     }
 
-    fun ffmpeg(args: List<String>) {
-        run(ffmpeg, listOf("-hide_banner", "-nostdin", "-loglevel", "error") + withThreads(args), FFMPEG_TIMEOUT_MS)
+    /** Runs ffmpeg, killed after [timeoutMs] (or sooner, at its [DeriveJob]'s limit). */
+    fun ffmpeg(args: List<String>, timeoutMs: Long = FFMPEG_TIMEOUT_MS) {
+        run(ffmpeg, listOf("-hide_banner", "-nostdin", "-loglevel", "error") + withThreads(args), timeoutMs)
     }
 
     /** `-threads N` before the input (decoding) and before the output file (encoding). */
@@ -126,7 +127,11 @@ class FfmpegTools(
 
     companion object {
         const val PROBE_TIMEOUT_MS = 30_000L
-        const val FFMPEG_TIMEOUT_MS = 15 * 60_000L
+        /** The most one ffmpeg run may take: a thumbnail or a poster takes seconds. */
+        const val FFMPEG_TIMEOUT_MS = 60_000L
+
+        /** The most a video's poster frame may take; past it the video is ready without one. */
+        const val POSTER_TIMEOUT_MS = 30_000L
 
         /** How often a running ffmpeg's job is checked for being stopped or out of time. */
         const val WAIT_SLICE_MS = 200L
@@ -135,44 +140,25 @@ class FfmpegTools(
         fun posterSeconds(durationMs: Long?): Double =
             if (durationMs == null || durationMs > 1200) 1.0 else maxOf(0.0, Math.round(durationMs / 2000.0 * 1000) / 1000.0)
 
-        fun webPlayable(mime: String, p: Probe): Boolean {
-            val (video, audio) = when (mime) {
-                "video/mp4" -> listOf("h264") to listOf("aac", "mp3")
-                "video/webm" -> listOf("vp8", "vp9", "av1") to listOf("opus", "vorbis")
-                else -> return false
-            }
-            if (p.videoCodec == null || p.videoCodec !in video) return false
-            return p.audioCodec == null || p.audioCodec in audio
-        }
-
         /** JS `String(n)` for a seek time. */
         fun js(n: Double): String = if (n == Math.floor(n)) n.toLong().toString() else n.toString()
     }
 }
 
 /**
- * One derive running on a worker: its time limit, and a switch that stops it. Every ffmpeg and
- * ffprobe it runs checks both ([FfmpegTools]), and is killed when either trips.
+ * One derive running on a worker, and its time limit. Every ffmpeg and ffprobe it runs checks the
+ * limit ([FfmpegTools]) and is killed once past it.
  */
-class DeriveJob(val id: String, val kind: String, val limitMs: Long) {
-    val startedNanos: Long = System.nanoTime()
+class DeriveJob(val id: String, val limitMs: Long) {
+    private val startedNanos: Long = System.nanoTime()
     private val deadline = startedNanos + TimeUnit.MILLISECONDS.toNanos(limitMs)
-
-    @Volatile var stopped = false
-        private set
-
-    fun stop() { stopped = true }
 
     fun runningMs(): Long = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
 
-    /** Throws [Stopped] once stopped, or a time-out failure once past the limit. */
+    /** Throws a time-out failure once past the limit. */
     fun check(binary: String) {
-        if (stopped) throw Stopped()
         if (System.nanoTime() >= deadline) throw IllegalStateException("$binary failed: timed out: the derive ran past its limit of ${limitMs / 1000} s")
     }
-
-    /** The job was stopped to make way for an upload: not a failure. */
-    class Stopped : IllegalStateException("stopped to let an upload go first")
 
     companion object {
         /** The job the current worker thread is running, if any. */
@@ -182,12 +168,12 @@ class DeriveJob(val id: String, val kind: String, val limitMs: Long) {
 
 /**
  * Turning uploaded originals into what cards show (spec/07 §5): WebP thumbnails at 640 and 1600 px
- * for images, a poster and a playback copy for video (an mp4 of at most 1280x720, see [playbackArgs]),
- * a duration for audio. A video that already plays in a browser is ready with its poster and gets
- * its playback copy after, when nothing else is waiting ([tick]); one that doesn't is ready once
- * its copy is made. Thumbnails are encoded by ffmpeg's libwebp at quality 80 after undoing the EXIF
+ * for images, a poster frame for video, a length for audio. Video is never transcoded: it plays as
+ * uploaded. Thumbnails are encoded by ffmpeg's libwebp at quality 80 after undoing the EXIF
  * orientation, so their bytes differ from the TS server's but their sizes and types do not. Without
  * ffmpeg, an image is ready with its original only (spec/README.md, known differences).
+ *
+ * Every job is short and has a hard limit ([jobTimeoutMs]), so nothing waits long behind another.
  */
 class Derive(
     private val db: Database,
@@ -203,13 +189,11 @@ class Derive(
      */
     private val perTeam: Int = BATCH,
     /**
-     * LARGE_MEDIA_BYTES: an original bigger than this is never fetched whole to the server's disk or
-     * transcoded. A video gets its poster and measurements from a presigned link (ffmpeg reads
-     * only the ranges it needs) and plays from its original; a picture is shown from its original;
-     * a sound is measured from the link. Keeps a multi-GB video from swamping a small dyno.
+     * LARGE_MEDIA_BYTES: a picture bigger than this is never fetched whole to the server's disk: it is
+     * measured from a presigned link and shown from its original, with no thumbnails.
      */
     private val largeBytes: Long = LARGE_BYTES,
-    /** The most one derive (every ffmpeg it runs) may take; past it the job is killed and fails. */
+    /** The most one derive (every ffmpeg it runs) may take; past it the job is killed. */
     private val jobTimeoutMs: Long = JOB_TIMEOUT_MS,
 ) {
     private class Produced(val kind: String, val width: Int?, val height: Int?, val name: String, val bytes: Long)
@@ -217,13 +201,12 @@ class Derive(
     private class Row(val id: String, val kind: String, val mime: String, val sha256: String, val status: String)
 
     private val pool = Executors.newFixedThreadPool(workers) { r -> Thread(r, "media-derive").apply { isDaemon = true } }
+
+    /** Media queued or being derived now, every team's. */
     private val queued = ConcurrentHashMap.newKeySet<String>()
 
     /** How many of each team's media are queued or being derived now. */
     private val inFlight = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
-
-    /** How many jobs are queued or running, every team's: playback copies wait for none. */
-    private val running = java.util.concurrent.atomic.AtomicInteger()
 
     /** The jobs running on a worker now, by media id. */
     private val active = ConcurrentHashMap<String, DeriveJob>()
@@ -231,54 +214,25 @@ class Derive(
     /** When a slow job was last reported ([watch]). */
     private val lastWarned = java.util.concurrent.atomic.AtomicLong()
 
-    /**
-     * When this server started. A playback copy tried before then and still missing was cut off by a
-     * restart (or failed), so it gets one more try per start rather than none.
-     */
-    private val startedAt = clock()
-
-    /** Teams found with no playback copy to make, until when they aren't asked again. */
-    private val playbackIdleUntil = ConcurrentHashMap<String, Long>()
-
     /** For tests: told the team and how many of its media are in flight, each time one is queued. */
     internal var onQueued: ((team: String, inFlight: Int) -> Unit)? = null
 
     /** One worker tick for this team: queue its pending media with bytes, oldest first, up to [perTeam] at once. */
     fun tick() {
+        watch()
         val team = Tenant.id
         val count = inFlight.computeIfAbsent(team) { java.util.concurrent.atomic.AtomicInteger() }
-        watch()
+        val room = perTeam - count.get()
+        if (room <= 0) return
         // The ones already queued come first in the list, so ask for enough to get past them.
         val ids = db.query(
             "SELECT id FROM media WHERE team_id = :team AND status IN ('pending') AND sha256 <> '' ORDER BY seq LIMIT ?", minOf(BATCH, perTeam),
         ) { it.getString(1) }
-        // An upload not being derived yet waits for a worker: a playback copy (any team's) gives way to
-        // it. A copy of a long video can hold the only worker for many minutes (15 Dec 2026).
-        if (ids.any { !active.containsKey(it) }) stopPlaybackCopies()
-        val room = perTeam - count.get()
-        if (room <= 0) return
         var added = 0
         for (id in ids) {
             if (added >= room) break
-            if (!queue(team, id, count, "upload") { process(id) }) continue
+            if (!queue(team, id, count) { process(id) }) continue
             added++
-        }
-        // Playback copies come last: one at a time, only while no upload anywhere is waiting. A team
-        // with none to make is asked again in a while, or as soon as it has something new.
-        if (ids.isNotEmpty()) {
-            playbackIdleUntil.remove(team)
-        } else if (running.get() == 0 && clock() >= (playbackIdleUntil[team] ?: 0L)) {
-            val id = nextPlayback()
-            if (id == null) playbackIdleUntil[team] = clock() + PLAYBACK_IDLE_MS else queue(team, id, count, PLAYBACK) { playback(id) }
-        }
-    }
-
-    private fun stopPlaybackCopies() {
-        for (job in active.values) {
-            if (job.kind == PLAYBACK && !job.stopped) {
-                System.err.println("derive: stopping the playback copy of ${job.id} after ${job.runningMs() / 1000} s, an upload is waiting")
-                job.stop()
-            }
         }
     }
 
@@ -292,98 +246,42 @@ class Derive(
         if (last != 0L && now - last < TimeUnit.MILLISECONDS.toNanos(SLOW_MS)) return
         val slow = active.values.filter { it.runningMs() >= SLOW_MS }
         if (slow.isEmpty() || !lastWarned.compareAndSet(last, now)) return
-        val waiting = maxOf(0, running.get() - active.size)
+        val waiting = maxOf(0, queued.size - active.size)
         for (job in slow) {
-            System.err.println("derive: ${job.id} (${job.kind}) has run ${job.runningMs() / 60_000} min; $waiting waiting for a worker")
-            Telemetry.event(Telemetry.Level.WARN, "derive.slow", "job" to job.kind, "duration_ms" to job.runningMs())
+            System.err.println("derive: ${job.id} has run ${job.runningMs() / 1000} s; $waiting waiting for a worker")
+            Telemetry.event(Telemetry.Level.WARN, "derive.slow", "duration_ms" to job.runningMs())
         }
     }
 
     /** Runs [job] for [team] on the pool, unless [id] is queued already; it is stopped at [jobTimeoutMs]. */
-    private fun queue(team: String, id: String, count: java.util.concurrent.atomic.AtomicInteger, kind: String, job: () -> Unit): Boolean {
+    private fun queue(team: String, id: String, count: java.util.concurrent.atomic.AtomicInteger, job: () -> Unit): Boolean {
         if (!queued.add(id)) return false
-        running.incrementAndGet()
         onQueued?.invoke(team, count.incrementAndGet())
         pool.execute {
-            val handle = DeriveJob(id, kind, jobTimeoutMs)
+            val handle = DeriveJob(id, jobTimeoutMs)
             active[id] = handle
             DeriveJob.current.set(handle)
             try {
                 // The worker thread works for the team that queued it.
                 Tenant.with(team) { job() }
             } catch (e: Throwable) {
-                // Throwable: an Error must not leave the media pending, retried for ever.
+                // Throwable: an Error must not kill the worker's bookkeeping or go unlogged.
                 System.err.println("derive $id failed: $e")
             } finally {
                 DeriveJob.current.remove()
                 active.remove(id)
                 val ms = handle.runningMs()
-                if (ms >= LOGGED_MS) System.err.println("derive: $id ($kind) took ${ms / 1000} s")
+                if (ms >= LOGGED_MS) System.err.println("derive: $id took ${ms / 1000} s")
                 queued.remove(id)
                 count.decrementAndGet()
-                running.decrementAndGet()
             }
         }
         return true
     }
 
-    /**
-     * The newest ready video of this team with no playback copy of 720p or less, not tried before
-     * (migration 078): one made before every video had one, or one that plays as uploaded.
-     */
-    internal fun nextPlayback(): String? = db.one(
-        "SELECT m.id FROM media AS m WHERE m.team_id = :team AND m.kind = 'video' AND m.status = 'ready' AND m.sha256 <> '' " +
-            "AND m.bytes <= $largeBytes " +
-            "AND m.removed_at IS NULL AND (m.playback_tried_at IS NULL OR m.playback_tried_at < ?) AND NOT EXISTS (" +
-            "SELECT 1 FROM derivatives AS d WHERE d.team_id = :team AND d.media_id = m.id AND d.kind = 'mp4' AND " +
-            "((d.width <= $PLAYBACK_LONG AND d.height <= $PLAYBACK_SHORT) OR (d.width <= $PLAYBACK_SHORT AND d.height <= $PLAYBACK_LONG))" +
-            ") ORDER BY m.seq DESC LIMIT 1",
-        startedAt,
-    ) { it.getString(1) }
-
-    /**
-     * Makes a ready video's playback copy and puts it in place of any older mp4 (which is then
-     * removed). Tried once per server start, whatever happens, so a video that can't be converted isn't
-     * tried again until the next start, and one a restart cut off is tried again.
-     */
-    fun playback(id: String) {
-        val claimed = db.update(
-            "UPDATE media SET playback_tried_at = ? WHERE team_id = :team AND id = ? AND (playback_tried_at IS NULL OR playback_tried_at < ?)",
-            clock(), id, startedAt,
-        )
-        if (claimed == 0) return
-        val media = db.one("SELECT id, kind, mime, sha256, status FROM media WHERE team_id = :team AND id = ? AND removed_at IS NULL", id) {
-            Row(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5))
-        } ?: return
-        if (media.kind != "video" || media.status != "ready" || media.sha256.isEmpty() || !tools.available || !Mime.isAllowed(media.mime)) return
-        if (isLarge(media)) return
-        val older = db.query("SELECT path FROM derivatives WHERE team_id = :team AND media_id = ? AND kind = 'mp4'", id) { it.getString(1) }
-        val made = try {
-            withFiles(media) { source, work -> Measured(listOf(playbackCopy(source, work)), null, null, null) }
-        } catch (e: DeriveJob.Stopped) {
-            // It gave way to an upload: tried again when the workers are free.
-            db.update("UPDATE media SET playback_tried_at = NULL WHERE team_id = :team AND id = ?", id)
-            return
-        } catch (e: Throwable) {
-            System.err.println("playback copy $id failed: ${reason(e)}")
-            return
-        }
-        val copy = made.files.single()
-        val path = paths.relative(id, copy.name)
-        db.update("DELETE FROM derivatives WHERE team_id = :team AND media_id = ? AND kind = 'mp4' AND path <> ?", id, path)
-        db.update(
-            "INSERT INTO derivatives (team_id, id, media_id, kind, path, bytes, width, height) VALUES (:team, ?, ?, ?, ?, ?, ?, ?) " +
-                "ON CONFLICT (media_id, kind, coalesce(width, -1)) DO UPDATE SET path = excluded.path, bytes = excluded.bytes, height = excluded.height",
-            Ulid.next(clock()), id, copy.kind, path, copy.bytes, copy.width, copy.height,
-        )
-        for (old in older) if (old != path) runCatching { paths.store.delete(old) }
-        // Tells the apps the card's media changed, so they switch to the copy.
-        ready(id, null, null, null)
-    }
-
     fun close() = pool.shutdownNow()
 
-    /** Derive one media; never throws for a bad file (it is marked failed instead). */
+    /** Derive one media; never throws for a bad file (it is marked failed instead), and a video never fails. */
     fun process(id: String) {
         val media = db.one("SELECT id, kind, mime, sha256, status FROM media WHERE team_id = :team AND id = ?", id) {
             Row(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5))
@@ -396,16 +294,13 @@ class Derive(
         }
         if (!Mime.isAllowed(media.mime)) return fail(id, "type is not servable: ${media.mime}")
         val measured = try {
-            if (isLarge(media)) {
-                large(media)
-            } else {
-                when (media.kind) {
-                    "video" -> video(media)
-                    "audio" -> audio(media)
-                    else -> image(media)
-                }
+            when (media.kind) {
+                "video" -> video(media)
+                "audio" -> audio(media)
+                else -> if (isLarge(media)) largeImage(media) else image(media)
             }
         } catch (e: Throwable) {
+            // Throwable: an Error here would otherwise leave the media pending, retried every second.
             return fail(id, reason(e))
         }
         for (f in measured.files) {
@@ -542,152 +437,77 @@ class Derive(
         return Measured(files, w, h, null)
     }
 
+    /**
+     * Runs [block] on a way for ffmpeg into [media]'s original without fetching it: a presigned link
+     * to the bucket object (ffmpeg reads only the ranges it needs), or the file itself on disk.
+     */
+    private fun <T> fromSource(media: Row, block: (source: String) -> T): T {
+        val key = paths.originalKey(media.id, media.mime)
+        paths.store.readLink(key, SOURCE_LINK_TTL)?.let { return block(it) }
+        return paths.store.local(key) { block(it.toString()) } ?: throw IllegalStateException("the original file is missing")
+    }
+
+    /** A sound's length, when ffprobe can tell. */
     private fun audio(media: Row): Measured {
-        val duration = if (tools.available) {
-            runCatching { paths.store.local(paths.originalKey(media.id, media.mime)) { tools.probe(it).durationMs } }.getOrNull()
-        } else {
-            null
-        }
+        val duration = if (tools.available) runCatching { fromSource(media) { tools.probe(it).durationMs } }.getOrNull() else null
         return Measured(emptyList(), null, null, duration)
     }
 
-    private fun video(media: Row): Measured = withFiles(media) { source, work -> video(media, source, work) }
-
-    private fun video(media: Row, source: Path, work: Path): Measured {
-        val probe = tools.probe(source)
-        if ((probe.width ?: 0).toLong() * (probe.height ?: 0).toLong() > MAX_PIXELS) {
-            throw IllegalStateException("the video is too large: at most $MAX_PIXELS pixels a frame")
-        }
-        val files = mutableListOf<Produced>()
-        val poster = work.resolve("poster.jpg")
-        var wrote = false
-        for (seek in listOf(FfmpegTools.posterSeconds(probe.durationMs), 0.0)) {
-            tools.ffmpeg(listOf("-y", "-ss", FfmpegTools.js(seek), "-i", source.toString(), "-frames:v", "1", "-an", "-q:v", "3", "-f", "image2", poster.toString()))
-            if (Files.isRegularFile(poster) && Files.size(poster) > 0) { wrote = true; break }
-        }
-        if (!wrote) throw IllegalStateException("ffmpeg produced no poster frame from this video")
-        val posterDims = runCatching { javax.imageio.ImageIO.read(poster.toFile())?.let { it.width to it.height } }.getOrNull()
-        files += Produced("poster", posterDims?.first ?: probe.width, posterDims?.second ?: probe.height, "poster.jpg", Files.size(poster))
-        // One that plays as uploaded is ready now; its playback copy is made after ([tick]).
-        if (!FfmpegTools.webPlayable(media.mime, probe)) files += playbackCopy(source, work)
-        return Measured(files, probe.width ?: posterDims?.first, probe.height ?: posterDims?.second, probe.durationMs)
-    }
-
-    /** Whether [media]'s original is over [largeBytes], so it is measured from a link and never fetched whole. */
-    private fun isLarge(media: Row): Boolean = (paths.store.size(paths.originalKey(media.id, media.mime)) ?: 0L) > largeBytes
-
     /**
-     * A large original ([largeBytes]): ffmpeg reads it where it lies, from a presigned link (or the
-     * file itself on disk), only the ranges it needs. A video gets a poster when one can be made and
-     * never a playback copy: it plays from its original, through the media edge where there is one.
-     * A picture gets no thumbnails; a sound only its length. Nothing here fails the media: a large
-     * file that can't be measured is still ready, shown as a file of its kind.
+     * A video plays as uploaded: it gets its size and length (ffprobe) and one poster frame, within
+     * [FfmpegTools.POSTER_TIMEOUT_MS]. It is ready whatever happens: without a poster, or without its
+     * measurements, when ffmpeg can't make them.
      */
-    private fun large(media: Row): Measured {
+    private fun video(media: Row): Measured {
         if (!tools.available) return Measured(emptyList(), null, null, null)
-        val key = paths.originalKey(media.id, media.mime)
-        val link = paths.store.readLink(key, LARGE_LINK_TTL)
-        return if (link != null) {
-            large(media, link)
-        } else {
-            paths.store.local(key) { file -> large(media, file.toString()) } ?: throw IllegalStateException("the original file is missing")
-        }
+        return fromSource(media) { source -> video(media, source) }
     }
 
-    private fun large(media: Row, source: String): Measured {
-        val probe = runCatching { tools.probe(source) }.getOrNull() ?: return Measured(emptyList(), null, null, null)
-        if (media.kind != "video") {
-            return if (media.kind == "audio") Measured(emptyList(), null, null, probe.durationMs) else Measured(emptyList(), probe.width, probe.height, null)
-        }
+    private fun video(media: Row, source: String): Measured {
+        val probe = runCatching { tools.probe(source) }.onFailure { System.err.println("derive ${media.id}: not measured: ${reason(it)}") }.getOrNull()
+        if ((probe?.width ?: 0).toLong() * (probe?.height ?: 0).toLong() > MAX_PIXELS) return Measured(emptyList(), probe?.width, probe?.height, probe?.durationMs)
         val work = paths.workRoot.resolve(media.id)
         work.toFile().deleteRecursively()
         Files.createDirectories(work)
         try {
             val poster = work.resolve("poster.jpg")
-            for (seek in listOf(FfmpegTools.posterSeconds(probe.durationMs), 0.0)) {
-                runCatching {
-                    tools.ffmpeg(listOf("-y", "-ss", FfmpegTools.js(seek), "-i", source, "-frames:v", "1", "-an", "-q:v", "3", "-f", "image2", poster.toString()))
-                }
-                if (Files.isRegularFile(poster) && Files.size(poster) > 0) break
-            }
-            val files = if (Files.isRegularFile(poster) && Files.size(poster) > 0) {
-                val dims = runCatching { javax.imageio.ImageIO.read(poster.toFile())?.let { it.width to it.height } }.getOrNull()
-                val made = Produced("poster", dims?.first ?: probe.width, dims?.second ?: probe.height, "poster.jpg", Files.size(poster))
-                paths.store.put(paths.relative(media.id, made.name), poster, "image/jpeg")
-                listOf(made)
-            } else {
-                emptyList()
-            }
-            return Measured(files, probe.width, probe.height, probe.durationMs)
+            val seek = FfmpegTools.js(FfmpegTools.posterSeconds(probe?.durationMs))
+            runCatching {
+                tools.ffmpeg(
+                    listOf("-y", "-ss", seek, "-i", source, "-frames:v", "1", "-an", "-q:v", "3", "-f", "image2", poster.toString()),
+                    FfmpegTools.POSTER_TIMEOUT_MS,
+                )
+            }.onFailure { System.err.println("derive ${media.id}: no poster: ${reason(it)}") }
+            if (!Files.isRegularFile(poster) || Files.size(poster) == 0L) return Measured(emptyList(), probe?.width, probe?.height, probe?.durationMs)
+            val dims = runCatching { javax.imageio.ImageIO.read(poster.toFile())?.let { it.width to it.height } }.getOrNull()
+            val made = Produced("poster", dims?.first ?: probe?.width, dims?.second ?: probe?.height, "poster.jpg", Files.size(poster))
+            paths.store.put(paths.relative(media.id, made.name), poster, "image/jpeg")
+            return Measured(listOf(made), probe?.width ?: dims?.first, probe?.height ?: dims?.second, probe?.durationMs)
         } finally {
             work.toFile().deleteRecursively()
         }
     }
 
-    private fun playbackCopy(source: Path, work: Path): Produced {
-        val video = work.resolve(PLAYBACK_NAME)
-        tools.ffmpeg(playbackArgs(source, video))
-        if (!Files.isRegularFile(video) || Files.size(video) == 0L) throw IllegalStateException("ffmpeg produced no mp4 from this video")
-        val transcoded = tools.probe(video)
-        return Produced("mp4", transcoded.width, transcoded.height, PLAYBACK_NAME, Files.size(video))
+    /** Whether [media]'s original is over [largeBytes], so it is measured from a link and never fetched whole. */
+    private fun isLarge(media: Row): Boolean = (paths.store.size(paths.originalKey(media.id, media.mime)) ?: 0L) > largeBytes
+
+    /** A picture over [largeBytes]: measured where it lies, no thumbnails; still ready when it can't be measured. */
+    private fun largeImage(media: Row): Measured {
+        if (!tools.available) return Measured(emptyList(), null, null, null)
+        val probe = runCatching { fromSource(media) { tools.probe(it) } }.getOrNull()
+        return Measured(emptyList(), probe?.width, probe?.height, null)
     }
 
     companion object {
         val THUMB_WIDTHS = listOf(640, 1600)
-
-        /**
-         * The playback copy's name. Not `video.mp4`, the full-size transcode older servers made: a
-         * new name is a new key, so nothing cached under the old one is mistaken for it.
-         */
-        const val PLAYBACK_NAME = "playback.mp4"
-
-        /** The playback copy fits in 1280x720, or 720x1280 when the video stands upright. */
-        const val PLAYBACK_LONG = 1280
-        const val PLAYBACK_SHORT = 720
-
-        /** How long a team with no playback copy to make waits before it is asked again. */
-        const val PLAYBACK_IDLE_MS = 60_000L
-
-        /**
-         * Scales to fit [PLAYBACK_LONG] by [PLAYBACK_SHORT] either way up, never enlarging, keeping
-         * the shape, to even sides (H.264 needs them). ffmpeg has already turned the frames upright.
-         */
-        val PLAYBACK_SCALE: String = run {
-            val f = "min(1,min($PLAYBACK_LONG/max(iw,ih),$PLAYBACK_SHORT/min(iw,ih)))"
-            "scale=w='max(2,2*trunc(iw*$f/2))':h='max(2,2*trunc(ih*$f/2))'"
-        }
-
-        /**
-         * H.264 and AAC in an mp4 with its index first (it starts playing before it has all arrived),
-         * at a quality ffmpeg picks (`-crf 23`) but never over 2.5 Mbit/s, so a phone streams it
-         * smoothly. `veryfast` keeps a one-thread worker from taking all day.
-         */
-        fun playbackArgs(source: Path, target: Path): List<String> = listOf(
-            "-y", "-i", source.toString(), "-map", "0:v:0", "-map", "0:a?",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-maxrate", "2500k", "-bufsize", "5000k", "-pix_fmt", "yuv420p",
-            "-vf", PLAYBACK_SCALE, "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
-            target.toString(),
-        )
 
         /** A profile picture's side, in pixels (migration 077). */
         const val AVATAR_SIZE = 256
 
         /** The most pixels a picture (or a video frame) may have: about 50 million, 8K is 33 million. */
         const val MAX_PIXELS = 50_000_000L
-        private val CONTENT_TYPES = mapOf("webp" to "image/webp", "jpg" to "image/jpeg", "mp4" to "video/mp4")
+        private val CONTENT_TYPES = mapOf("webp" to "image/webp", "jpg" to "image/jpeg")
         const val WORKER_INTERVAL_MS = 1000L
-
-        /** [queue]'s job kinds: a pending upload, or a background playback copy. */
-        private const val PLAYBACK = "playback"
-
-        /** The most one derive may take, every ffmpeg in it together. */
-        const val JOB_TIMEOUT_MS = 20 * 60_000L
-
-        /** A job running this long is reported as slow ([watch]). */
-        const val SLOW_MS = 5 * 60_000L
-
-        /** A job that took this long is logged when it ends. */
-        private const val LOGGED_MS = 10_000L
 
         /** Most of one team's media queued in one tick. */
         const val BATCH = 50
@@ -695,7 +515,16 @@ class Derive(
         /** LARGE_MEDIA_BYTES's default: 2 GiB. */
         const val LARGE_BYTES = 2L * 1024 * 1024 * 1024
 
-        /** How long the link ffmpeg reads a large original from works: long enough for a slow probe and poster. */
-        val LARGE_LINK_TTL: java.time.Duration = java.time.Duration.ofHours(1)
+        /** The most one derive may take, every ffmpeg in it together: a video's probe and poster, or a picture's thumbnails. */
+        const val JOB_TIMEOUT_MS = 2 * 60_000L
+
+        /** A job running this long is reported as slow ([watch]). */
+        const val SLOW_MS = 60_000L
+
+        /** A job that took this long is logged when it ends. */
+        private const val LOGGED_MS = 10_000L
+
+        /** How long the link ffmpeg reads an original from works: longer than any job. */
+        val SOURCE_LINK_TTL: java.time.Duration = java.time.Duration.ofMinutes(15)
     }
 }

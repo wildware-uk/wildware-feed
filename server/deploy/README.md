@@ -2,8 +2,8 @@
 
 The server is one Java program. It reads the same settings as the TypeScript server (environment
 variables, see `../spec/01-config-and-auth.md`), so an existing `.env` and data folder work as they
-are. It needs Java 21, and `ffmpeg` on `PATH` for video posters, transcodes and image thumbnails
-(without it, images keep only their original and videos fail to process).
+are. It needs Java 21, and `ffmpeg` on `PATH` for video posters and image thumbnails
+(without it, images keep only their original and videos have no poster).
 
 When `PUBLIC_BASE_URL` is https, the server won't start until it knows where each client's address
 comes from: behind a proxy set `ADDRESS_HEADER=X-Forwarded-For` and `XFF_DEPTH=1`; if clients

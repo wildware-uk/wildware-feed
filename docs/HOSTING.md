@@ -209,7 +209,7 @@ for maps, timers, executors and `@Volatile`, and where each piece goes.
 | **iOS sender threads and the signed APNs token.** | `push/Apns.kt` (`sender`, `ProviderToken.cached`) | Nothing: each dyno signs its own token every 50 minutes, which Apple allows. | Stays. |
 | **Scheduled jobs**: presence sweep (1 min), request sweep (30 s), pairing sweep (30 s), OAuth sweep (10 min), media derive (1 s), media sweep (15 min), media retention (10 min). | `App.kt` `startJobs`, `every` | Every dyno runs every job. Retention deletes files twice; presence announces twice. | A `job_runs` table: one row per job with `next_run_at`. A dyno runs a job only if `UPDATE job_runs SET next_run_at = now + period WHERE name = ? AND next_run_at <= now` changed the row, so no lock has to outlive a transaction. Sweeps work across all teams in batches of 500 (inside `allTeams`, with their own 5-minute statement limit), and publish each row's event into its own team. |
 | **Retention's last-run time** is kept in `server_settings`. | `media/Retention.kt` | Server-wide job state in a table that becomes per team. | Moves to `job_runs`. |
-| **Media derive queue**: a set of ids being worked on. | `media/Derive.kt` (`queued`, `pool`) | Two dynos transcode the same video. | Claim in the database: `UPDATE media SET derive_claimed_at = now … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED)`. A claim older than 15 minutes is taken as dead and retried. The claim is the only guard derive needs; it doesn't also take the job lock. |
+| **Media derive queue**: a set of ids being worked on. | `media/Derive.kt` (`queued`, `pool`) | Two dynos derive the same media. | Claim in the database: `UPDATE media SET derive_claimed_at = now … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED)`. A claim older than 15 minutes is taken as dead and retried. The claim is the only guard derive needs; it doesn't also take the job lock. |
 | **Rate limits**: ten sliding-window limiters (sign-in, MCP, agent stream, upload, pairing start and poll, three OAuth, agent media). | `App.kt`, `auth/SlidingLimiter.kt` | Each dyno counts alone: N dynos let N times as much through. For sign-in lockout that is a security hole. | Split. **Security limits** (sign-in, pairing start, OAuth register, invite accept) move to a Postgres table of hit times per key, read and written in one statement: low traffic, must be exact. They keep today's rules, including sign-in counting only failures and clearing on success (`http/AuthRoutes.kt`). **Throughput limits** (MCP, streams, uploads) stay in memory per dyno: they are about fairness, and a little loose is fine. Per-team limits are added (section 7). |
 | **Presence and heartbeats.** | `domain/Sessions.kt` | The data is already in the `sessions` table, but "online before? write; announce if changed" races across connections: double or missing announcements. | The per-team write lock covers it; the sweep runs as a job. |
 | **Caches**: S3 object sizes (LRU, 20,000 entries). | `media/MediaStore.kt` (`S3MediaStore.sizes`), read by `media/Serve.kt` | Objects do change: a delete clears only the deleting dyno's cache, and re-deriving rewrites the same keys (`media/Derive.kt`). Other dynos then serve a stale size. | Cache only originals (written once, never rewritten); ask the bucket for derivatives. A delete removes the media row first, so a stale cached size never gets served. |
@@ -425,12 +425,17 @@ multipart sweep, and any upload in the bucket older than 8 days by a 6-hourly sw
 for small files and older apps. The apps use the direct path for files over 8 MiB, and fall back to
 the old path when the server has no bucket (`501`) or is too old to know the route (`404`).
 
-**Derivation of large files.** A dyno has 512 MB of memory and limited disk, so an original over
-`LARGE_MEDIA_BYTES` (2 GiB) is never downloaded whole and never transcoded: ffmpeg reads it from a
-presigned link, only the byte ranges it needs, for its size, length and a poster. Such a video gets
-no 720p playback copy; it plays from its original, through the media edge. (Most phone videos are
-H.264 and play anywhere; an HEVC one plays on Apple devices and most Android phones, not in every
-browser.) A picture over the limit is shown from its original, with no thumbnails.
+**Videos play as uploaded.** The server never transcodes (the owner's call, 15 Dec 2026, after one
+40-minute video's playback copy held the only worker for 12 minutes). A video gets its size and
+length and one poster frame; ffmpeg reads it from a presigned link, only the byte ranges it needs,
+and the poster grab is stopped after 30 s. If there is no poster, it is still ready. It plays from
+its original, through the media edge. (Most phone videos are H.264 and play anywhere; an HEVC one
+plays on Apple devices and most Android phones, not in every browser.) Every derive is stopped
+after 2 minutes, and one running over a minute is logged as `derive: <id> has run N s`.
+
+**Large pictures.** A dyno has 512 MB of memory and limited disk, so a picture over
+`LARGE_MEDIA_BYTES` (2 GiB) is never downloaded whole: it is measured from a link and shown from
+its original, with no thumbnails.
 
 **CORS rule for the bucket.** The web app (wasm) PUTs parts from the browser, so the bucket needs
 this rule (Cloudflare dashboard: R2, the media bucket, Settings, CORS policy). The phones, the
@@ -602,10 +607,10 @@ days ago on the free plan, else 0), as it does `:team`. The plan is cached for 5
   with a growing delay, not an instant reconnect.
 - **Database:** `statement_timeout` of 10 s for requests. A query that slow is a bug, not a
   workload. Jobs that sweep every team get 5 minutes and work in batches.
-- **Transcoding:** ffmpeg is the heaviest thing the server does (it is why a Basic dyno needs
-  `FFMPEG_THREADS=1`, see `server/deploy/HEROKU.md`). The derive job takes the oldest pending media
-  **per team in turn**, at most one at a time per team, so one team's 50 videos don't hold up
-  everyone's thumbnails. Past ~100 teams it moves to its own `worker` dyno.
+- **Derive:** ffmpeg (thumbnails and video posters, never transcoding) is the heaviest thing the
+  server does (see `server/deploy/HEROKU.md`). Each job is stopped after 2 minutes. The derive job
+  takes the oldest pending media **per team in turn**, at most one at a time per team, so one team's
+  50 videos don't hold up everyone's thumbnails. Past ~100 teams it moves to its own `worker` dyno.
 - **Bandwidth:** media is served from the media edge, and large uploads go straight to the bucket
   ("Large uploads"), so big files pass through the dyno neither way. Agents' downloads still pass
   through it unless they ask for `?redirect=1`. Heroku has a soft limit on bandwidth per app (2 TB

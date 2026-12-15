@@ -237,25 +237,25 @@ class MediaTest : ParityTest() {
     }
 
     @Test
-    fun `14 a video gets a poster, a mov also gets an mp4`() = parity {
+    fun `14 a video gets a poster, and the TS server also makes a mov an mp4`() = parity {
         assumeTrue(Media.ffmpegAvailable, "needs ffmpeg to make test clips")
         val (_, mp4) = readyOnUpdate(Media.clip("mp4", 1.0), "clip.mp4", "video/mp4")
         assertEquals("ready", mp4["status"].s)
         assertEquals("video", mp4["kind"].s)
-        // The Kotlin server also makes every video a playback copy (`video`), after it is ready (migration 078).
-        if (Parity.kotlin) {
-            assertTrue(mp4["variants"].arr.map { it.s }.containsAll(listOf("original", "poster")), mp4["variants"].toString())
-        } else {
-            assertEquals(arr("original", "poster"), mp4["variants"])
-        }
+        assertEquals(arr("original", "poster"), mp4["variants"])
         assertTrue(mp4["durationMs"].int in 900..1100, "duration ${mp4["durationMs"]}")
         val poster = owner.get("/media/${mp4["id"].s}/poster")
         assertEquals("image/jpeg", poster.headers[HttpHeaders.ContentType])
 
         val (_, mov) = readyOnUpdate(Media.clip("mov", 0.5), "clip.mov", "video/quicktime")
         assertEquals("ready", mov["status"].s)
-        assertTrue(mov["variants"].arr.map { it.s }.containsAll(listOf("poster", "video")), mov["variants"].toString())
-        assertEquals("video/mp4", owner.get("/media/${mov["id"].s}/video").headers[HttpHeaders.ContentType])
+        // The Kotlin server never transcodes: every video plays as uploaded (15 Dec 2026).
+        if (Parity.kotlin) {
+            assertEquals(arr("original", "poster"), mov["variants"])
+        } else {
+            assertTrue(mov["variants"].arr.map { it.s }.containsAll(listOf("poster", "video")), mov["variants"].toString())
+            assertEquals("video/mp4", owner.get("/media/${mov["id"].s}/video").headers[HttpHeaders.ContentType])
+        }
     }
 
     @Test

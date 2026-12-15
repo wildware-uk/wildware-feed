@@ -36,7 +36,7 @@ data class Config(
     /** FFMPEG_THREADS: ffmpeg's thread cap (null: ffmpeg decides). DERIVE_WORKERS: derivations at once. */
     val ffmpegThreads: Int? = null,
     val deriveWorkers: Int = 2,
-    /** LARGE_MEDIA_BYTES: originals bigger than this are measured from a link, never fetched whole or transcoded. */
+    /** LARGE_MEDIA_BYTES: pictures bigger than this are measured from a link, never fetched whole or thumbnailed. */
     val largeMediaBytes: Long = dev.wildware.feed.server.media.Derive.LARGE_BYTES,
     /**
      * WEB_DIR: the web app's bundle, served at the site's root. Unset: the `web` folder of the

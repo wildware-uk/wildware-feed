@@ -76,13 +76,10 @@ class ServeTest {
     }
 
     @Test
-    fun `poster seek times and playable codecs`() {
+    fun `poster seek times`() {
         assertEquals("1", FfmpegTools.js(FfmpegTools.posterSeconds(null)))
         assertEquals("1", FfmpegTools.js(FfmpegTools.posterSeconds(5000)))
         assertEquals("0.25", FfmpegTools.js(FfmpegTools.posterSeconds(500)))
         assertEquals("0.6", FfmpegTools.js(FfmpegTools.posterSeconds(1200)))
-        assertTrue(FfmpegTools.webPlayable("video/mp4", FfmpegTools.Probe(1, 2, 2, "h264", null)))
-        assertFalse(FfmpegTools.webPlayable("video/mp4", FfmpegTools.Probe(1, 2, 2, "h264", "opus")))
-        assertFalse(FfmpegTools.webPlayable("video/quicktime", FfmpegTools.Probe(1, 2, 2, "h264", "aac")))
     }
 }
