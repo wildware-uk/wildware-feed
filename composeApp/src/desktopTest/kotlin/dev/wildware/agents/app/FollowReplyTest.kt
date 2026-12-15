@@ -288,6 +288,27 @@ class FollowReplyTest {
     }
 
     @Test
+    fun anOlderPageThatShowedStaysWhenAHeldCardDropsBelowIt() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        fun split(vararg sections: Pair<String, List<FeedItem.Update>>) =
+            FakeFeed.state.copy(openThread = many[3], sections = sections.map { (label, items) -> FeedSection(label, items) })
+        // Card 1 is an old card, pinned. The owner types in card 4's box, which holds the order.
+        state = split("Pinned" to many.take(1), "Today" to many.subList(1, 6))
+        show(startAt = "c3")
+        onNode(replyBox).performTextInput("A draft")
+        waitForIdle()
+        // An older page loads and shows below, and they wheel down to it.
+        state = split("Pinned" to many.take(1), "Today" to many.subList(1, 6), "Yesterday" to many.subList(6, 12))
+        waitForIdle()
+        repeat(10) { onRoot().performMouseInput { moveTo(center); scroll(2000f) }; waitForIdle() }
+        assertTrue((7..12).any { shown(it) }, "the older page shows")
+        // Card 1 is unpinned: it drops to its own day, below the older page. That page used to go
+        // back to waiting, gone from under the owner.
+        state = split("Today" to many.subList(1, 6), "Yesterday" to many.subList(6, 12), "Last week" to many.take(1))
+        waitForIdle()
+        assertTrue((7..12).any { shown(it) }, "the older page still shows")
+    }
+
+    @Test
     fun aCardFallingToALowerSectionFromTheTopOfTheScreenLeavesTheViewWhereItWas() = runDesktopComposeUiTest(width = 1440, height = 900) {
         fun split(top: List<FeedItem.Update>, rest: List<FeedItem.Update>) =
             FakeFeed.state.copy(openThread = null, sections = listOf(FeedSection("Pinned", top), FeedSection("Today", rest)))
