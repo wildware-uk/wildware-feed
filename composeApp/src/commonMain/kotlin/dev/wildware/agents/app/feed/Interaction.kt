@@ -1048,6 +1048,9 @@ class FeedUi(
     /** The card the feed follows to its new place, until it moves up or the wait runs out. */
     var following by mutableStateOf<Follow?>(null)
 
+    /** Where the feed was, for keeping it there when cards move ([KeepPlace]). Not state: nothing redraws for it. */
+    internal var listPlace: FeedPlace? = null
+
     /**
      * Follows card [id] once it moves: what sending a reply from its box in the feed asks. A reply
      * sent from anywhere else (the phone's thread screen, a card on its own, a board card) leaves
@@ -1679,6 +1682,25 @@ internal fun movedIds(before: List<String>, after: List<String>): Set<String> {
         i = back[i]
     }
     return seq.filterTo(HashSet()) { it !in kept }
+}
+
+/**
+ * The cards in both lists that went up past a card that was above them in [before]: the cards a
+ * reply sent up the feed. The cards they went past only slid down, so they don't count, however
+ * many cards went up at once. (Cards only ever go up: a reply makes a card the newest.)
+ */
+internal fun jumpedUp(before: List<String>, after: List<String>): Set<String> {
+    val was = HashMap<String, Int>()
+    before.forEach { was.getOrPut(it) { was.size } }
+    val jumped = HashSet<String>()
+    // From the bottom up: the highest old place of the cards below each one so far.
+    var highestBelow = Int.MAX_VALUE
+    for (id in after.asReversed()) {
+        val at = was[id] ?: continue
+        if (highestBelow < at) jumped += id
+        highestBelow = minOf(highestBelow, at)
+    }
+    return jumped
 }
 
 /**

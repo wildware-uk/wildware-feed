@@ -63,6 +63,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -557,7 +558,7 @@ private fun PhoneFeed(ui: FeedUi, safeArea: SafeArea, startAt: String?, widthPx:
                 }
                 LoadOlderWhenNearEnd(ui, list)
                 ScrollToRevealed(ui, list, itemsBefore = 2)
-                    KeepPlace(ui, list, itemsBefore = 2, keepsWritingStill = false)
+                KeepPlace(ui, list, itemsBefore = 2, keepsWritingStill = false)
                 ScrollToTopWhenAsked(ui, list)
             }
             // Tapping the status bar area scrolls to the top, as it does across iOS.
@@ -782,16 +783,21 @@ private fun EndFollow(ui: FeedUi, list: LazyListState, target: FeedUi.Follow): I
  * Keeps the owner's place when the feed's order changes under them. Cards go by latest activity,
  * so a reply sends its card to the top. The list on its own holds on to its first card on screen,
  * so when that card is the one that moved, the view went to the top with it: a big jump, unasked.
- * Instead the view holds on to the first card on screen that didn't move.
+ * Instead the view holds on to the first card on screen that didn't move ([jumpedUp]).
  *
  * The one card the view goes with is the one the owner just replied on from its box in the feed
- * ([FeedUi.following]): it lands at the top in the same frame as the card does, so the card and
- * its box never leave the screen and nothing scrolls through the feed to get there. A card that
- * ends up first takes the feed right back to its top, which also lets held updates in.
+ * ([FeedUi.following]). While it is on screen it stays exactly where it is: the cards held back
+ * while they typed go in as they send, above it, and then their reply takes it up, and through
+ * both the card and its box hold still. Off screen, the view goes to it once it lands. A card that
+ * ends up first takes the feed back to its top, as far as keeping the card still allows.
  *
  * Asked for as the new cards go in, before the list is laid out with them, so nothing jumps even
- * for a frame. The owner's own scrolling and a card they asked to go to are left alone, as is the
- * card being written in ([KeepWritingCardStill], when [keepsWritingStill]).
+ * for a frame. That holds mid-scroll too: the list would jump in its very next frame, so the
+ * place is kept at once, which stops the fling. A card the owner asked to go to is left alone, as
+ * is the card being written in ([KeepWritingCardStill], when [keepsWritingStill]).
+ *
+ * The board, docs and media take the list's place on screen. What was on screen as they opened is
+ * kept ([FeedUi.listPlace]), so cards that moved meanwhile don't move the feed on the way back either.
  */
 @Composable
 private fun KeepPlace(ui: FeedUi, list: LazyListState, itemsBefore: Int, keepsWritingStill: Boolean) {
@@ -799,33 +805,65 @@ private fun KeepPlace(ui: FeedUi, list: LazyListState, itemsBefore: Int, keepsWr
     val target = ui.following
     // Read only while following: this runs on every change to the feed, and each read is a redraw.
     val room = if (target == null) 0 else EndFollow(ui, list, target)
-    val last = remember { arrayOfNulls<List<FeedSection>>(1) }
+    remember(list) { NotesPlaceOnLeaving(ui, list) }
     SideEffect {
-        val before = last[0]
-        last[0] = sections
-        if (before == null || before === sections) return@SideEffect
-        if (ui.revealing != null || list.isScrollInProgress) return@SideEffect
+        val seen = ui.listPlace
+        if (seen != null && seen.sections === sections && seen.onScreen == null) return@SideEffect
+        ui.listPlace = FeedPlace(sections)
+        val before = seen?.sections ?: return@SideEffect
+        if (before === sections || ui.revealing != null) return@SideEffect
+        val onScreen = seen.onScreen ?: OnScreen.of(list)
         val follow = ui.following
         val at = follow?.let { cardIndex(sections, it.id) }
-        if (follow != null && at != null && at < follow.from) {
+        if (follow != null && at != null) {
             val index = indexIn(sections, follow.id, itemsBefore) ?: return@SideEffect
-            if (at == 0) list.requestScrollToItem(0) else list.requestScrollToItem(index, -room)
-            ui.following = null
-            return@SideEffect
+            val shown = onScreen.keys.indexOf(follow.id)
+            // On screen: it stays exactly where it is, whatever moved around it (the cards held back
+            // while the owner typed going in as they send, then the reply taking the card up).
+            if (shown >= 0) list.requestScrollToItem(index, -onScreen.offsets[shown])
+            else if (at < follow.from) {
+                if (at == 0) list.requestScrollToItem(0) else list.requestScrollToItem(index, -room)
+            }
+            // Done once it has gone up. Pushed down by held cards going in, it goes up from there.
+            if (at < follow.from) ui.following = null else if (at > follow.from) ui.following = follow.copy(from = at)
+            if (shown >= 0 || at < follow.from) return@SideEffect
         }
-        val visible = list.layoutInfo.visibleItemsInfo
-        if (keepsWritingStill) {
+        if (keepsWritingStill && seen.onScreen == null) {
             val writing = ui.threadId?.takeIf { ui.isTyping(it) }
-            if (writing != null && visible.any { it.key == writing }) return@SideEffect
+            if (writing != null && writing in onScreen.keys) return@SideEffect
         }
-        val first = visible.firstOrNull { it.index == list.firstVisibleItemIndex }?.key as? String ?: return@SideEffect
-        val moved = movedIds(cardIds(before), cardIds(sections))
+        val first = onScreen.first as? String ?: return@SideEffect
+        val moved = jumpedUp(cardIds(before), cardIds(sections))
         if (first !in moved) return@SideEffect
-        val anchor = keptAnchor(visible.map { it.key }, moved, cardIds(sections).toHashSet()) ?: return@SideEffect
+        val anchor = keptAnchor(onScreen.keys, moved, cardIds(sections).toHashSet()) ?: return@SideEffect
         val index = indexIn(sections, anchor, itemsBefore) ?: return@SideEffect
-        list.requestScrollToItem(index, -visible.first { it.key == anchor }.offset)
+        list.requestScrollToItem(index, -onScreen.offsets[onScreen.keys.indexOf(anchor)])
     }
 }
+
+/** Notes what the feed showed as it leaves the screen, for [KeepPlace] to come back to. */
+private class NotesPlaceOnLeaving(private val ui: FeedUi, private val list: LazyListState) : RememberObserver {
+    override fun onRemembered() = Unit
+    override fun onAbandoned() = Unit
+    override fun onForgotten() {
+        val seen = ui.listPlace ?: return
+        ui.listPlace = FeedPlace(seen.sections, OnScreen.of(list))
+    }
+}
+
+/** The items on screen ([keys], top first, with their [offsets]) and the [first] of them. */
+internal class OnScreen(val first: Any?, val keys: List<Any>, val offsets: List<Int>) {
+    companion object {
+        fun of(list: LazyListState): OnScreen {
+            // From the first item scrolled to: a pinned heading, or a card in the top padding, can come before it.
+            val visible = list.layoutInfo.visibleItemsInfo.filter { it.index >= list.firstVisibleItemIndex }
+            return OnScreen(visible.firstOrNull()?.key, visible.map { it.key }, visible.map { it.offset })
+        }
+    }
+}
+
+/** The order the feed was last laid out in, and what was on screen if it has left the screen since. */
+internal class FeedPlace(val sections: List<FeedSection>, val onScreen: OnScreen? = null)
 
 /**
  * While the owner types a reply under a card, keeps that card where it is on screen as the feed

@@ -27,6 +27,7 @@ import dev.wildware.agents.app.feed.FeedState
 import dev.wildware.agents.app.feed.Level
 import dev.wildware.agents.app.feed.Presence
 import dev.wildware.agents.app.feed.Reply
+import dev.wildware.agents.app.feed.jumpedUp
 import dev.wildware.agents.app.feed.keptAnchor
 import dev.wildware.agents.app.feed.movedCards
 import dev.wildware.agents.app.feed.movedIds
@@ -172,6 +173,15 @@ class HeldOrderTest {
         // A new card on top, or one gone, moves nothing.
         assertEquals(emptySet(), movedIds(before, listOf("n") + before))
         assertEquals(emptySet(), movedIds(before, before - "c"))
+    }
+
+    @Test
+    fun theCardsThatWentUpAreTheOnesThatMovedHoweverManyThereAre() {
+        val before = listOf("a", "b", "c", "d", "e")
+        assertEquals(setOf("e"), jumpedUp(before, listOf("e", "a", "b", "c", "d")))
+        // Three cards went up past two: the three moved, though most of the feed did.
+        assertEquals(setOf("c", "d", "e"), jumpedUp(before, listOf("c", "d", "e", "a", "b")))
+        assertEquals(emptySet(), jumpedUp(before, listOf("n") + before - "c"))
     }
 
     @Test

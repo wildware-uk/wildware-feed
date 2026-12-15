@@ -11,7 +11,12 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -142,12 +147,13 @@ class FollowReplyTest {
         // Opened at card 4: it is the first card on screen.
         show(startAt = "c4")
         onNodeWithText("Card number 4").assertIsDisplayed()
+        val five = top("Card number 5")
         // An agent replies on card 4: it goes to the top of the feed. The list used to hold on to
         // it and go to the top too; the owner stays with the cards they were reading.
         state = bumped(4)
         waitForIdle()
         onNodeWithText("Card number 1").assertDoesNotExist()
-        onNodeWithText("Card number 5").assertIsDisplayed()
+        assertEquals(five, top("Card number 5"), "card 5 stays exactly where it was")
     }
 
     @Test
@@ -155,10 +161,60 @@ class FollowReplyTest {
         state = feed(cards)
         show(startAt = "c4")
         onNodeWithText("Card number 4").assertIsDisplayed()
+        val five = top("Card number 5")
         // As the owner's own reply from the thread screen does once it lands.
         state = bumped(4)
         waitForIdle()
         onNodeWithText("Card number 1").assertDoesNotExist()
-        onNodeWithText("Card number 5").assertIsDisplayed()
+        assertEquals(five, top("Card number 5"), "card 5 stays exactly where it was")
+    }
+
+    @Test
+    fun aCardThatMovedWhileTheBoardWasOpenLeavesTheFeedWhereItWas() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        state = feed(cards)
+        show(startAt = "c4")
+        val five = top("Card number 5")
+        onRoot().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.B) } }
+        waitForIdle()
+        onNodeWithText("Card number 5").assertDoesNotExist()
+        // The owner replies on card 4 from the board: it goes to the top of the feed meanwhile.
+        state = bumped(4)
+        waitForIdle()
+        onRoot().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.B) } }
+        waitForIdle()
+        // Back on the feed, it is where they left it, not at the top with card 4.
+        onNodeWithText("Card number 1").assertDoesNotExist()
+        assertEquals(five, top("Card number 5"), "card 5 is exactly where it was")
+    }
+
+    @Test
+    fun aCardAtTheTopOfTheScreenMovingUpMidScrollLeavesTheViewWhereItWas() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        state = feed(cards)
+        show(startAt = "c4")
+        // The owner is dragging the feed (finger still down) as an agent replies on card 4.
+        onRoot().performTouchInput {
+            down(Offset(720f, 600f))
+            moveBy(Offset(0f, -30f))
+        }
+        waitForIdle()
+        onNodeWithText("Card number 4").assertIsDisplayed()
+        val five = top("Card number 5")
+        state = bumped(4)
+        waitForIdle()
+        onNodeWithText("Card number 1").assertDoesNotExist()
+        assertEquals(five, top("Card number 5"), "card 5 stays exactly where it was")
+        onRoot().performTouchInput { up() }
+    }
+
+    @Test
+    fun whenMoreCardsGoUpThanTheyPassTheViewStillStaysWithTheCardsThatDidnt() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        state = feed(cards)
+        show(startAt = "c2")
+        onNodeWithText("Card number 4").assertIsDisplayed()
+        val four = top("Card number 4")
+        // Replies on cards 2 and 3, the top of the screen: both go up past card 1.
+        state = feed(listOf(cards[1], cards[2], cards[0]) + cards.drop(3))
+        waitForIdle()
+        assertEquals(four, top("Card number 4"), "card 4, the first that stayed, is exactly where it was")
     }
 }
