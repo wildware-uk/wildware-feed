@@ -1092,20 +1092,22 @@ class FeedUi(
         get() {
             val live = liveSections
             val typing = holdsFeed
-            // The order holds still while the feed list scrolls too, so a fling is never cut short
-            // ([KeepPlace]); the moves go in as it stops. The scrolling is read only when there is
-            // something to hold, so a scroll starting or stopping redraws nothing otherwise.
-            val scrolling = !typing && (held != null || live !== shownFrom) && feedList?.isScrollInProgress == true
             val view = Triple(filter, tagFilter, state.current.slug)
+            // The order holds still while the feed list scrolls too, once cards on show change
+            // places, so a fling is never cut short ([KeepPlace]); the moves go in as it stops. New
+            // cards alone (an older page, a new card) don't hold it. The scrolling is read only when
+            // there is something to hold, so a scroll starting or stopping redraws nothing otherwise.
+            val scrolling = !typing && (held != null || live !== shownFrom) && feedList?.isScrollInProgress == true &&
+                (held != null || view == shownView && shownLast?.let { movedBetween(it, live, cardIds(live)).isNotEmpty() } == true)
             val shown = if (!typing && !scrolling) {
                 held = null
                 live
             } else {
                 val scope = HeldScope(view.first, view.second, view.third, letInSerial)
                 // A scroll holds the order as it was last shown, before this change came in.
-                val from = if (scrolling && held == null && view == shownView) shownLast ?: live else live
+                val from = if (scrolling && view == shownView) shownLast ?: live else live
                 val keep = held?.takeIf { it.scope == scope } ?: HeldOrder(from, scope).also { held = it }
-                keep.arrange(live)
+                keep.arrange(live, passNew = scrolling)
             }
             shownFrom = live
             shownLast = shown
@@ -1654,14 +1656,36 @@ private class HeldOrder(private val order: List<FeedSection>, val scope: HeldSco
     var waiting = 0
         private set
 
-    fun arrange(live: List<FeedSection>): List<FeedSection> {
-        if (live === from) return shown
+    private var passedNew = false
+
+    /**
+     * The held order, with [live]'s newest content in each card. New cards wait, except with
+     * [passNew] (a scroll holding the order): then those below the last held card show, so an
+     * older page arriving mid-fling is there to fling on into.
+     */
+    fun arrange(live: List<FeedSection>, passNew: Boolean = false): List<FeedSection> {
+        if (live === from && passNew == passedNew) return shown
         val byId = HashMap<String, FeedItem>()
         live.forEach { s -> s.items.forEach { byId[it.id] = it } }
-        shown = order.map { s -> s.copy(items = s.items.mapNotNull { byId[it.id] }) }.filter { it.items.isNotEmpty() }
-        waiting = byId.keys.count { it !in ids } + movedCards(shown, live)
+        val kept = order.map { s -> s.copy(items = s.items.mapNotNull { byId[it.id] }) }.filter { it.items.isNotEmpty() }
+        waiting = byId.keys.count { it !in ids } + movedCards(kept, live)
+        shown = if (passNew) withNewBelow(kept, live) else kept
         from = live
+        passedNew = passNew
         return shown
+    }
+
+    private fun withNewBelow(kept: List<FeedSection>, live: List<FeedSection>): List<FeedSection> {
+        val flat = live.flatMap { s -> s.items.map { s.label to it } }
+        val last = flat.indexOfLast { it.second.id in ids }
+        if (last == flat.lastIndex) return kept
+        val out = kept.toMutableList()
+        for ((label, item) in flat.subList(last + 1, flat.size)) {
+            val end = out.lastOrNull()
+            if (end != null && end.label == label) out[out.lastIndex] = end.copy(items = end.items + item)
+            else out += FeedSection(label, listOf(item))
+        }
+        return out
     }
 }
 

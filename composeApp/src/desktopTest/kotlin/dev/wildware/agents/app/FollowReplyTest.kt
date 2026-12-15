@@ -215,6 +215,40 @@ class FollowReplyTest {
         assertTrue(top("Card number $n") < top("Card number 1"), "card $n went up as the fling stopped")
     }
 
+    /**
+     * Flings toward the end of a feed of 12 cards; mid-fling an older page of 12 more arrives, with
+     * the first card on screen going to the top too when [alsoMoves]. Gives the lowest card on
+     * screen once the fling has had time to carry on.
+     */
+    private fun ComposeUiTest.olderPageMidFling(alsoMoves: Boolean): Int {
+        val many = (1..24).map { n -> cards[0].copy(id = "c$n", title = "Card number $n", body = "What card $n says.") }
+        fun shown(n: Int) = onAllNodesWithText("Card number $n").fetchSemanticsNodes().isNotEmpty()
+        state = feed(many.take(12))
+        show(startAt = "c8")
+        mainClock.autoAdvance = false
+        onRoot().performTouchInput { swipeUp(startY = 800f, endY = 300f, durationMillis = 100) }
+        mainClock.advanceTimeBy(48)
+        val n = (1..12).first { shown(it) }
+        state = feed(if (alsoMoves) listOf(many[n - 1]) + many.filter { it.id != "c$n" } else many)
+        mainClock.advanceTimeBy(400)
+        val lowest = (1..24).last { shown(it) }
+        mainClock.autoAdvance = true
+        waitForIdle()
+        return lowest
+    }
+
+    @Test
+    fun anOlderPageArrivingMidFlingIsThereToFlingOnInto() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        // It used to wait for the fling to stop, so the fling hit the old end and stopped dead.
+        assertTrue(olderPageMidFling(alsoMoves = false) > 13, "the fling went on past card 12")
+    }
+
+    @Test
+    fun anOlderPageArrivingMidFlingAsACardMovesIsThereToFlingOnInto() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        // The move waits for the fling to stop; the older page doesn't.
+        assertTrue(olderPageMidFling(alsoMoves = true) > 13, "the fling went on past card 12")
+    }
+
     @Test
     fun aCardFallingToALowerSectionFromTheTopOfTheScreenLeavesTheViewWhereItWas() = runDesktopComposeUiTest(width = 1440, height = 900) {
         fun split(top: List<FeedItem.Update>, rest: List<FeedItem.Update>) =
