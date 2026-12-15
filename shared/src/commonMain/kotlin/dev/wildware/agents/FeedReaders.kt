@@ -840,7 +840,7 @@ internal class PresenceReader(
     var agents: List<LiveAgentView> = emptyList(); private set
     var names: Map<String, String> = emptyMap(); private set
 
-    override val watched = setOf("agent.presence", "agent.created", "agent.revoked", StreamEvent.Resync)
+    override val watched = setOf("agent.presence", "agent.created", "agent.renamed", "agent.revoked", StreamEvent.Resync)
 
     override suspend fun load(replace: Boolean) = apply(client.liveAgents())
 
@@ -863,7 +863,7 @@ internal class PresenceReader(
     override val cacheKey = "agents"
 
     override fun saveTo(cache: FeedCache, key: String) =
-        cache.save(key, AgentsSnapshot(seq = seq, agents = agents), AgentsSnapshot.serializer(), cacheScope)
+        cache.save(key, AgentsSnapshot(seq = seq, agents = agents, names = names), AgentsSnapshot.serializer(), cacheScope)
 
     override fun restoreFrom(cache: FeedCache, key: String): Boolean {
         val kept = cache.read(key, AgentsSnapshot.serializer()) ?: return false
@@ -875,7 +875,7 @@ internal class PresenceReader(
 
     internal fun apply(next: AgentsSnapshot) {
         agents = next.agents
-        names = names + next.agents.associate { it.agentId to it.name }
+        names = names + next.names + next.agents.associate { it.agentId to it.name }
         seq = next.seq
         loaded = true
     }

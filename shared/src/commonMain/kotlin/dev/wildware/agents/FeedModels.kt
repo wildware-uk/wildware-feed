@@ -667,6 +667,8 @@ data class AgentsSnapshot(
     val seq: Long,
     val at: String = "",
     val agents: List<LiveAgentView> = emptyList(),
+    /** Only in the device's kept copy: names the app learned from events (a teammate never has a session). */
+    val names: Map<String, String> = emptyMap(),
 )
 
 /**

@@ -7,6 +7,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -71,6 +73,25 @@ class FeedCacheTest {
         assertTrue(fresh.loaded)
         assertFalse(fresh.cached)
         assertTrue(dashboard.ready.value)
+    }
+
+    @Test
+    fun `a name learned from an event is still known on the next launch offline`() = runTest {
+        val store = MemoryTextStore()
+        val server = FakeDashboard(testScheduler).filled()
+        val dashboard = started(server, cache(store))
+        server.seq = 20
+        server.connections.single().event("agent.created", 20, buildJsonObject { put("agentId", "mate1"); put("name", "mate-names") })
+        runCurrent()
+        assertEquals("mate-names", dashboard.agentNames.value["mate1"])
+        advanceTimeBy(1_500)
+        runCurrent()
+        dashboard.stop()
+
+        // Next launch: the network is slow, so only what the device kept can name it.
+        val slow = FakeDashboard(testScheduler).filled().apply { readDelayMillis = 5_000 }
+        val reopened = started(slow, cache(store))
+        assertEquals("mate-names", reopened.agentNames.value["mate1"], "a helper that only replied is not Removed agent")
     }
 
     @Test
