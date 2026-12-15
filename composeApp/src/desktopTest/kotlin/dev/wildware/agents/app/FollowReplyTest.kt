@@ -221,8 +221,6 @@ class FollowReplyTest {
      * screen once the fling has had time to carry on.
      */
     private fun ComposeUiTest.olderPageMidFling(alsoMoves: Boolean): Int {
-        val many = (1..24).map { n -> cards[0].copy(id = "c$n", title = "Card number $n", body = "What card $n says.") }
-        fun shown(n: Int) = onAllNodesWithText("Card number $n").fetchSemanticsNodes().isNotEmpty()
         state = feed(many.take(12))
         show(startAt = "c8")
         mainClock.autoAdvance = false
@@ -247,6 +245,46 @@ class FollowReplyTest {
     fun anOlderPageArrivingMidFlingAsACardMovesIsThereToFlingOnInto() = runDesktopComposeUiTest(width = 1440, height = 900) {
         // The move waits for the fling to stop; the older page doesn't.
         assertTrue(olderPageMidFling(alsoMoves = true) > 13, "the fling went on past card 12")
+    }
+
+    private val many = (1..24).map { n -> cards[0].copy(id = "c$n", title = "Card number $n", body = "What card $n says.") }
+    private fun ComposeUiTest.shown(n: Int) = onAllNodesWithText("Card number $n").fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun withADraftInItsBoxAnOlderPageStillShowsAsTheOwnerScrollsDown() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        state = feed(many.take(12), open = many[7])
+        show(startAt = "c8")
+        // A draft: the box keeps the cursor as the owner wheels on down the feed, which holds its order.
+        onNode(replyBox).performTextInput("A draft")
+        waitForIdle()
+        // An older page loads.
+        state = feed(many, open = many[7])
+        waitForIdle()
+        repeat(10) { onRoot().performMouseInput { moveTo(center); scroll(2000f) }; waitForIdle() }
+        // The older page used to wait for the box to let go, so the feed stopped at card 12.
+        assertTrue((13..24).any { shown(it) }, "the older page shows")
+    }
+
+    @Test
+    fun anOlderPageShownMidScrollStaysAsTheOwnerStartsTyping() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        // Card 7's thread is open, so its reply box shows once it loads.
+        state = feed(many.take(6), open = many[6])
+        show(startAt = "c3")
+        // The owner is dragging the feed down as card 3, first on screen, goes up and an older page
+        // arrives: the order holds for the drag, the older page shows.
+        onRoot().performTouchInput { down(Offset(720f, 600f)); moveBy(Offset(0f, -30f)) }
+        waitForIdle()
+        state = feed(listOf(many[2]) + many.filter { it.id != "c3" }.take(7), open = many[6])
+        waitForIdle()
+        onRoot().performTouchInput { repeat(10) { moveBy(Offset(0f, -150f)) } }
+        waitForIdle()
+        assertTrue(shown(7), "card 7, from the older page, shows")
+        // They start a reply on it, still dragging: typing holds the order now, and it used to hide
+        // the older page, the card being written in with it.
+        onNode(replyBox).performTextInput("A reply")
+        waitForIdle()
+        assertTrue(shown(7), "card 7 is still there")
+        onRoot().performTouchInput { up() }
     }
 
     @Test
