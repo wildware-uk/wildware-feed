@@ -149,6 +149,21 @@ class TeammatesTest {
     }
 
     @Test
+    fun `a released teammate's posts still carry its name in what the apps load`() = withApp { app, key ->
+        val (_, leadToken) = app.agents.mint("astra")
+        val mate = teammate(leadToken, "mate-names")
+        assertFalse(call(leadToken, "create_project", buildJsonObject { put("name", "work") }).second.isError())
+        val posted = call(mate, "post_update", buildJsonObject { put("channel", "work"); put("title", "From the helper"); put("body", "hello") })
+        assertFalse(posted.second.isError(), "$posted")
+        suspend fun loaded(path: String, field: String): JsonObject =
+            Wire.json.parseToJsonElement(client.get(path) { header("Authorization", "Bearer $key") }.bodyAsText()).jsonObject[field]!!.jsonObject
+        val author = app.db.one("SELECT agent_id FROM updates LIMIT 1") { it.getString(1) }!!
+        assertEquals("mate-names", loaded("/api/snapshot", "agentNames")[author]!!.jsonPrimitive.content)
+        assertFalse(call(leadToken, "release_teammate", buildJsonObject { put("name", "mate-names") }).second.isError())
+        assertEquals("mate-names", loaded("/api/snapshot", "agentNames")[author]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun `release and idle expiry end the token, and removing the lead ends its teammates`() = withApp { app, key ->
         val (lead, leadToken) = app.agents.mint("astra")
         val a = teammate(leadToken, "mate-a")

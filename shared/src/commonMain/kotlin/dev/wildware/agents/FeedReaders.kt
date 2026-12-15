@@ -844,6 +844,22 @@ internal class PresenceReader(
 
     override suspend fun load(replace: Boolean) = apply(client.liveAgents())
 
+    /**
+     * A new agent (a teammate, say, that never opens a session) or a rename tells its name on the
+     * event itself, so what it posts next is never "Removed agent" while the feed waits for its next read.
+     */
+    override fun handle(event: StreamEvent) {
+        if (event.type == "agent.created" || event.type == "agent.renamed") {
+            val id = event.payload.string("agentId")
+            val name = event.payload.string("name")
+            if (id != null && !name.isNullOrBlank()) {
+                names = names + (id to name)
+                onChange()
+            }
+        }
+        super.handle(event)
+    }
+
     override val cacheKey = "agents"
 
     override fun saveTo(cache: FeedCache, key: String) =

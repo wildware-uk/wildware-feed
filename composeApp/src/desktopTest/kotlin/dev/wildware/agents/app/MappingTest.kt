@@ -486,6 +486,21 @@ class MappingTest {
     }
 
     @Test
+    fun aReleasedTeammateKeepsItsNameOnWhatItPostedAndIsNotOnline() {
+        // A teammate (server migration 091) is revoked when released, but its row stays: the name is known.
+        mapper.knownAgentNames = mapOf("mate1" to "mate-names")
+        val post = postOf(
+            line(
+                "m1", "agent:mate1", noon - 20_000,
+                acks = listOf(AckView("k1", agentId = "mate1", card = CardRef(CardKinds.Message, "m1"), messageId = "m1", state = "done")),
+            ).copy(authorName = "Removed agent"), // what the feed said before it heard the name
+        )
+        assertEquals("mate-names", (post.author as dev.wildware.agents.app.feed.Author.AgentAuthor).agent.name)
+        assertEquals("mate-names", post.acks.done.single().name)
+        assertEquals(dev.wildware.agents.app.feed.Presence.Offline, post.acks.done.single().presence)
+    }
+
+    @Test
     fun anOwnersReplyNobodyHasIsNotDelivered() {
         val post = postOf(
             line("m1", "agent:a1", noon - 60_000),

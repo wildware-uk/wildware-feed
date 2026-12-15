@@ -527,6 +527,24 @@ class FeedEngineTest {
     }
 
     @Test
+    fun `an agent that never goes online still has its name from the event that made it`() = runTest {
+        val server = FakeDashboard(testScheduler)
+        val dashboard = started(server)
+        assertEquals(null, dashboard.agentNames.value["mate1"])
+
+        server.seq = 11
+        server.connections.single().event("agent.created", 11, payload("agentId" to "mate1", "name" to "mate-names"))
+        runCurrent()
+        assertEquals("mate-names", dashboard.agentNames.value["mate1"])
+
+        // Released: it is revoked, and its name stays for what it posted.
+        server.seq = 12
+        server.connections.single().event("agent.revoked", 12, payload("agentId" to "mate1"))
+        runCurrent()
+        assertEquals("mate-names", dashboard.agentNames.value["mate1"])
+    }
+
+    @Test
     fun `a new or removed agent re-reads the agent list and tells the member lists`() = runTest {
         val server = FakeDashboard(testScheduler)
         val dashboard = started(server)

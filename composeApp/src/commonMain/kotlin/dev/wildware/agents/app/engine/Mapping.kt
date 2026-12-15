@@ -214,7 +214,9 @@ internal class FeedMapper(
             lines.forEach { line -> line.message.agentId?.let { put(it, line.authorName) } }
         }
         feed.waiting.forEach { put(it.request.agentId, it.agentName) }
-    }
+        // "Removed agent" is only the feed's guess for a name it hadn't heard yet (an agent made since it
+        // read): it must never hide the real name the agent list has.
+    }.filterValues { it != RemovedAgentName }
 
     private fun dev.wildware.agents.TagView.toCardTag() = CardTag(id, name, colour, projectId)
 
