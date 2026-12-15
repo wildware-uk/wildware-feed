@@ -375,9 +375,9 @@ class Teams(
 
     private val plans = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Plan>>()
 
-    /** Bytes this team's media and their derivatives take. */
+    /** Bytes this team's media and their derivatives take. Removed media are gone from the bucket, so they don't count. */
     fun storageUsed(): Long {
-        val media = db.one("SELECT coalesce(sum(bytes), 0) FROM media WHERE team_id = :team") { it.getLong(1) } ?: 0
+        val media = db.one("SELECT coalesce(sum(bytes), 0) FROM media WHERE team_id = :team AND removed_at IS NULL") { it.getLong(1) } ?: 0
         val derived = db.one("SELECT coalesce(sum(bytes), 0) FROM derivatives WHERE team_id = :team") { it.getLong(1) } ?: 0
         return media + derived
     }

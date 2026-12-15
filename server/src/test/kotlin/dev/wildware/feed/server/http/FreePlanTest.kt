@@ -168,6 +168,22 @@ class FreePlanTest {
     }
 
     @Test
+    fun `removed files no longer count against the team's storage`() = withApp { app ->
+        val (id, _) = acmeWithAnn()
+        Tenant.with(id) {
+            val big = 450L * 1024 * 1024
+            app.db.update(
+                "INSERT INTO media (team_id, id, author, kind, mime, bytes, sha256, status, created_at) VALUES (:team, 'M1', 'human', 'image', 'image/png', ?, 'abc', 'ready', 1)", big,
+            )
+            assertEquals(big, app.teams.storageUsed())
+            assertFailsWith<PlanLimit> { app.teams.checkStorage(100L * 1024 * 1024) }
+            app.db.update("UPDATE media SET removed_at = 2, removed_after_days = 30 WHERE team_id = :team AND id = 'M1'")
+            assertEquals(0L, app.teams.storageUsed())
+            app.teams.checkStorage(100L * 1024 * 1024)
+        }
+    }
+
+    @Test
     fun `history older than 30 days is hidden on the free plan, kept, and shows again on upgrade`() = withApp { app ->
         val (id, auth) = acmeWithAnn()
         val oldId = Tenant.with(id) {
