@@ -29,6 +29,7 @@ import dev.wildware.agents.app.feed.Presence
 import dev.wildware.agents.app.feed.Reply
 import dev.wildware.agents.app.feed.jumpedUp
 import dev.wildware.agents.app.feed.keptAnchor
+import dev.wildware.agents.app.feed.movedBetween
 import dev.wildware.agents.app.feed.movedCards
 import dev.wildware.agents.app.feed.movedIds
 import kotlin.test.Test
@@ -182,6 +183,23 @@ class HeldOrderTest {
         // Three cards went up past two: the three moved, though most of the feed did.
         assertEquals(setOf("c", "d", "e"), jumpedUp(before, listOf("c", "d", "e", "a", "b")))
         assertEquals(emptySet(), jumpedUp(before, listOf("n") + before - "c"))
+    }
+
+    @Test
+    fun aCardThatChangedSectionMovedItselfAndTheCardsItFellPastDidNot() {
+        fun card(id: String): FeedItem = FakeFeed.state.sections.flatMap { it.items }.filterIsInstance<FeedItem.Update>().first().copy(id = id)
+        fun sections(vararg s: Pair<String, List<String>>) = s.map { (label, ids) -> FeedSection(label, ids.map(::card)) }
+        // Question b answered: it leaves "Waiting on you" and falls below c, d and e.
+        val before = sections("Waiting on you" to listOf("a", "b"), "Today" to listOf("c", "d", "e", "f"))
+        val after = sections("Waiting on you" to listOf("a"), "Today" to listOf("c", "d", "e", "b", "f"))
+        val ids = after.flatMap { s -> s.items.map { it.id } }
+        assertEquals(setOf("b"), movedBetween(before, after, ids))
+        // Read as one list, the cards it fell past look as if they went up.
+        assertEquals(setOf("c", "d", "e"), jumpedUp(before.flatMap { s -> s.items.map { it.id } }, ids))
+        // Unpinned too, alongside a reply taking f up.
+        val pinned = sections("Pinned" to listOf("a"), "Today" to listOf("b", "c", "f"))
+        val unpinned = sections("Today" to listOf("f", "b", "a", "c"))
+        assertEquals(setOf("a", "f"), movedBetween(pinned, unpinned, listOf("f", "b", "a", "c")))
     }
 
     @Test

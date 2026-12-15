@@ -9,7 +9,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.onRoot
@@ -26,6 +28,7 @@ import dev.wildware.agents.app.feed.FakeFeed
 import dev.wildware.agents.app.feed.FeedEvent
 import dev.wildware.agents.app.feed.FeedItem
 import dev.wildware.agents.app.feed.FeedScreen
+import dev.wildware.agents.app.feed.FeedSection
 import dev.wildware.agents.app.feed.FeedState
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -188,22 +191,42 @@ class FollowReplyTest {
     }
 
     @Test
-    fun aCardAtTheTopOfTheScreenMovingUpMidScrollLeavesTheViewWhereItWas() = runDesktopComposeUiTest(width = 1440, height = 900) {
-        state = feed(cards)
-        show(startAt = "c4")
-        // The owner is dragging the feed (finger still down) as an agent replies on card 4.
-        onRoot().performTouchInput {
-            down(Offset(720f, 600f))
-            moveBy(Offset(0f, -30f))
-        }
+    fun aCardMovingUpMidFlingLetsTheFlingRunOnAndMovesItOnceItStops() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        val many = (1..30).map { n -> cards[0].copy(id = "c$n", title = "Card number $n", body = "What card $n says.") }
+        fun shown(n: Int) = onAllNodesWithText("Card number $n").fetchSemanticsNodes().isNotEmpty()
+        state = feed(many)
+        show(startAt = "c2")
+        mainClock.autoAdvance = false
+        // The owner flings the feed up, as phones do most.
+        onRoot().performTouchInput { swipeUp(startY = 800f, endY = 300f, durationMillis = 100) }
+        mainClock.advanceTimeBy(48)
+        // Mid-fling, an agent replies on the first card on screen: it goes to the top of the feed.
+        val n = (1..30).first { shown(it) }
+        state = feed(listOf(many[n - 1]) + many.filter { it.id != "c$n" })
+        mainClock.advanceTimeByFrame()
+        val next = top("Card number ${n + 1}")
+        mainClock.advanceTimeBy(64)
+        // Keeping the place used to stop the fling dead, the frame the change went in.
+        assertTrue(top("Card number ${n + 1}") < next - 20, "the fling runs on")
+        mainClock.autoAdvance = true
         waitForIdle()
-        onNodeWithText("Card number 4").assertIsDisplayed()
-        val five = top("Card number 5")
-        state = bumped(4)
+        // Once it stops the move goes in: card n is the newest, above card 1.
+        repeat(8) { onRoot().performMouseInput { moveTo(center); scroll(-2000f) }; waitForIdle() }
+        assertTrue(top("Card number $n") < top("Card number 1"), "card $n went up as the fling stopped")
+    }
+
+    @Test
+    fun aCardFallingToALowerSectionFromTheTopOfTheScreenLeavesTheViewWhereItWas() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        fun split(top: List<FeedItem.Update>, rest: List<FeedItem.Update>) =
+            FakeFeed.state.copy(openThread = null, sections = listOf(FeedSection("Pinned", top), FeedSection("Today", rest)))
+        state = split(cards.take(2), cards.drop(2))
+        show(startAt = "c2")
+        onNodeWithText("Card number 2").assertIsDisplayed()
+        val three = top("Card number 3")
+        // Card 2 is unpinned: it falls below cards 3 to 5. The view used to go down with it.
+        state = split(cards.take(1), listOf(cards[2], cards[3], cards[4], cards[1]) + cards.drop(5))
         waitForIdle()
-        onNodeWithText("Card number 1").assertDoesNotExist()
-        assertEquals(five, top("Card number 5"), "card 5 stays exactly where it was")
-        onRoot().performTouchInput { up() }
+        assertEquals(three, top("Card number 3"), "card 3, the first that stayed, is exactly where it was")
     }
 
     @Test

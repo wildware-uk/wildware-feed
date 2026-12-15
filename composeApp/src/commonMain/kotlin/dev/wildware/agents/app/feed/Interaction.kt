@@ -1,5 +1,6 @@
 package dev.wildware.agents.app.feed
 
+import androidx.compose.foundation.lazy.LazyListState
 import dev.wildware.agents.AlertPrefs
 import dev.wildware.agents.MediaRetention
 import dev.wildware.agents.OwnerActions
@@ -1090,14 +1091,35 @@ class FeedUi(
     val sections: List<FeedSection>
         get() {
             val live = liveSections
-            if (!holdsFeed) {
+            val typing = holdsFeed
+            // The order holds still while the feed list scrolls too, so a fling is never cut short
+            // ([KeepPlace]); the moves go in as it stops. The scrolling is read only when there is
+            // something to hold, so a scroll starting or stopping redraws nothing otherwise.
+            val scrolling = !typing && (held != null || live !== shownFrom) && feedList?.isScrollInProgress == true
+            val view = Triple(filter, tagFilter, state.current.slug)
+            val shown = if (!typing && !scrolling) {
                 held = null
-                return live
+                live
+            } else {
+                val scope = HeldScope(view.first, view.second, view.third, letInSerial)
+                // A scroll holds the order as it was last shown, before this change came in.
+                val from = if (scrolling && held == null && view == shownView) shownLast ?: live else live
+                val keep = held?.takeIf { it.scope == scope } ?: HeldOrder(from, scope).also { held = it }
+                keep.arrange(live)
             }
-            val scope = HeldScope(filter, tagFilter, state.current.slug, letInSerial)
-            val keep = held?.takeIf { it.scope == scope } ?: HeldOrder(live, scope).also { held = it }
-            return keep.arrange(live)
+            shownFrom = live
+            shownLast = shown
+            shownView = view
+            return shown
         }
+
+    /** The feed's list while it is on screen, whose scrolling holds the order still ([sections]). */
+    internal var feedList: LazyListState? = null
+
+    // What [sections] last gave, and from what: not state, nothing redraws for them.
+    private var shownFrom: List<FeedSection>? = null
+    private var shownLast: List<FeedSection>? = null
+    private var shownView: Any? = null
 
     /**
      * Reply boxes on screen that are open (the cursor in them, or words), by box, each naming its
@@ -1687,7 +1709,8 @@ internal fun movedIds(before: List<String>, after: List<String>): Set<String> {
 /**
  * The cards in both lists that went up past a card that was above them in [before]: the cards a
  * reply sent up the feed. The cards they went past only slid down, so they don't count, however
- * many cards went up at once. (Cards only ever go up: a reply makes a card the newest.)
+ * many cards went up at once. Within a section cards only go up: a reply makes a card the newest.
+ * A card that changes section can go down; [movedBetween] takes those out first.
  */
 internal fun jumpedUp(before: List<String>, after: List<String>): Set<String> {
     val was = HashMap<String, Int>()
@@ -1701,6 +1724,21 @@ internal fun jumpedUp(before: List<String>, after: List<String>): Set<String> {
         highestBelow = minOf(highestBelow, at)
     }
     return jumped
+}
+
+/**
+ * The cards that moved from [before] to [after] ([afterIds]: the cards of [after], in order). Those
+ * that went up past a card ([jumpedUp]), and those that changed section, which can go down: a card
+ * unpinned, a question answered leaving "Waiting on you". Those are left out while working out
+ * which went up, or every card they fell past would count as having gone up.
+ */
+internal fun movedBetween(before: List<FeedSection>, after: List<FeedSection>, afterIds: List<String>): Set<String> {
+    val sectionWas = HashMap<String, String>()
+    before.forEach { s -> s.items.forEach { sectionWas[it.id] = s.label } }
+    val switched = HashSet<String>()
+    after.forEach { s -> s.items.forEach { val was = sectionWas[it.id]; if (was != null && was != s.label) switched += it.id } }
+    if (switched.isEmpty()) return jumpedUp(cardIds(before), afterIds)
+    return jumpedUp(cardIds(before).filter { it !in switched }, afterIds.filter { it !in switched }) + switched
 }
 
 /**

@@ -64,7 +64,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.RememberObserver
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -413,7 +412,6 @@ private fun DesktopColumns(ui: FeedUi, showRail: Boolean, startAt: String?, feed
             }
             LoadOlderWhenNearEnd(ui, list)
             ScrollToRevealed(ui, list, itemsBefore = 1)
-            KeepWritingCardStill(ui, list, itemsBefore = 1)
             KeepPlace(ui, list, itemsBefore = 1, keepsWritingStill = true)
             ScrollToTopWhenAsked(ui, list)
             HoldArrivalsWhileAway(ui, list)
@@ -770,53 +768,108 @@ private fun ScrollToRevealed(ui: FeedUi, list: LazyListState, itemsBefore: Int) 
  * above the card once it lands.
  */
 @Composable
-private fun EndFollow(ui: FeedUi, list: LazyListState, target: FeedUi.Follow): Int {
+private fun EndFollow(ui: FeedUi, list: LazyListState) {
+    val target = ui.following ?: return
     LaunchedEffect(target) {
         withTimeoutOrNull(RevealWaitMillis) { snapshotFlow { list.isScrollInProgress }.first { it } }
         if (ui.following == target) ui.following = null
     }
     DisposableEffect(target) { onDispose { if (ui.following == target) ui.following = null } }
-    return with(LocalDensity.current) { 64.dp.roundToPx() }
 }
 
 /**
  * Keeps the owner's place when the feed's order changes under them. Cards go by latest activity,
  * so a reply sends its card to the top. The list on its own holds on to its first card on screen,
  * so when that card is the one that moved, the view went to the top with it: a big jump, unasked.
- * Instead the view holds on to the first card on screen that didn't move ([jumpedUp]).
+ * Instead the view holds on to the first card on screen that didn't move ([movedBetween]).
+ *
+ * The order holds still while the list scrolls ([FeedUi.sections]), so a fling is never cut
+ * short: the moves go in as it stops, and the place is kept then.
  *
  * The one card the view goes with is the one the owner just replied on from its box in the feed
  * ([FeedUi.following]). While it is on screen it stays exactly where it is: the cards held back
  * while they typed go in as they send, above it, and then their reply takes it up, and through
  * both the card and its box hold still. Off screen, the view goes to it once it lands. A card that
- * ends up first takes the feed back to its top, as far as keeping the card still allows.
+ * ends up first takes the feed back to its top, as far as keeping the card still allows. That ends
+ * as the owner scrolls or the feed leaves the screen ([EndFollow]).
+ *
+ * While the owner types under a card ([keepsWritingStill], on a desktop), that card stays where it
+ * is instead, as the feed changes around it: a card above it growing a reply, or one leaving. A tap
+ * on the pill lets the held cards in and goes to them: that once, it isn't held still.
  *
  * Asked for as the new cards go in, before the list is laid out with them, so nothing jumps even
- * for a frame. That holds mid-scroll too: the list would jump in its very next frame, so the
- * place is kept at once, which stops the fling. A card the owner asked to go to is left alone, as
- * is the card being written in ([KeepWritingCardStill], when [keepsWritingStill]).
+ * for a frame. A card the owner asked to go to is left alone.
  *
  * The board, docs and media take the list's place on screen. What was on screen as they opened is
  * kept ([FeedUi.listPlace]), so cards that moved meanwhile don't move the feed on the way back either.
+ *
+ * It runs on every change to the feed, so it is inline and works from a remembered observer rather
+ * than a composable or an effect of its own: each of those would be one more redraw every time.
+ * Whatever else it reads, it reads as it runs, not while drawing, so nothing redraws for it.
  */
+@Suppress("NOTHING_TO_INLINE")
 @Composable
-private fun KeepPlace(ui: FeedUi, list: LazyListState, itemsBefore: Int, keepsWritingStill: Boolean) {
+private inline fun KeepPlace(ui: FeedUi, list: LazyListState, itemsBefore: Int, keepsWritingStill: Boolean) {
+    EndFollow(ui, list)
+    val density = LocalDensity.current
+    val keeper = remember(list) { PlaceKeeper(ui, list) }
+    keeper.itemsBefore = itemsBefore
+    keeper.keepsWritingStill = keepsWritingStill
+    keeper.room = with(density) { 64.dp.roundToPx() }
     val sections = ui.sections
-    val target = ui.following
-    // Read only while following: this runs on every change to the feed, and each read is a redraw.
-    val room = if (target == null) 0 else EndFollow(ui, list, target)
-    remember(list) { NotesPlaceOnLeaving(ui, list) }
-    SideEffect {
+    // A new one for each new order: it keeps the place as it is remembered, once the change is drawn.
+    remember(sections) { PlaceChange(keeper, sections) }
+}
+
+/** One change to the feed's order, handed to [PlaceKeeper.changed] as it goes in. */
+private class PlaceChange(private val keeper: PlaceKeeper, private val sections: List<FeedSection>) : RememberObserver {
+    override fun onRemembered() = keeper.changed(sections)
+    override fun onForgotten() = Unit
+    override fun onAbandoned() = Unit
+}
+
+/**
+ * Tells the feed which list is on screen, so its order can hold still while that list scrolls
+ * ([FeedUi.feedList]), notes what the list showed as it leaves the screen, for coming back to,
+ * and keeps the place as the order changes ([KeepPlace]).
+ */
+private class PlaceKeeper(private val ui: FeedUi, private val list: LazyListState) : RememberObserver {
+    var itemsBefore = 0
+    var keepsWritingStill = false
+    // The room to leave above the followed card once it lands.
+    var room = 0
+    // The times held cards were let in, last seen.
+    private var letIn = ui.letInCount
+
+    override fun onRemembered() {
+        ui.feedList = list
+    }
+
+    override fun onAbandoned() = Unit
+    override fun onForgotten() {
+        if (ui.feedList === list) ui.feedList = null
+        val seen = ui.listPlace ?: return
+        ui.listPlace = FeedPlace(seen.sections, OnScreen.of(list))
+    }
+
+    fun changed(sections: List<FeedSection>) {
+        val tapped = letIn != ui.letInCount
+        letIn = ui.letInCount
+        place(sections, tapped)
+    }
+
+    private fun place(sections: List<FeedSection>, tapped: Boolean) {
+        val writing = if (keepsWritingStill) ui.threadId?.takeIf { ui.isTyping(it) } else null
         val seen = ui.listPlace
-        if (seen != null && seen.sections === sections && seen.onScreen == null) return@SideEffect
+        if (seen != null && seen.sections === sections && seen.onScreen == null) return
         ui.listPlace = FeedPlace(sections)
-        val before = seen?.sections ?: return@SideEffect
-        if (before === sections || ui.revealing != null) return@SideEffect
+        val before = seen?.sections ?: return
+        if (before === sections || ui.revealing != null) return
         val onScreen = seen.onScreen ?: OnScreen.of(list)
         val follow = ui.following
         val at = follow?.let { cardIndex(sections, it.id) }
         if (follow != null && at != null) {
-            val index = indexIn(sections, follow.id, itemsBefore) ?: return@SideEffect
+            val index = indexIn(sections, follow.id, itemsBefore) ?: return
             val shown = onScreen.keys.indexOf(follow.id)
             // On screen: it stays exactly where it is, whatever moved around it (the cards held back
             // while the owner typed going in as they send, then the reply taking the card up).
@@ -826,28 +879,29 @@ private fun KeepPlace(ui: FeedUi, list: LazyListState, itemsBefore: Int, keepsWr
             }
             // Done once it has gone up. Pushed down by held cards going in, it goes up from there.
             if (at < follow.from) ui.following = null else if (at > follow.from) ui.following = follow.copy(from = at)
-            if (shown >= 0 || at < follow.from) return@SideEffect
+            if (shown >= 0 || at < follow.from) return
         }
-        if (keepsWritingStill && seen.onScreen == null) {
-            val writing = ui.threadId?.takeIf { ui.isTyping(it) }
-            if (writing != null && writing in onScreen.keys) return@SideEffect
+        if (writing != null && seen.onScreen == null) {
+            val was = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == writing }
+            if (was != null) {
+                if (tapped || list.isScrollInProgress) return
+                val index = indexIn(sections, writing, itemsBefore) ?: return
+                if (index != was.index || list.firstVisibleItemIndex != index || list.firstVisibleItemScrollOffset != -was.offset) {
+                    list.requestScrollToItem(index, -was.offset)
+                }
+                return
+            }
         }
-        val first = onScreen.first as? String ?: return@SideEffect
-        val moved = jumpedUp(cardIds(before), cardIds(sections))
-        if (first !in moved) return@SideEffect
-        val anchor = keptAnchor(onScreen.keys, moved, cardIds(sections).toHashSet()) ?: return@SideEffect
-        val index = indexIn(sections, anchor, itemsBefore) ?: return@SideEffect
+        // Only when a card is first on screen: a heading there stays put on its own.
+        val first = onScreen.first as? String ?: return
+        val ids = cardIds(sections)
+        val cards = ids.toHashSet()
+        if (first !in cards) return
+        val moved = movedBetween(before, sections, ids)
+        if (first !in moved) return
+        val anchor = keptAnchor(onScreen.keys, moved, cards) ?: return
+        val index = indexIn(sections, anchor, itemsBefore) ?: return
         list.requestScrollToItem(index, -onScreen.offsets[onScreen.keys.indexOf(anchor)])
-    }
-}
-
-/** Notes what the feed showed as it leaves the screen, for [KeepPlace] to come back to. */
-private class NotesPlaceOnLeaving(private val ui: FeedUi, private val list: LazyListState) : RememberObserver {
-    override fun onRemembered() = Unit
-    override fun onAbandoned() = Unit
-    override fun onForgotten() {
-        val seen = ui.listPlace ?: return
-        ui.listPlace = FeedPlace(seen.sections, OnScreen.of(list))
     }
 }
 
@@ -864,34 +918,6 @@ internal class OnScreen(val first: Any?, val keys: List<Any>, val offsets: List<
 
 /** The order the feed was last laid out in, and what was on screen if it has left the screen since. */
 internal class FeedPlace(val sections: List<FeedSection>, val onScreen: OnScreen? = null)
-
-/**
- * While the owner types a reply under a card, keeps that card where it is on screen as the feed
- * changes around it: a card above it growing a reply, or one leaving. The feed's order already holds
- * still meanwhile ([FeedUi.sections]). Asked for as the new cards go in, before the list is laid out
- * with them, so nothing jumps even for a frame. The owner's own scrolling, and the feed following
- * their sent reply or going to a card they asked for, are left alone.
- */
-@Composable
-private fun KeepWritingCardStill(ui: FeedUi, list: LazyListState, itemsBefore: Int) {
-    val id = ui.threadId?.takeIf { ui.isTyping(it) } ?: return
-    val sections = ui.sections
-    // A tap on the pill lets the held cards in and goes to them: that once, the card isn't held still.
-    val letIn = ui.letInCount
-    val seen = remember { intArrayOf(letIn) }
-    SideEffect {
-        if (seen[0] != letIn) {
-            seen[0] = letIn
-            return@SideEffect
-        }
-        if (ui.following != null || ui.revealing != null || list.isScrollInProgress) return@SideEffect
-        // Where it was in the last layout, and where it is among the new cards.
-        val was = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id } ?: return@SideEffect
-        val index = indexIn(sections, id, itemsBefore) ?: return@SideEffect
-        if (index == was.index && list.firstVisibleItemIndex == index && list.firstVisibleItemScrollOffset == -was.offset) return@SideEffect
-        list.requestScrollToItem(index, -was.offset)
-    }
-}
 
 /** The sections and their cards, hung off a timeline rail. */
 /**
