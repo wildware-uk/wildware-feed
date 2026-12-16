@@ -431,7 +431,7 @@ fun FeedHeader(ui: FeedUi, compact: Boolean, modifier: Modifier = Modifier) {
                 }
                 OutboxLine(ui)
             }
-            NewTaskButton(ui, compact, Modifier.padding(end = if (compact) 2.dp else 10.dp))
+            if (state.current.slug != null) NewTaskButton(ui, compact, Modifier.padding(end = if (compact) 2.dp else 10.dp))
             ViewToggle(ui, state.current.slug != null, Modifier.padding(end = if (compact) 4.dp else 10.dp))
             if (state.current.slug != null) {
                 val id = state.current.id
@@ -853,7 +853,8 @@ fun Composer(
                         if (e.key == Key.Escape) { stopEditing(); return@onPreviewKeyEvent true }
                         if ((e.key == Key.Enter || e.key == Key.NumPadEnter) && !e.isShiftPressed) { send(); return@onPreviewKeyEvent true }
                     }
-                    if (e.type == KeyEventType.KeyDown && e.key == Key.Escape) {
+                    // In a form, Escape is the form's: it goes on up to it.
+                    if (form == null && e.type == KeyEventType.KeyDown && e.key == Key.Escape) {
                         close()
                         return@onPreviewKeyEvent true
                     }

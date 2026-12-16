@@ -792,9 +792,18 @@ class FeedUi(
         newTask = NewTaskModel(slug, here.name)
     }
 
-    /** Puts "New task" away: asks "Discard task?" first when something is written, unless [force]. */
+    /**
+     * Puts "New task" away: its assign picker first if that is up, then the form, asking "Discard
+     * task?" when something is written; [force] skips both. Not while it is being sent: the post
+     * can't be taken back, and a failure has to be said somewhere.
+     */
     fun closeNewTask(force: Boolean = false) {
         val open = newTask ?: return
+        if (!force && open.picking) {
+            open.picking = false
+            return
+        }
+        if (open.creating) return
         if (!force && open.dirty) {
             open.confirmingDiscard = true
             return

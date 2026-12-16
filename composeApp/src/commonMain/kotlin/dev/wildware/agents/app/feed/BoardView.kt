@@ -208,7 +208,7 @@ private fun BoardHeader(ui: FeedUi, board: BoardState, scope: BoardScope, compac
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (scope is BoardScope.Channel) NewTaskButton(ui, compact, Modifier.padding(start = 12.dp))
+            if (scope is BoardScope.Channel && state.current.slug != null) NewTaskButton(ui, compact, Modifier.padding(start = 12.dp))
             ViewToggle(ui, state.current.slug != null, Modifier.padding(start = 12.dp))
             Box {
                 IconAction(Icons.More, "Board options", Modifier.padding(start = 6.dp)) { menuOpen = !menuOpen }

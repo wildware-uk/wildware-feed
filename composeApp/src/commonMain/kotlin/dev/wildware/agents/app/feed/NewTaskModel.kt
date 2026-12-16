@@ -44,6 +44,9 @@ class NewTaskModel @OptIn(ExperimentalUuidApi::class) constructor(
     var posted by mutableStateOf(false)
         private set
 
+    /** Choosing who it is for, in a picker over the form. */
+    var picking by mutableStateOf(false)
+
     /** Asking "Discard task?" before closing. */
     var confirmingDiscard by mutableStateOf(false)
 

@@ -34,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,14 +97,11 @@ internal fun NewTaskHost(ui: FeedUi, phone: Boolean, safeArea: SafeArea) {
 private fun NewTaskModal(ui: FeedUi, model: NewTaskModel, phone: Boolean, safeArea: SafeArea, panel: Modifier) {
     val colors = AgentTheme.colors
     val close = { ui.closeNewTask() }
-    val create = { model.create(send = { task, files, key, done -> ui.emit(FeedEvent.CreateTask(model.channel, task, files, key, done)) }, onDone = { ui.closeNewTask(force = true) }) }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(model) { runCatching { focus.requestFocus() } }
+    val create = { model.create(send = { task, files, key, done -> ui.emit(FeedEvent.CreateTask(model.channel, task, files, key, done)) }, onDone = { if (ui.newTask === model) ui.closeNewTask(force = true) }) }
     val titleFocus = remember { FocusRequester() }
     LaunchedEffect(model) { runCatching { titleFocus.requestFocus() } }
     val drag = remember { DismissDrag() }
     var letGoAt by remember { mutableFloatStateOf(0f) }
-    var picking by remember { mutableStateOf(false) }
     val shape = if (phone) RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp) else AgentTheme.shapes.large
     val people = ui.state.team.people
     val agents = ui.state.mentionable
@@ -135,7 +131,6 @@ private fun NewTaskModal(ui: FeedUi, model: NewTaskModel, phone: Boolean, safeAr
                     .semantics { paneTitle = "New task"; testTag = "new-task-modal" }
                     // A tap on the panel's bare parts is the panel's, not the dimmed screen's under it.
                     .pointerInput(Unit) { detectTapGestures { } }
-                    .focusRequester(focus)
                     .focusable()
                     .onKeyEvent { e ->
                         when {
@@ -147,7 +142,15 @@ private fun NewTaskModal(ui: FeedUi, model: NewTaskModel, phone: Boolean, safeAr
                     },
             ) {
                 Column(
-                    if (phone) Modifier.fillMaxWidth().swipeDownToDismiss(drag) { letGoAt = drag.offsetPx; close() } else Modifier.fillMaxWidth(),
+                    if (phone) {
+                        Modifier.fillMaxWidth().swipeDownToDismiss(drag) {
+                            // The sheet leaves from where it was let go only if it does leave.
+                            if (!model.dirty && !model.creating) letGoAt = drag.offsetPx
+                            close()
+                        }
+                    } else {
+                        Modifier.fillMaxWidth()
+                    },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     if (phone) DragHandle()
@@ -159,7 +162,7 @@ private fun NewTaskModal(ui: FeedUi, model: NewTaskModel, phone: Boolean, safeAr
                             style = AgentTheme.type.bodyStrong,
                         )
                         MetaText("in ${model.channelName}", Modifier.weight(1f).padding(start = 8.dp))
-                        IconAction(Icons.Close, "Close new task", onClick = close)
+                        IconAction(Icons.Close, "Close new task", tint = if (model.creating) colors.textFaint else colors.textMuted, onClick = close)
                     }
                 }
                 Column(
@@ -198,7 +201,7 @@ private fun NewTaskModal(ui: FeedUi, model: NewTaskModel, phone: Boolean, safeAr
                                 if (model.assignees.isEmpty()) "Choose" else "Change",
                                 ButtonTone.Secondary,
                                 Modifier.semantics { testTag = "new-task-assign" },
-                            ) { picking = true }
+                            ) { model.picking = true }
                         }
                     }
                     Field("Status") {
@@ -252,7 +255,7 @@ private fun NewTaskModal(ui: FeedUi, model: NewTaskModel, phone: Boolean, safeAr
                     if (model.posted) {
                         AppButton("Close", ButtonTone.Primary, Modifier.semantics { testTag = "new-task-close" }) { ui.closeNewTask(force = true) }
                     } else {
-                        AppButton("Cancel", ButtonTone.Quiet, Modifier.semantics { testTag = "new-task-cancel" }, onClick = close)
+                        AppButton("Cancel", ButtonTone.Quiet, Modifier.semantics { testTag = "new-task-cancel" }, enabled = !model.creating, onClick = close)
                         AppButton(
                             if (model.creating) "Creating…" else "Create",
                             ButtonTone.Primary,
@@ -264,7 +267,7 @@ private fun NewTaskModal(ui: FeedUi, model: NewTaskModel, phone: Boolean, safeAr
                 }
             }
         }
-        if (picking) {
+        if (model.picking) {
             AssignPickerPanel(
                 AssignState(
                     kind = CardKinds.Message,
@@ -275,11 +278,11 @@ private fun NewTaskModal(ui: FeedUi, model: NewTaskModel, phone: Boolean, safeAr
                     candidates = candidates,
                 ),
                 safeArea,
-                close = { picking = false },
+                close = { model.picking = false },
                 onSave = { chosen ->
                     model.assignees.clear()
                     model.assignees.addAll(chosen)
-                    picking = false
+                    model.picking = false
                 },
             )
         }
@@ -309,21 +312,22 @@ private fun DiscardTaskConfirm(model: NewTaskModel, ui: FeedUi) {
         title = { Text("Discard task?", style = AgentTheme.type.title) },
         text = { Text("What you wrote is lost.", style = AgentTheme.type.body) },
         dismissButton = { AppButton("Keep editing", ButtonTone.Secondary, Modifier.semantics { testTag = "new-task-keep" }) { model.confirmingDiscard = false } },
-        confirmButton = { AppButton("Discard", ButtonTone.Destructive, Modifier.semantics { testTag = "new-task-discard" }) { ui.closeNewTask(force = true) } },
+        confirmButton = { AppButton("Discard", ButtonTone.Destructive, Modifier.semantics { testTag = "new-task-discard" }, enabled = !model.creating) { ui.closeNewTask(force = true) } },
     )
 }
 
+/** One instance, so the button's arguments are the same every time and the header's redraws skip it. */
+private val NewTaskButtonTag = Modifier.semantics { testTag = "new-task-button" }
+
 /**
  * "New task" in a channel's header, on its feed and its board. Only where there is a single channel
- * to post into; a button with its words where there is room, a plus where there isn't.
+ * to post into (the header asks); a button with its words where there is room, a plus where there isn't.
  */
 @Composable
 internal fun NewTaskButton(ui: FeedUi, compact: Boolean, modifier: Modifier = Modifier) {
-    if (ui.state.current.slug == null) return
-    val tag = Modifier.semantics { testTag = "new-task-button" }
     if (compact) {
-        IconAction(Icons.Plus, "New task", modifier.then(tag)) { ui.openNewTask() }
+        IconAction(Icons.Plus, "New task", modifier.then(NewTaskButtonTag)) { ui.openNewTask() }
     } else {
-        AppButton("New task", ButtonTone.Secondary, modifier.then(tag).height(32.dp), icon = Icons.Plus) { ui.openNewTask() }
+        AppButton("New task", ButtonTone.Secondary, modifier.then(NewTaskButtonTag).height(32.dp), icon = Icons.Plus) { ui.openNewTask() }
     }
 }

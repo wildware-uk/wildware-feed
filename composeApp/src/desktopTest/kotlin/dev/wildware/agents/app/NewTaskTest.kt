@@ -25,6 +25,19 @@ import dev.wildware.agents.app.feed.FeedScreen
 import dev.wildware.agents.app.feed.NewTaskModel
 import dev.wildware.agents.app.feed.PendingFile
 import dev.wildware.agents.app.feed.ScreenPreview
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.swipeDown
+import dev.wildware.agents.app.feed.BackSwipe
+import dev.wildware.agents.app.feed.LocalSystemBack
+import dev.wildware.agents.app.feed.SystemBack
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -238,6 +251,103 @@ class NewTaskTest {
         waitFor(hasText("Discard task?"))
         onAllNodes(hasTestTag("new-task-discard"))[0].performClick()
         waitGone(hasTestTag("new-task-modal"))
+    }
+
+    private val modal = hasTestTag("new-task-modal")
+    private val picker = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Assign")
+
+    private fun ComposeUiTest.press(tag: String) = onAllNodes(hasTestTag(tag))[0].performClick()
+
+    private fun ComposeUiTest.open() {
+        waitFor(hasTestTag("new-task-button"))
+        press("new-task-button")
+        waitFor(modal)
+    }
+
+    @Test
+    fun aFormBeingSentCannotBeClosed() = runDesktopComposeUiTest(1440, 900) {
+        val events = mutableListOf<FeedEvent>()
+        screen(mutableStateOf(FakeFeed.state), events)
+        open()
+        type("new-task-title", "Fix login")
+        press("new-task-create")
+        waitUntil(timeoutMillis = 10_000) { events.any { it is FeedEvent.CreateTask } }
+        press("new-task-cancel")
+        onNodeWithContentDescription("Close new task", useUnmergedTree = false).performClick()
+        onAllNodes(hasSetTextAction() and hasAnyAncestor(hasTestTag("new-task-title")))[0].performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        assertTrue(has(modal), "still open: the post is on its way")
+        assertFalse(has(hasText("Discard task?")), "nothing to discard: it can't be taken back")
+        // The failure is said, in the form that is still there.
+        events.filterIsInstance<FeedEvent.CreateTask>().single().result(Result.failure(IllegalStateException("offline")))
+        waitFor(hasTestTag("new-task-error"))
+    }
+
+    @Test
+    fun aLateSuccessLeavesANewerFormOpen() = runDesktopComposeUiTest(1440, 900) {
+        val events = mutableListOf<FeedEvent>()
+        screen(mutableStateOf(FakeFeed.state), events)
+        open()
+        type("new-task-title", "First")
+        press("new-task-create")
+        waitUntil(timeoutMillis = 10_000) { events.any { it is FeedEvent.CreateTask } }
+        // Under the dimmed screen, so asked for directly: a second form takes the first one's place.
+        onAllNodes(hasTestTag("new-task-button"))[0].performSemanticsAction(SemanticsActions.OnClick)
+        waitForIdle()
+        events.filterIsInstance<FeedEvent.CreateTask>().single().result(Result.success(TaskCreated("m1")))
+        waitForIdle()
+        assertTrue(has(modal), "the newer form is not the one that was sent")
+    }
+
+    @Test
+    fun escapeInTheDescriptionReachesTheForm() = runDesktopComposeUiTest(1440, 900) {
+        screen(mutableStateOf(FakeFeed.state), mutableListOf())
+        open()
+        type("new-task-description", "notes")
+        onNode(hasAnyAncestor(hasTestTag("new-task-description")) and hasSetTextAction()).performKeyInput { pressKey(Key.Escape) }
+        waitFor(hasText("Discard task?"))
+    }
+
+    /** Stands in for Android's back. */
+    private class FakeBack : SystemBack {
+        override val ownsLeftEdge = false
+        var back: () -> Unit = {}
+
+        @Composable
+        override fun Handler(enabled: Boolean, onProgress: (BackSwipe) -> Unit, onCancel: () -> Unit, onBack: () -> Unit) {
+            back = onBack
+        }
+    }
+
+    @Test
+    fun backClosesTheAssignPickerBeforeTheForm() = runDesktopComposeUiTest(390, 844) {
+        val system = FakeBack()
+        val shown = mutableStateOf(FakeFeed.state.copy(openThread = null))
+        setContent { CompositionLocalProvider(LocalSystemBack provides system) { AgentTheme(dark = true) { FeedScreen(shown, preview = ScreenPreview()) { } } } }
+        open()
+        press("new-task-assign")
+        waitFor(picker)
+        system.back()
+        waitGone(picker)
+        assertTrue(has(modal), "only the picker closed")
+        system.back()
+        waitGone(modal)
+    }
+
+    @Test
+    fun aSheetSwipedDownAndKeptComesBackUp() = runDesktopComposeUiTest(390, 844) {
+        screen(mutableStateOf(FakeFeed.state.copy(openThread = null)), mutableListOf())
+        open()
+        type("new-task-title", "Half done")
+        waitForIdle()
+        fun top() = onNode(modal).fetchSemanticsNode().boundsInRoot.top
+        val before = top()
+        onNode(hasText("New task") and hasAnyAncestor(modal)).performTouchInput { swipeDown(startY = centerY, endY = centerY + 400f) }
+        waitFor(hasText("Discard task?"))
+        press("new-task-keep")
+        waitGone(hasText("Discard task?"))
+        waitForIdle()
+        assertEquals(before, top())
     }
 
     @Test
