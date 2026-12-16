@@ -431,6 +431,7 @@ fun FeedHeader(ui: FeedUi, compact: Boolean, modifier: Modifier = Modifier) {
                 }
                 OutboxLine(ui)
             }
+            NewTaskButton(ui, compact, Modifier.padding(end = if (compact) 2.dp else 10.dp))
             ViewToggle(ui, state.current.slug != null, Modifier.padding(end = if (compact) 4.dp else 10.dp))
             if (state.current.slug != null) {
                 val id = state.current.id
@@ -568,13 +569,19 @@ fun Composer(
     lastOwn: (() -> EditAsk?)? = null,
     /** Told how far into being written in the box is, each time that changes ([Writing]). Remember it: a new one is told afresh. */
     onWriting: ((Writing) -> Unit)? = null,
+    /**
+     * A form's description box (the New task modal): the words and files are the form's own, held
+     * by the caller, and [onSend] (Ctrl/Cmd+Enter) hands them over without emptying the box. There is
+     * no send button.
+     */
+    form: FormBox? = null,
 ) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.large
     val preview = LocalPreview.current
     // The feed's own composer takes what was shared in from another app.
     val ui = LocalFeedUi.current
-    val text = remember(draftKey) {
+    val text = form?.text ?: remember(draftKey) {
         TextFieldState(draftKey?.let { ui?.drafts?.get(it) } ?: preview.composerText.takeIf { focus != null }.orEmpty())
     }
     // The owner's own message open in the box to change, after Up in the empty box; null when writing a new one.
@@ -610,7 +617,7 @@ fun Composer(
     DisposableEffect(ui) { onDispose { if (open) ui?.composerOpen = false } }
     val stillOpen by rememberUpdatedState(open)
     val swipeClosePx = with(LocalDensity.current) { SwipeToClose.toPx() }
-    val files = remember { mutableStateListOf<PendingFile>().apply { if (focus != null) addAll(preview.composerFiles) } }
+    val files = form?.files ?: remember { mutableStateListOf<PendingFile>().apply { if (focus != null) addAll(preview.composerFiles) } }
     var hovering by remember { mutableStateOf(false) }
     var refused by remember { mutableStateOf<String?>(null) }
     val picker = LocalFilePicker.current
@@ -745,6 +752,10 @@ fun Composer(
     }
     val send = send@{
         val typed = text.text.toString().trim()
+        if (form != null) {
+            onSend(typed, files.toList())
+            return@send
+        }
         val edit = editing
         if (edit != null) {
             // Saved by the same path as the menu's Edit: unchanged words send nothing, empty ones keep the box open.
@@ -890,7 +901,7 @@ fun Composer(
             // An empty box offers the mic; once there is something to send, the send button.
             if (recorder != null && (recorder.active || (blank && files.isEmpty()))) {
                 MicButton(recorder, sendsOnRelease)
-            } else {
+            } else if (form == null) {
                 SendButton(enabled = !blank || files.isNotEmpty(), onClick = send)
             }
         }
@@ -899,6 +910,9 @@ fun Composer(
     }
     }
 }
+
+/** The words and files of a [Composer] that a form holds itself ([Composer]'s `form`). */
+class FormBox(val text: TextFieldState, val files: androidx.compose.runtime.snapshots.SnapshotStateList<PendingFile>)
 
 /**
  * A key pressed while a list of suggestions is up over the message box: Down and Up move [selected]

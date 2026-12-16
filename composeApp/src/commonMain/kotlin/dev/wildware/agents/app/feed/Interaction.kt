@@ -74,6 +74,20 @@ sealed interface FeedEvent {
         val text: String, val files: List<PendingFile> = emptyList(), val project: String? = null, val tags: List<CardTag> = emptyList(),
         val voice: OwnerActions.Voice? = null,
     ) : FeedEvent
+    /**
+     * "New task" made in one go: [task] posted into [channel] (a slug), then its status, assignees, size
+     * and due date. [result] is told how it went; a post that failed throws, a detail that didn't save
+     * is named in [dev.wildware.agents.TaskCreated.unsaved]. [sendKey] is the same on every try.
+     */
+    data class CreateTask(
+        val channel: String,
+        val task: dev.wildware.agents.NewTask,
+        val files: List<PendingFile>,
+        val sendKey: String,
+        val result: (Result<dev.wildware.agents.TaskCreated>) -> Unit,
+    ) : FeedEvent {
+        override fun toString() = "CreateTask(${task.title})"
+    }
     data class CopyText(val targetId: String) : FeedEvent
     /** Phones: show this card's or line's words with all of them selected, to pick some out. */
     data class SelectText(val targetId: String) : FeedEvent
@@ -764,6 +778,29 @@ class FeedUi(
      */
     var boardCard by mutableStateOf<String?>(null)
         private set
+
+    /** The "New task" form while it is open ([NewTaskModal.kt]). */
+    var newTask by mutableStateOf<NewTaskModel?>(null)
+        private set
+
+    /** Opens "New task" for the channel on screen; nothing where there is no single channel. */
+    fun openNewTask() {
+        val here = state.current
+        val slug = here.slug ?: return
+        menu = null
+        boardMenu = null
+        newTask = NewTaskModel(slug, here.name)
+    }
+
+    /** Puts "New task" away: asks "Discard task?" first when something is written, unless [force]. */
+    fun closeNewTask(force: Boolean = false) {
+        val open = newTask ?: return
+        if (!force && open.dirty) {
+            open.confirmingDiscard = true
+            return
+        }
+        newTask = null
+    }
 
     /** The board card the keyboard goes back to once its modal closes. */
     var boardRefocus by mutableStateOf<String?>(null)

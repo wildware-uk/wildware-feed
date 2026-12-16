@@ -142,7 +142,7 @@ internal val FeedUi.overlayOpen: Boolean
     get() = tour.on || viewer != null || playing != null || model != null || commandOpen || bellOpen || alertsOpen || retentionOpen || githubOpen ||
         devicesOpen || secretsOpen || feedbackOpen || peopleOpen || connectOpen || statusPick != null || state.assign != null || state.follow != null || menu != null || selecting != null || boardMenu != null ||
         tagging != null || deleting != null || editing != null || projectDialog != null || agentOpen != null || personOpen != null || shortcutsOpen ||
-        boardCard != null
+        boardCard != null || newTask != null
 
 /** Closes whatever is on top of the feed; false when nothing was. */
 internal fun FeedUi.closeTopOverlay(): Boolean {
@@ -175,6 +175,8 @@ internal fun FeedUi.closeTopOverlay(): Boolean {
         agentOpen != null -> agentOpen = null
         selecting != null -> selecting = null
         menu != null -> menu = null
+        // Over a board card, under its own pickers.
+        newTask != null -> closeNewTask()
         // Under any menu or picker opened from it.
         boardCard != null -> closeBoardCard()
         else -> return false

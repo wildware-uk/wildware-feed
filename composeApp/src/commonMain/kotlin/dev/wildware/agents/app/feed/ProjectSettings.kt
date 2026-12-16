@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -470,10 +471,12 @@ internal fun BoxedField(
     /** The most characters it takes; a count beside the label shows how many are used. */
     maxLength: Int? = null,
     minLines: Int = 1,
+    modifier: Modifier = Modifier,
+    focus: androidx.compose.ui.focus.FocusRequester? = null,
 ) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.medium
-    Column {
+    Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             MetaText(label.uppercase(), Modifier.weight(1f), style = AgentTheme.type.overline, color = colors.textMuted)
             if (maxLength != null) {
@@ -495,7 +498,7 @@ internal fun BoxedField(
                 .border(1.dp, colors.border, shape)
                 .padding(horizontal = 12.dp),
         ) {
-            TextInput(state, spoken, placeholder, Modifier.fillMaxWidth(), multiline = multiline, minLines = minLines, onSubmit = onSubmit, maxLength = maxLength)
+            TextInput(state, spoken, placeholder, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier), multiline = multiline, minLines = minLines, onSubmit = onSubmit, maxLength = maxLength)
         }
     }
 }

@@ -45,6 +45,7 @@ val FeedUi.place: Place
 /** Back one place: in a browser, through its history; elsewhere through the feed's own. */
 fun FeedUi.goBack() {
     // A board card's modal closes first, the board under it just as it was.
+    if (newTask != null) return closeNewTask()
     if (boardCard != null) return closeBoardCard()
     browser?.let { it.back(); return }
     history.back()?.let(::show)

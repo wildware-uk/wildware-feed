@@ -143,9 +143,13 @@ fun AssignPickerHost(ui: FeedUi, safeArea: SafeArea) {
  * the card's channel is listed, greyed, saying so. Escape or a tap outside closes it.
  */
 @Composable
-fun AssignPicker(ui: FeedUi, state: AssignState, safeArea: SafeArea) {
+fun AssignPicker(ui: FeedUi, state: AssignState, safeArea: SafeArea) =
+    AssignPickerPanel(state, safeArea, close = { ui.emit(FeedEvent.CloseAssign) }, onSave = { ui.emit(FeedEvent.SaveAssignees(it)) })
+
+/** The picker's body, for [AssignPicker] and for a card not made yet (the New task modal): [onSave] gets the ticked principals. */
+@Composable
+internal fun AssignPickerPanel(state: AssignState, safeArea: SafeArea, close: () -> Unit, onSave: (List<String>) -> Unit) {
     val colors = AgentTheme.colors
-    val close = { ui.emit(FeedEvent.CloseAssign) }
     val chosen = remember(state.id, state.loaded) { mutableStateListOf<String>().apply { addAll(state.assigned.map { it.principal }) } }
     val query = rememberTextFieldState()
     val focus = remember { FocusRequester() }
@@ -154,7 +158,7 @@ fun AssignPicker(ui: FeedUi, state: AssignState, safeArea: SafeArea) {
     val shownList = state.candidates.filter { c ->
         words.isEmpty() || c.name.lowercase().contains(words) || c.handle?.lowercase()?.contains(words) == true
     }
-    val save = { if (!state.saving) ui.emit(FeedEvent.SaveAssignees(chosen.toList())) }
+    val save = { if (!state.saving) onSave(chosen.toList()) }
     PickerPanel("Assign", safeArea, close) {
         Text("Assign", Modifier.padding(horizontal = 16.dp).semantics { heading() }, color = colors.text, style = AgentTheme.type.label)
         MetaText(state.title, Modifier.padding(horizontal = 16.dp, vertical = 2.dp))

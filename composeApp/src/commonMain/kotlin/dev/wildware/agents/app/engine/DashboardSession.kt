@@ -1,5 +1,6 @@
 package dev.wildware.agents.app.engine
 
+import dev.wildware.agents.createTask
 import dev.wildware.agents.WorkChange
 import dev.wildware.agents.channelMedia
 import dev.wildware.agents.connectGitHub
@@ -1334,6 +1335,16 @@ class DashboardSession(
                 // A word made in the picker isn't on the dashboard yet: it is made as it goes on.
                 val tags = event.tags.map { t -> if (t.id.startsWith("new:")) OutboxTag(t.name, create = true) else OutboxTag(t.id) }
                 actions.post(it, event.text.ifBlank { null }, event.files.map(::upload), tags, voice = event.voice)
+            }
+            is FeedEvent.CreateTask -> scope.launch {
+                val result = try {
+                    Result.success(client.createTask(mapOf("project" to event.channel), event.task, event.files.map(::upload), event.sendKey))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failed: Exception) {
+                    Result.failure(failed)
+                }
+                event.result(result)
             }
             is FeedEvent.Delete -> cardRef(event.targetId)?.let { actions.delete(it) }
             is FeedEvent.SaveEdit -> cardRef(event.targetId)?.takeIf { it.kind == CardKinds.Message }?.let { actions.edit(it, event.text) }

@@ -261,6 +261,7 @@ private fun FeedScreenBody(
             if (phone) PhoneFeed(ui, safeArea, startAt, widthPx) else DesktopFeed(ui, showRail = maxWidth >= RailBreakpoint, startAt)
             // A board card's modal, over the board and under anything opened from it. A phone's is in PhoneFeed, under its menus.
             if (!phone) BoardCardModalHost(ui, phone = false, safeArea = SafeArea())
+            if (!phone) NewTaskHost(ui, phone = false, safeArea = SafeArea())
             val motion = AgentTheme.motion
             // Pictures open by fading and growing into place; search drops in from above.
             Presence(ui.viewer, fadeIn(motion.normal()) + scaleIn(motion.settle(), initialScale = 0.92f), fadeOut(motion.fast())) {
@@ -596,6 +597,7 @@ private fun PhoneFeed(ui: FeedUi, safeArea: SafeArea, startAt: String?, widthPx:
         ui.phoneThread?.let { CompositionLocalProvider(LocalDocChannel provides it.channelSlug) { PhoneThreadScreen(ui, it, widthPx, safeArea) } }
         // A board card's modal: a sheet over the board, under the card's menu.
         BoardCardModalHost(ui, phone = true, safeArea = safeArea)
+        NewTaskHost(ui, phone = true, safeArea = safeArea)
         ProjectsDrawer(ui, ui.drawer, drawerWidthPx, safeArea)
         // The menu's sheet rises from the bottom over a fading scrim, and sinks back when closed.
         val motion = AgentTheme.motion
