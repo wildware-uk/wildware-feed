@@ -21,7 +21,7 @@ class NewTaskTest {
     }
 
     @Test
-    fun `a task posts first and then sets its status, assignees, size and due date`() = runTest {
+    fun `a task posts first and then sets its status and assignees and size and due date`() = runTest {
         val calls = mutableListOf<String>()
         val client = DashboardClient("https://dash.test/", "key", MockEngine { request ->
             calls += request.url.encodedPath
@@ -56,7 +56,7 @@ class NewTaskTest {
     }
 
     @Test
-    fun `a detail that fails is named, the post stays and the other details still go`() = runTest {
+    fun `a detail that fails is named and the post stays and the other details still go`() = runTest {
         val calls = mutableListOf<String>()
         val client = DashboardClient("https://dash.test/", "key", MockEngine { request ->
             calls += request.url.encodedPath
