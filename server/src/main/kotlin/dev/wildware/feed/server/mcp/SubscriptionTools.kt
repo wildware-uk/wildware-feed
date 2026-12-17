@@ -178,32 +178,39 @@ fun ToolRegistry.registerSubscriptionTools(app: App) {
         val me = Subscriptions.agent(call.agent.id)
         val them = Subscriptions.agent(target.id)
 
-        // The target hears the thread from now on, not its old history.
-        if (subs.followThread(them, thread, projectId)) changed(feed, target.id)
-
-        // Work: the target takes the assignment, in place of the caller when the caller held it.
-        val work = feed.cards.find(card)?.status != null
-        var assigned = false
+        // Everything that can refuse runs before anything is written, so a refusal changes nothing.
+        feed.access.requirePost(projectId) { notFound("no such ${card.kind}: ${card.id}") }
+        // The thread's own card carries the work, whichever line of it was named.
+        val root = CardRef(thread.kind, thread.id)
+        val work = feed.cards.find(root)?.status != null
+        var names: List<String>? = null
         if (work) {
-            val now = feed.assignees.on(card).map { it.principal }
+            val now = feed.assignees.on(root).map { it.principal }
             if (target.principal !in now || me in now) {
-                val names = now.filter { it != me && it != target.principal } + target.principal
-                feed.assignees.change(card, names, Assignees.MODE_SET, call.author, app.teams.address())
-                assigned = true
+                names = now.filter { it != me && it != target.principal } + target.principal
+                if (names.size > Assignees.MAX) throw invalid("a card can have at most ${Assignees.MAX} assignees (it would have ${names.size})")
             }
         }
-
-        // The hand-over, in the thread, as the caller; the @mention keeps the target on it.
+        val assigned = names != null
         val body = "Handed to @${target.name}" + (note?.let { ": $it" } ?: ".")
-        val message = feed.messages.post(
-            Messages.Post(
-                author = call.author,
-                body = body,
-                updateId = if (thread.kind == "update") thread.id else null,
-                requestId = if (thread.kind == "request") thread.id else null,
-                replyTo = if (thread.kind == "message") thread.id else null,
-            ),
-        )
+
+        val message = app.db.transaction {
+            // The target hears the thread from now on, not its old history.
+            if (subs.followThread(them, thread, projectId)) changed(feed, target.id)
+            // Work: the target takes the assignment, in place of the caller when the caller held it.
+            names?.let { feed.assignees.change(root, it, Assignees.MODE_SET, call.author, app.teams.address()) }
+            // The hand-over, in the thread, as the caller. It makes the target the one who answers there.
+            feed.messages.post(
+                Messages.Post(
+                    author = call.author,
+                    body = body,
+                    updateId = if (thread.kind == "update") thread.id else null,
+                    requestId = if (thread.kind == "request") thread.id else null,
+                    replyTo = if (thread.kind == "message") thread.id else null,
+                    handoff = true,
+                ),
+            )
+        }
 
         // Last, so nothing above (the reply, the assignment line) follows the caller again.
         val unfollowed = subs.unfollowThread(me, thread)

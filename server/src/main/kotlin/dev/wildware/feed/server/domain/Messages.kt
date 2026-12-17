@@ -66,6 +66,8 @@ class Messages(private val feed: Feed) {
         val github: Boolean = false,
         /** The server's line saying who started or stopped following the thread: source [FOLLOW]. */
         val followLine: Boolean = false,
+        /** An agent's line saying it handed the thread to another agent: source [HANDOFF]. */
+        val handoff: Boolean = false,
         /** Quick-reply buttons an agent offers (migration 081, docs/QUICK_REPLIES.md): at most 4 labels. */
         val buttons: kotlinx.serialization.json.JsonElement? = null,
         /** A small form an agent offers instead (migration 081): request_input's form fields. */
@@ -107,6 +109,7 @@ class Messages(private val feed: Feed) {
             input.statusLine -> STATUS_LINE
             input.github -> GITHUB
             input.followLine -> FOLLOW
+            input.handoff -> HANDOFF
             else -> input.source
         }
         // A send tried again (its answer was lost on the way back): the first message, not a copy.
@@ -266,7 +269,10 @@ class Messages(private val feed: Feed) {
         if (message.source == FOLLOW) return
         val system = message.source in SYSTEM_SOURCES
         val agents = ArrayList<String>()
-        followed(subscriptions.afterPost(message, mentioned, Mentions.mentionedPeople(db, message.body)) { if (!system) agents += it })
+        // A status line only tells those it names: it never makes them follow (the agent that handed the
+        // work on, or made it for someone else, must not follow it again when it moves).
+        val follows = if (message.source == STATUS_LINE) emptyList() else mentioned
+        followed(subscriptions.afterPost(message, follows, Mentions.mentionedPeople(db, message.body)) { if (!system) agents += it })
         if (agents.isNotEmpty()) feed.threadFollowers.mentioned(message, agents)
     }
 
@@ -733,6 +739,9 @@ class Messages(private val feed: Feed) {
         const val FOLLOW = "follow"
 
         /** The server's own lines: they reach only the agents they name, and ring no bell unless they assign. */
+        /** An agent's own note that it handed the thread to the agent it names: the answerer from then on. */
+        const val HANDOFF = "handoff"
+
         val SYSTEM_SOURCES = listOf(ASSIGNMENT, STATUS_LINE, GITHUB, FOLLOW)
         private val SOURCES = setOf(VOICE)
 

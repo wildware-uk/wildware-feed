@@ -194,7 +194,7 @@ class Responders(private val db: Database) {
             "SELECT ${shape.key}, m.seq, m.body, a.id, a.name FROM messages AS m " +
                 "JOIN message_mentions AS mm ON mm.team_id = m.team_id AND mm.message_id = m.id " +
                 "JOIN agents AS a ON a.team_id = m.team_id AND a.id = mm.agent_id " +
-                "WHERE m.team_id = :team AND m.author = 'human' AND m.deleted_at IS NULL AND m.seq < ? AND ${shape.where} AND a.revoked_at IS NULL " +
+                "WHERE m.team_id = :team AND (m.author = 'human' OR m.source = '${Messages.HANDOFF}') AND m.deleted_at IS NULL AND m.seq < ? AND ${shape.where} AND a.revoked_at IS NULL " +
                 "AND coalesce(m.source, '') <> '${Messages.ASSIGNMENT}' " +
                 "AND (SELECT count(*) FROM message_mentions AS x WHERE x.team_id = m.team_id AND x.message_id = m.id) = 1 " +
                 "ORDER BY m.seq DESC",

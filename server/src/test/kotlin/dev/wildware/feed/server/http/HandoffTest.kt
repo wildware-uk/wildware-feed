@@ -134,7 +134,7 @@ class HandoffTest {
         app.db.query("SELECT principal FROM card_assignees WHERE team_id = :team AND card_id = ?", id) { it.getString(1) }
 
     private fun Team.lastReply(thread: String): Triple<String, String, String?> =
-        app.db.one("SELECT body, author, source FROM messages WHERE team_id = :team AND (reply_to = ? OR update_id = ? OR request_id = ?) AND source IS NULL ORDER BY seq DESC LIMIT 1", thread, thread, thread) {
+        app.db.one("SELECT body, author, source FROM messages WHERE team_id = :team AND (reply_to = ? OR update_id = ? OR request_id = ?) AND coalesce(source, 'handoff') = 'handoff' ORDER BY seq DESC LIMIT 1", thread, thread, thread) {
             Triple(it.getString(1), it.getString(2), it.getString(3))
         }!!
 
@@ -255,5 +255,61 @@ class HandoffTest {
         // Marking an existing card as work later unfollows nobody.
         client.tool(roverToken, "set_status", args("update_id" to plain, "status" to "todo"))
         assertTrue(following(rover, "update", plain))
+    }
+
+    @Test
+    fun `the caller stays off the thread when the target moves the work later`() = withTeam { client ->
+        client.tool(roverToken, "create_project", args("name" to "Web", "slug" to "web"))
+        val id = client.post(roverToken, args("channel" to "web", "body" to "Fix", "status" to "todo", "assignees" to listOf("rover")))
+        assertNull(client.tool(roverToken, "handoff", args("update_id" to id, "to" to "scout")).error())
+        client.tool(scoutToken, "set_status", args("update_id" to id, "status" to "in_progress"))
+        assertFalse(following(rover, "update", id))
+        // A creator that assigned the work to someone else is not brought back by its status lines either.
+        val mine = client.post(roverToken, args("channel" to "web", "body" to "Other", "status" to "todo", "assignees" to listOf("scout")))
+        assertFalse(following(rover, "update", mine))
+        client.tool(scoutToken, "set_status", args("update_id" to mine, "status" to "done"))
+        assertFalse(following(rover, "update", mine))
+        assertTrue(following(scout, "update", mine))
+    }
+
+    @Test
+    fun `a refused handoff changes nothing and announces nothing`() = withTeam { client ->
+        client.tool(roverToken, "create_project", args("name" to "Web", "slug" to "web"))
+        val id = client.post(roverToken, args("channel" to "web", "body" to "Mine", "status" to "todo", "assignees" to listOf("rover")))
+        client.json(ownerKey, "PUT", "/api/projects/web/access/agent/${rover.id}", """{"level":"read"}""")
+        val seen = mutableListOf<String>()
+        app.bus.subscribe { seen += it.type }
+        val replies = app.db.one("SELECT count(*) FROM messages WHERE team_id = :team") { it.getInt(1) }
+        val r = client.tool(roverToken, "handoff", args("update_id" to id, "to" to "scout"))
+        assertNotNull(r.error(), r.toString())
+        assertTrue(following(rover, "update", id))
+        assertFalse(following(scout, "update", id))
+        assertEquals(listOf("agent:${rover.id}"), assigneeNames(id))
+        assertEquals(replies, app.db.one("SELECT count(*) FROM messages WHERE team_id = :team") { it.getInt(1) })
+        assertFalse("subscriptions.updated" in seen, seen.toString())
+    }
+
+    @Test
+    fun `after a handoff the target is the one who answers the thread`() = withTeam { client ->
+        client.tool(roverToken, "create_project", args("name" to "Web", "slug" to "web"))
+        val id = client.post(roverToken, args("channel" to "web", "body" to "Question"))
+        suspend fun responder() = client.json(ownerKey, "GET", "/api/threads/$id")["responders"]!!.jsonArray.map { it.jsonObject }
+            .first { it["card"]!!.jsonObject["id"]!!.jsonPrimitive.content == id }["agentId"]!!.jsonPrimitive.content
+        assertEquals(rover.id, responder())
+        assertNull(client.tool(roverToken, "handoff", args("update_id" to id, "to" to "scout")).error())
+        assertEquals(scout.id, responder())
+    }
+
+    @Test
+    fun `handing over by a reply's id moves the work of its card`() = withTeam { client ->
+        client.tool(roverToken, "create_project", args("name" to "Web", "slug" to "web"))
+        val id = client.post(roverToken, args("channel" to "web", "body" to "Fix", "status" to "todo", "assignees" to listOf("rover")))
+        client.tool(roverToken, "post_message", args("update_id" to id, "body" to "Looking"))
+        val reply = app.db.one("SELECT id FROM messages WHERE team_id = :team AND update_id = ? AND body = 'Looking'", id) { it.getString(1) }!!
+        val r = client.tool(roverToken, "handoff", args("message_id" to reply, "to" to "scout"))
+        assertNull(r.error(), r.toString())
+        assertEquals(listOf("agent:${scout.id}"), assigneeNames(id))
+        assertTrue(following(scout, "update", id))
+        assertFalse(following(rover, "update", id))
     }
 }
