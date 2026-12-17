@@ -139,5 +139,75 @@ class PlaybackNoteTest {
         } finally { app.close() }
     }
 
+    private fun obj(vararg a: Pair<String, JsonElement>) = buildJsonObject { a.forEach { (k, v) -> put(k, v) } }
+    private fun ids(vararg v: String) = buildJsonArray { v.forEach { add(JsonPrimitive(it)) } }
+
+    private fun statusBodies(app: App, agent: Agents.Agent): List<String> =
+        call(app, agent, "get_messages", obj("channel" to JsonPrimitive("web"), "mark_read" to JsonPrimitive(false), "limit" to JsonPrimitive(50)))
+            .structured["messages"]!!.jsonArray.map { it.jsonObject["body"]!!.s }.filter { it.contains("won't play") }
+
+    @Test
+    fun `the line reaches the uploading agent and not another one`() {
+        assumeTrue(app0Available())
+        val (app, alpha, beta) = fixture()
+        try {
+            call(app, alpha, "subscribe", obj("channel" to JsonPrimitive("web")))
+            call(app, beta, "subscribe", obj("channel" to JsonPrimitive("web")))
+            media(app, alpha, "01JAAAAAAAAAAAAAAAAAAAAAC1", video("yuv444p"))
+            app.feed.updates.post(Updates.Post(project = "web", agentId = alpha.id, body = "clip", mediaIds = listOf("01JAAAAAAAAAAAAAAAAAAAAAC1")))
+            app.derive.process("01JAAAAAAAAAAAAAAAAAAAAAC1")
+            assertEquals(1, statusBodies(app, alpha).size)
+            assertEquals(emptyList(), statusBodies(app, beta))
+        } finally { app.close() }
+    }
+
+    @Test
+    fun `an owner upload gets no line`() {
+        assumeTrue(app0Available())
+        val (app, alpha, _) = fixture()
+        try {
+            val id = "01JAAAAAAAAAAAAAAAAAAAAAD1"
+            media(app, alpha, id, video("yuv444p"))
+            app.db.update("UPDATE media SET agent_id = NULL, author = 'human' WHERE id = ?", id)
+            app.derive.process(id)
+            val update = app.feed.updates.post(Updates.Post(project = "web", agentId = alpha.id, body = "card"))
+            app.db.update("UPDATE media SET update_id = ? WHERE id = ?", update.id, id)
+            app.feed.playbackNotes.check(id)
+            assertEquals(emptyList(), lines(app, update.id))
+        } finally { app.close() }
+    }
+
+    @Test
+    fun `media on a message lands in that message's thread`() {
+        assumeTrue(app0Available())
+        val (app, alpha, _) = fixture()
+        try {
+            val update = app.feed.updates.post(Updates.Post(project = "web", agentId = alpha.id, body = "card"))
+            val id = "01JAAAAAAAAAAAAAAAAAAAAAE1"
+            media(app, alpha, id, video("yuv444p"))
+            app.derive.process(id)
+            val r = call(app, alpha, "post_message", obj("update_id" to JsonPrimitive(update.id), "body" to JsonPrimitive("here"), "media_ids" to ids(id)))
+            assertNull(r["isError"], r.toString())
+            assertEquals(1, lines(app, update.id).size)
+        } finally { app.close() }
+    }
+
+    @Test
+    fun `media on a request discussion lands in the request thread`() {
+        assumeTrue(app0Available())
+        val (app, alpha, _) = fixture()
+        try {
+            val request = app.requests.create(alpha.id, dev.wildware.feed.server.domain.NewRequest(kind = "text", question = "Which?", project = "web")).first.id
+            val id = "01JAAAAAAAAAAAAAAAAAAAAAF1"
+            media(app, alpha, id, video("yuv444p"))
+            app.derive.process(id)
+            val r = call(app, alpha, "post_message", obj("request_id" to JsonPrimitive(request), "body" to JsonPrimitive("here"), "media_ids" to ids(id)))
+            assertNull(r["isError"], r.toString())
+            val inRequest = app.db.query("SELECT body FROM messages WHERE request_id = ? AND source = 'status'", request) { it.getString(1) }
+            assertEquals(1, inRequest.size)
+            assertEquals(0, app.db.query("SELECT 1 FROM messages WHERE source = 'status' AND request_id IS NULL AND update_id IS NULL AND reply_to IS NULL") { 1 }.size)
+        } finally { app.close() }
+    }
+
     private fun app0Available() = runCatching { ProcessBuilder("ffmpeg", "-version").start().waitFor() == 0 }.getOrDefault(false)
 }

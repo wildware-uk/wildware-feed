@@ -28,14 +28,21 @@ class PlaybackNotes(private val feed: Feed) {
             val name = feed.db.one("SELECT name FROM agents WHERE team_id = :team AND id = ? AND revoked_at IS NULL", found.agentId) { it.getString(1) } ?: return
             val file = found.filename?.takeIf { it.isNotBlank() }?.let { Assignees.quiet(it) } ?: "a video"
             val body = "flagged a video that won't play everywhere\n\n@$name: $file (media $mediaId): $warning"
+            // Media on a message goes where that message is (an update's, a request's or a reply's thread).
+            val thread = when {
+                found.messageId != null -> Viewer.system { feed.messages.find(found.messageId) }?.let { Subscriptions.threadOf(it) }
+                found.updateId != null -> Subscriptions.Thread("update", found.updateId)
+                found.requestId != null -> Subscriptions.Thread("request", found.requestId)
+                else -> null
+            } ?: return
             Viewer.system {
                 feed.messages.post(
                     Messages.Post(
                         author = Messages.HUMAN,
                         body = body,
-                        updateId = found.updateId,
-                        replyTo = if (found.updateId == null && found.requestId == null) found.messageId else null,
-                        requestId = if (found.updateId == null) found.requestId else null,
+                        updateId = if (thread.kind == "update") thread.id else null,
+                        replyTo = if (thread.kind == "message") thread.id else null,
+                        requestId = if (thread.kind == "request") thread.id else null,
                         statusLine = true,
                         noFollow = true,
                     ),
