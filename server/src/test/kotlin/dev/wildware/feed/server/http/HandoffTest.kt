@@ -331,4 +331,16 @@ class HandoffTest {
         val said = events.filter { it.type == "thread.responder" && it.payload["card"]!!.jsonObject["id"]!!.jsonPrimitive.content == id }
         assertEquals(listOf(scout.id), said.map { it.payload["agentId"]!!.jsonPrimitive.content })
     }
+
+    @Test
+    fun `a name that starts another agent's name still picks the right responder`() = withTeam { client ->
+        val dev = app.agents.mint("scout.dev").first
+        client.tool(roverToken, "create_project", args("name" to "Web", "slug" to "web"))
+        val id = client.post(roverToken, args("channel" to "web", "body" to "Question"))
+        val r = client.tool(roverToken, "handoff", args("update_id" to id, "to" to "scout.dev", "note" to "keys"))
+        assertNull(r.error(), r.toString())
+        val who = client.json(ownerKey, "GET", "/api/threads/$id")["responders"]!!.jsonArray.map { it.jsonObject }
+            .first { it["card"]!!.jsonObject["id"]!!.jsonPrimitive.content == id }["agentId"]!!.jsonPrimitive.content
+        assertEquals(dev.id, who)
+    }
 }

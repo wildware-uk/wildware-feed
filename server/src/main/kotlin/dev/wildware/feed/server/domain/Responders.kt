@@ -200,7 +200,7 @@ class Responders(private val db: Database) {
                 // An agent's handoff line names its target first ("Handed to @name"), whatever its note mentions.
                 "OR (m.source = '${Messages.HANDOFF}' AND substr(m.body, 1, length('Handed to @' || a.name) + 1) IN " +
                 "('Handed to @' || a.name || '.', 'Handed to @' || a.name || ':'))) " +
-                "ORDER BY m.seq DESC",
+                "ORDER BY m.seq DESC, length(a.name) DESC",
             below, *shape.args.toTypedArray(),
         ) { Hand(it.getString(1), it.getLong(2), it.getString(3), Agent(it.getString(4), it.getString(5)), it.getString(6) == Messages.HANDOFF) }
             .groupBy { it.thread }
