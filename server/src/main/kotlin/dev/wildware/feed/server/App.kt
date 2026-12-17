@@ -226,6 +226,8 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
     init {
         // A new picture gets its 256 px square at once (migration 077).
         profiles.makeAvatar = { derive.avatar(it) }
+        // A video that won't play everywhere: tell its uploader once, when it is on a card.
+        derive.afterReady = { dev.wildware.feed.server.domain.Feed(db, bus, clock).playbackNotes.check(it) }
     }
 
     /** How long media is kept (migration 048), and the nightly removal. */

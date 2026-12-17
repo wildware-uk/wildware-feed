@@ -641,6 +641,6 @@
   "name": "playback-warning",
   "file": "092-playback-warning.sql",
   "rebuildsTables": false,
-  "checksum": "7f1b6b0f744e88ee2fb8c0a2e1111927b07db88742642aa6a6ffa3829092c794"
+  "checksum": "a73ad8f487890a4df1840e6ceba45716e71a7f99f15fb29e0530abb756bf7038"
  }
 ]

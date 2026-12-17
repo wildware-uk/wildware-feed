@@ -84,6 +84,7 @@ class Updates(private val feed: Feed) {
         if (refs.isNotEmpty()) CardRefs(db, feed.clock).set(CardRef("update", id), refs)
         if (blocks.isNotEmpty()) feed.blocks.attach(CardRef("update", id), blocks)
         if (secrets.isNotEmpty()) CardSecrets(db, feed.clock).attach(CardRef("update", id), agentId, secrets)
+        if (mediaIds.isNotEmpty()) feed.playbackNotes.checkAll(mediaIds)
         Subscriptions(db, feed.clock).run {
             // From now on: a new card never turns the channel's old history into unread.
             followProject(Subscriptions.agent(agentId), project.id)

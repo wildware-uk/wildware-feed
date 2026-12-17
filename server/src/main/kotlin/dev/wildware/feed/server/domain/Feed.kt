@@ -31,6 +31,7 @@ class Feed(val db: Database, val bus: Bus, val clock: () -> Long) {
     val apps = Apps(this)
     val blocks = Blocks(this)
     val statuses = ThreadStatuses(this)
+    val playbackNotes = PlaybackNotes(this)
 
     /** Run one write alone; nested calls join the outer one. */
     fun <T> op(block: () -> T): T {

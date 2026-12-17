@@ -65,6 +65,8 @@ fun ToolRegistry.registerMediaTools(app: App) {
         }
         val attached = if (eligible.isEmpty()) emptyList() else attach(app, eligible, updateId, agentId)
         val skipped = ids.filter { it !in attached }
+        // A video already probed that will not play: the thread says so once (a later probe says it then).
+        app.feed.playbackNotes.checkAll(attached)
         // A video already probed that will not play on Windows or iPhones: the agent is told how to fix it.
         val warnings = attached.mapNotNull { id ->
             app.db.one("SELECT playback_warning FROM media WHERE team_id = :team AND id = ?", id) { it.getString(1) }?.let { id to it }

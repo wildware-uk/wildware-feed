@@ -60,6 +60,8 @@ class Messages(private val feed: Feed) {
         val assignment: Boolean = false,
         /** The server's line saying assigned work moved (migration 074): source [STATUS_LINE]. */
         val statusLine: Boolean = false,
+        /** A server line that names an agent without making anyone follow the thread (playback notes, migration 092). */
+        val noFollow: Boolean = false,
         /** A line from GitHub about a linked PR (migration 080): author and source [GITHUB]. */
         val github: Boolean = false,
         /** The server's line saying who started or stopped following the thread: source [FOLLOW]. */
@@ -201,7 +203,7 @@ class Messages(private val feed: Feed) {
         // A reply lifts its update card up the feed (migration 090).
         message.updateId?.let { CardActivity.refresh(db, it) }
         val mentioned = Mentions.record(db, message.id, message.body, message.author, feed.now())
-        followLines(message, mentioned)
+        if (!input.noFollow) followLines(message, mentioned)
 
         val agentId = if (author.startsWith(AGENT_PREFIX)) author.removePrefix(AGENT_PREFIX).ifEmpty { null } else null
         if (mediaIds.isNotEmpty()) FeedAttachments.attachMedia(db, mediaIds, "message_id", id, "author", author)
@@ -210,6 +212,7 @@ class Messages(private val feed: Feed) {
         if (refs.isNotEmpty()) cardRefs.set(CardRef("message", id), refs)
         if (blocks.isNotEmpty()) feed.blocks.attach(CardRef("message", id), blocks)
         if (secrets.isNotEmpty()) cardSecrets.attach(CardRef("message", id), agentId!!, secrets)
+        if (mediaIds.isNotEmpty()) feed.playbackNotes.checkAll(mediaIds)
 
         feed.publish("message.created", buildJsonObject {
             put("messageId", message.id)

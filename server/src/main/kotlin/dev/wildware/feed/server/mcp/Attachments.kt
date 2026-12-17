@@ -41,6 +41,7 @@ object Attachments {
         val id: String, val kind: String, val mime: String, val bytes: Long, val filename: String?, val status: String, val variants: List<String>,
         /** Removed for its age (media retention), after this many days; null while it is kept. */
         val removedAfterDays: Long? = null,
+        val playbackWarning: String? = null,
     )
 
     fun downloadUrl(app: App, mediaId: String): String? {
@@ -71,7 +72,8 @@ object Attachments {
                 fun s(k: String) = (m[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
                 Item(s("id")!!, s("kind")!!, s("mime")!!, (m["bytes"] as? JsonPrimitive)?.longOrNull ?: 0, s("filename"), s("status")!!,
                     m["variants"]!!.jsonArray.map { it.jsonPrimitive.content },
-                    (m["removed"] as? JsonObject)?.let { (it["afterDays"] as? JsonPrimitive)?.longOrNull ?: 0L })
+                    (m["removed"] as? JsonObject)?.let { (it["afterDays"] as? JsonPrimitive)?.longOrNull ?: 0L },
+                    s("playbackWarning"))
             }
             if (attached.isEmpty()) continue
             val sent = mutableListOf<String>()
@@ -166,6 +168,7 @@ object Attachments {
         put("filename", item.filename?.let(::JsonPrimitive) ?: kotlinx.serialization.json.JsonNull)
         put("status", JsonPrimitive(item.status))
         put("included", JsonPrimitive(included))
+        item.playbackWarning?.let { put("playback_warning", JsonPrimitive(it)) }
         if (item.removedAfterDays == null) downloadUrl(app, item.id)?.let { put("download_url", JsonPrimitive(it)) }
         reason?.let { put("reason", JsonPrimitive(it)) }
     }

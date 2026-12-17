@@ -33,20 +33,25 @@ class PlaybackCheckTest {
     fun `h264 in 4-4-4, 4-2-2 or 10-bit is flagged with the fix`() {
         val w = assertNotNull(PlaybackCheck.warning("h264", "yuv444p", "High 4:4:4 Predictive"))
         assertContains(w, "H.264 4:4:4, High 4:4:4 Predictive (yuv444p)")
-        assertContains(w, "Windows and iPhones can't play it")
+        assertContains(w, "won't play in the Windows app or on iPhone")
         assertContains(w, "-pix_fmt yuv420p")
+        assertContains(w, "-vf \"scale=trunc(iw/2)*2:trunc(ih/2)*2\"")
         assertContains(w, "-movflags +faststart")
         assertContains(assertNotNull(PlaybackCheck.warning("h264", "yuv422p")), "4:2:2")
         assertContains(assertNotNull(PlaybackCheck.warning("h264", "yuv420p10le")), "10-bit")
     }
 
     @Test
-    fun `hevc av1 and vp9 are flagged when 10-bit or not 4-2-0`() {
-        assertContains(assertNotNull(PlaybackCheck.warning("hevc", "yuv420p10le")), "HEVC 10-bit")
-        assertNotNull(PlaybackCheck.warning("av1", "yuv444p"))
-        assertNotNull(PlaybackCheck.warning("vp9", "yuv420p10le"))
+    fun `hevc av1 and vp9 are flagged only when the chroma is not 4-2-0`() {
+        // iPhones play 10-bit 4:2:0 HEVC (Main10), so it is left alone.
+        assertNull(PlaybackCheck.warning("hevc", "yuv420p10le"))
+        assertNull(PlaybackCheck.warning("av1", "yuv420p10le"))
+        assertNull(PlaybackCheck.warning("vp9", "yuv420p10le"))
         assertNull(PlaybackCheck.warning("hevc", "yuv420p"))
         assertNull(PlaybackCheck.warning("vp9", "yuv420p"))
+        assertContains(assertNotNull(PlaybackCheck.warning("hevc", "yuv444p")), "HEVC 4:4:4")
+        assertNotNull(PlaybackCheck.warning("av1", "yuv444p"))
+        assertNotNull(PlaybackCheck.warning("vp9", "yuv422p10le"))
     }
 
     @Test

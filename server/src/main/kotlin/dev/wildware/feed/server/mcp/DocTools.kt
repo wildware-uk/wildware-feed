@@ -87,6 +87,7 @@ fun ToolRegistry.registerDocTools(app: App) {
                 put("bytes", m["bytes"] ?: JsonNull)
                 put("filename", m["filename"] ?: JsonNull)
                 put("status", m["status"] ?: JsonNull)
+                (m["playbackWarning"] as? JsonPrimitive)?.let { put("playback_warning", it) }
                 val removed = m["removed"] as? JsonObject
                 if (removed != null) put("removed_after_days", removed["afterDays"] ?: JsonNull)
                 else Attachments.downloadUrl(app, ref.id)?.let { put("download_url", it) }

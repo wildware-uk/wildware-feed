@@ -387,6 +387,9 @@ class Derive(
         return true
     }
 
+    /** Called with a media id once its derive has finished and any playback warning is stored. Set by the app. */
+    @Volatile var afterReady: (String) -> Unit = {}
+
     private fun ready(id: String, width: Int?, height: Int?, durationMs: Long?, playbackWarning: String? = null) {
         val payload = db.one(
             "UPDATE media SET status = 'ready', width = coalesce(?, width), height = coalesce(?, height), duration_ms = coalesce(?, duration_ms), playback_warning = ? " +
@@ -399,6 +402,7 @@ class Derive(
             }
         } ?: return
         bus.publish("media.ready", payload)
+        if (playbackWarning != null) runCatching { afterReady(id) }
     }
 
     private fun failureKey(id: String) = paths.relative(id, "error.txt")

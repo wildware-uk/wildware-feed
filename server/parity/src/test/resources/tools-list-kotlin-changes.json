@@ -3713,7 +3713,7 @@
   ],
   "why": "Videos that Windows and iPhones can't decode are flagged to the agent (migration 092).",
   "replace": "an archive.\n\nThree steps",
-  "with": "an archive.\n\nVideos must be H.264 with -pix_fmt yuv420p (and -movflags +faststart) to play on Windows and iPhone; the server never re-encodes. Media you read back carries playbackWarning when a video will not play.\n\nThree steps"
+  "with": "an archive.\n\nVideos must be H.264, 8-bit yuv420p, with even sizes, or they will not play in the Windows app or on iPhone. The server never re-encodes: ffmpeg -i in.mp4 -c:v libx264 -pix_fmt yuv420p -vf \"scale=trunc(iw/2)*2:trunc(ih/2)*2\" -crf 20 -movflags +faststart out.mp4. A video that will not play has playback_warning when you read its media back, and the thread says so once; re-encode and upload it again.\n\nThree steps"
  },
  {
   "tool": "attach_media",
@@ -3722,7 +3722,7 @@
   ],
   "why": "Videos that Windows and iPhones can't decode are flagged to the agent (migration 092).",
   "replace": "ids at the time.\n\nArguments:",
-  "with": "ids at the time. Videos must be H.264 with -pix_fmt yuv420p (and -movflags +faststart) to play on\nWindows and iPhone; playback_warnings lists any attached video that will not.\n\nArguments:"
+  "with": "ids at the time. Videos must be H.264, 8-bit yuv420p, with even sizes, to play in the Windows app\nand on iPhone (see create_upload for the ffmpeg command). playback_warnings lists any attached video\nthat will not; a video still being processed has none yet, and its warning can arrive later as a line\non the thread.\n\nArguments:"
  },
  {
   "tool": "attach_media",
