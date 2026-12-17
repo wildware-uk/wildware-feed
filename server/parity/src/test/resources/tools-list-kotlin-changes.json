@@ -3705,5 +3705,32 @@
     "taskSupport": "forbidden"
    }
   }
+ },
+ {
+  "tool": "create_upload",
+  "path": [
+   "description"
+  ],
+  "why": "Videos that Windows and iPhones can't decode are flagged to the agent (migration 092).",
+  "replace": "an archive.\n\nThree steps",
+  "with": "an archive.\n\nVideos must be H.264 with -pix_fmt yuv420p (and -movflags +faststart) to play on Windows and iPhone; the server never re-encodes. Media you read back carries playbackWarning when a video will not play.\n\nThree steps"
+ },
+ {
+  "tool": "attach_media",
+  "path": [
+   "description"
+  ],
+  "why": "Videos that Windows and iPhones can't decode are flagged to the agent (migration 092).",
+  "replace": "ids at the time.\n\nArguments:",
+  "with": "ids at the time. Videos must be H.264 with -pix_fmt yuv420p (and -movflags +faststart) to play on\nWindows and iPhone; playback_warnings lists any attached video that will not.\n\nArguments:"
+ },
+ {
+  "tool": "attach_media",
+  "path": [
+   "description"
+  ],
+  "why": "Videos that Windows and iPhones can't decode are flagged to the agent (migration 092).",
+  "replace": "Returns { update_id, attached, skipped }. On failure",
+  "with": "Returns { update_id, attached, skipped, playback_warnings? }. On failure"
  }
 ]
