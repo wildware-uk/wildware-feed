@@ -351,6 +351,7 @@ class Reads(private val db: Database, private val clock: () -> Long = System::cu
                         put("height", rs.longOrNull("height"))
                         put("durationMs", rs.longOrNull("duration_ms"))
                         put("filename", rs.getString("filename"))
+                        rs.getString("playback_warning")?.let { put("playbackWarning", it) }
                     },
                 )
             }

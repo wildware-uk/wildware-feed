@@ -635,5 +635,12 @@
   "file": "091-teammates.sql",
   "rebuildsTables": false,
   "checksum": "c2ce3634a82ab42a09ecf106a92f53a1ec2c5c9c73231b6659a0a63cc0638805"
+ },
+ {
+  "version": 92,
+  "name": "playback-warning",
+  "file": "092-playback-warning.sql",
+  "rebuildsTables": false,
+  "checksum": "7f1b6b0f744e88ee2fb8c0a2e1111927b07db88742642aa6a6ffa3829092c794"
  }
 ]

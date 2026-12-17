@@ -268,5 +268,11 @@
   "name": "teammates",
   "file": "091-teammates.sql",
   "checksum": "ec21288e870cc6028da2454a2906ff9cf6628e99f6651fa8cd4aaf14f64c6c43"
+ },
+ {
+  "version": 92,
+  "name": "playback-warning",
+  "file": "092-playback-warning.sql",
+  "checksum": "74f1619c095a119d85556eda4615def59ab3337816ca1c925836255da26d203e"
  }
 ]

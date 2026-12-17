@@ -346,7 +346,7 @@ class Uploads(
 
     /** `Media` as the owner API answers it (`src/db/media.ts`), or null. */
     fun mediaView(id: String): JsonObject? = db.one(
-        "SELECT seq, id, agent_id, author, update_id, message_id, request_id, task_id, kind, mime, bytes, sha256, width, height, duration_ms, filename, status, created_at FROM media WHERE team_id = :team AND id = ?",
+        "SELECT seq, id, agent_id, author, update_id, message_id, request_id, task_id, kind, mime, bytes, sha256, width, height, duration_ms, filename, status, created_at, playback_warning FROM media WHERE team_id = :team AND id = ?",
         id,
     ) { rs ->
         buildJsonObject {
@@ -368,6 +368,7 @@ class Uploads(
             put("filename", rs.getString("filename"))
             put("status", rs.getString("status"))
             put("createdAt", rs.getLong("created_at"))
+            rs.getString("playback_warning")?.let { put("playbackWarning", it) }
         }
     }
 

@@ -32,7 +32,7 @@ internal object Rows {
     const val FIELD = "seq, id, update_id, message_id, request_id, name, slug, value, author, created_at, updated_at"
     const val DELIVERY = "seq, id, message_id, agent_id, delivered_at, client_id"
     const val APPROVAL = "seq, id, agent_id, project_id, update_id, message_id, kind, question, detail, options, config, state, expires_at, decided_at, decided_value, answer, edited_at, pinned, priority, decided_by"
-    const val MEDIA = "seq, id, agent_id, author, update_id, message_id, request_id, task_id, kind, mime, bytes, sha256, width, height, duration_ms, filename, status, created_at"
+    const val MEDIA = "seq, id, agent_id, author, update_id, message_id, request_id, task_id, kind, mime, bytes, sha256, width, height, duration_ms, filename, status, created_at, playback_warning"
     const val EMBED = "seq, id, type_id, update_id, message_id, request_id, task_id, agent_id, author, data, source_url, created_at"
     const val NOTIFICATION = "seq, id, kind, project_id, update_id, message_id, request_id, agent_id, title, body, created_at, seen_at"
     const val VIEW = "seq, id, app_id, update_id, message_id, request_id, agent_id, author, data, state, title, created_at, updated_at"

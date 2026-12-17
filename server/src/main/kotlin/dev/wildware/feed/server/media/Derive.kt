@@ -27,7 +27,10 @@ class FfmpegTools(
     /** FFMPEG_THREADS: caps decoder and encoder threads (memory grows with them); null leaves it to ffmpeg. */
     private val threads: Int? = null,
 ) {
-    data class Probe(val durationMs: Long?, val width: Int?, val height: Int?, val videoCodec: String?, val audioCodec: String?)
+    data class Probe(val durationMs: Long?, val width: Int?, val height: Int?, val videoCodec: String?, val audioCodec: String?,
+        /** The video stream's pixel format and profile (`yuv444p`, `High 4:4:4 Predictive`), when ffprobe says. */
+        val pixFmt: String? = null, val profile: String? = null,
+    )
 
     /** Whether ffmpeg can be run at all; a desktop install may not have it. */
     val available: Boolean by lazy { runCatching { run(ffmpeg, listOf("-version"), 10_000) }.isSuccess }
@@ -49,6 +52,8 @@ class FfmpegTools(
             height = video?.get("height")?.jsonPrimitive?.intOrNull,
             videoCodec = video?.str("codec_name"),
             audioCodec = audio?.str("codec_name"),
+            pixFmt = video?.str("pix_fmt"),
+            profile = video?.str("profile"),
         )
     }
 
@@ -200,7 +205,7 @@ class Derive(
     private val jobTimeoutMs: Long = JOB_TIMEOUT_MS,
 ) {
     private class Produced(val kind: String, val width: Int?, val height: Int?, val name: String, val bytes: Long)
-    private class Measured(val files: List<Produced>, val width: Int?, val height: Int?, val durationMs: Long?)
+    private class Measured(val files: List<Produced>, val width: Int?, val height: Int?, val durationMs: Long?, val playbackWarning: String? = null)
     private class Row(val id: String, val kind: String, val mime: String, val sha256: String, val status: String)
 
     /**
@@ -338,7 +343,7 @@ class Derive(
             )
         }
         runCatching { paths.store.delete(failureKey(id)) }
-        ready(id, measured.width, measured.height, measured.durationMs)
+        ready(id, measured.width, measured.height, measured.durationMs, measured.playbackWarning)
     }
 
     /**
@@ -382,11 +387,11 @@ class Derive(
         return true
     }
 
-    private fun ready(id: String, width: Int?, height: Int?, durationMs: Long?) {
+    private fun ready(id: String, width: Int?, height: Int?, durationMs: Long?, playbackWarning: String? = null) {
         val payload = db.one(
-            "UPDATE media SET status = 'ready', width = coalesce(?, width), height = coalesce(?, height), duration_ms = coalesce(?, duration_ms) " +
+            "UPDATE media SET status = 'ready', width = coalesce(?, width), height = coalesce(?, height), duration_ms = coalesce(?, duration_ms), playback_warning = ? " +
                 "WHERE team_id = :team AND id = ? RETURNING id, update_id, message_id, request_id, kind",
-            width, height, durationMs, id,
+            width, height, durationMs, playbackWarning, id,
         ) { rs ->
             fun s(i: Int) = rs.getString(i)?.let(::JsonPrimitive) ?: JsonNull
             buildJsonObject {
@@ -492,7 +497,8 @@ class Derive(
 
     private fun video(media: Row, source: String): Measured {
         val probe = runCatching { tools.probe(source) }.onFailure { System.err.println("derive ${media.id}: not measured: ${reason(it)}") }.getOrNull()
-        if ((probe?.width ?: 0).toLong() * (probe?.height ?: 0).toLong() > MAX_PIXELS) return Measured(emptyList(), probe?.width, probe?.height, probe?.durationMs)
+        val warning = probe?.let { PlaybackCheck.warning(it.videoCodec, it.pixFmt, it.profile) }
+        if ((probe?.width ?: 0).toLong() * (probe?.height ?: 0).toLong() > MAX_PIXELS) return Measured(emptyList(), probe?.width, probe?.height, probe?.durationMs, warning)
         val work = paths.workRoot.resolve(media.id)
         work.toFile().deleteRecursively()
         Files.createDirectories(work)
@@ -513,11 +519,11 @@ class Derive(
                 }.onFailure { System.err.println("derive ${media.id}: no poster at $seek s: ${reason(it)}") }
                 if (made()) break
             }
-            if (!made()) return Measured(emptyList(), probe?.width, probe?.height, probe?.durationMs)
+            if (!made()) return Measured(emptyList(), probe?.width, probe?.height, probe?.durationMs, warning)
             val dims = runCatching { javax.imageio.ImageIO.read(poster.toFile())?.let { it.width to it.height } }.getOrNull()
             val made = Produced("poster", dims?.first ?: probe?.width, dims?.second ?: probe?.height, "poster.jpg", Files.size(poster))
             paths.store.put(paths.relative(media.id, made.name), poster, "image/jpeg")
-            return Measured(listOf(made), probe?.width ?: dims?.first, probe?.height ?: dims?.second, probe?.durationMs)
+            return Measured(listOf(made), probe?.width ?: dims?.first, probe?.height ?: dims?.second, probe?.durationMs, warning)
         } finally {
             work.toFile().deleteRecursively()
         }

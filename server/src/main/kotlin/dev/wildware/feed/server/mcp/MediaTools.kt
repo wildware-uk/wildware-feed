@@ -65,6 +65,10 @@ fun ToolRegistry.registerMediaTools(app: App) {
         }
         val attached = if (eligible.isEmpty()) emptyList() else attach(app, eligible, updateId, agentId)
         val skipped = ids.filter { it !in attached }
+        // A video already probed that will not play on Windows or iPhones: the agent is told how to fix it.
+        val warnings = attached.mapNotNull { id ->
+            app.db.one("SELECT playback_warning FROM media WHERE team_id = :team AND id = ?", id) { it.getString(1) }?.let { id to it }
+        }
         ToolResult.ok(
             if (skipped.isEmpty()) "Attached ${attached.size} media to update $updateId."
             else "Attached ${attached.size} media to update $updateId; skipped ${skipped.size} that were not available to you.",
@@ -72,6 +76,7 @@ fun ToolRegistry.registerMediaTools(app: App) {
                 put("update_id", JsonPrimitive(updateId))
                 put("attached", JsonArray(attached.map(::JsonPrimitive)))
                 put("skipped", JsonArray(skipped.map(::JsonPrimitive)))
+                if (warnings.isNotEmpty()) put("playback_warnings", buildJsonObject { warnings.forEach { (id, w) -> put(id, JsonPrimitive(w)) } })
             },
         )
     }
