@@ -129,6 +129,14 @@ fun ToolRegistry.registerFeedTools(app: App) {
         val assigned = call.texts("assignees")?.takeIf { it.isNotEmpty() }?.let {
             app.feed.assignees.change(card, it, Assignees.MODE_ADD, call.author, app.teams.address())
         }
+        // Work handed to someone else is theirs to follow: an agent that makes it and passes it on stops
+        // following it. Nobody assigned, or itself assigned, and it keeps following so the card is not orphaned.
+        if (assigned != null && assigned.assignees.none { it.principal == call.author }) {
+            val subs = dev.wildware.feed.server.domain.Subscriptions(app.db, app.clock)
+            if (subs.unfollowThread(call.author, dev.wildware.feed.server.domain.Subscriptions.Thread("update", update.id))) {
+                app.feed.publish("subscriptions.updated", buildJsonObject { put("subscriber", call.author) })
+            }
+        }
         val work = listOfNotNull(
             (assigned?.status ?: status)?.let { " Marked ${it.replace('_', ' ')}." },
             assigned?.assignees?.takeIf { it.isNotEmpty() }?.let { a -> " Assigned to ${a.joinToString(", ") { it.name }}." },

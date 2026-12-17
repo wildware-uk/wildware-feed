@@ -9,5 +9,6 @@
  "register_teammate": "Bring in a helper agent under its own name, with you as its lead; returns a one-time claim code for its token.\nArguments: name (required); about; channels (limit it to these); idle_minutes (default 120).\nHand the code to the helper only, never post it; or pipe it to feed.mjs mate claim <name> - --url <claim_url>.",
  "release_teammate": "End a teammate's token now. Arguments: name (leave out to release yourself, as a teammate).",
  "list_teammates": "List your live teammates: name, claimed, last seen, idle limit, channels.",
- "wait_for_messages": "Wait up to 25 s for a new message or an answer to your own request_input, then return it.\nArguments (all optional): timeout_seconds (1-25); brief; only_mine; since (the cursor the last wait returned).\nFor helpers without a channel bridge: call it in a loop."
+ "wait_for_messages": "Wait up to 25 s for a new message or an answer to your own request_input, then return it.\nArguments (all optional): timeout_seconds (1-25); brief; only_mine; since (the cursor the last wait returned).\nFor helpers without a channel bridge: call it in a loop.",
+ "handoff": "Hand a thread or ticket to another agent, then leave it. Replaces \"@mention + unsubscribe\".\nArguments: update_id, message_id or request_id (one); to (required: agent name or id); note.\nThey follow and get the assignment; you stop following. Posts \"Handed to @name\" in the thread."
 }

@@ -45,7 +45,7 @@ object Discovery {
         "docs" to listOf("list_docs", "read_doc", "search_docs", "create_doc", "edit_doc"),
         "people" to listOf("list_members", "set_profile", "list_groups"),
         "teammates" to listOf("register_teammate", "list_teammates", "release_teammate"),
-        "channels" to listOf("create_project", "list_projects", "set_project_theme", "subscribe", "unsubscribe", "list_subscriptions"),
+        "channels" to listOf("create_project", "list_projects", "set_project_theme", "subscribe", "unsubscribe", "handoff", "list_subscriptions"),
         "sessions" to listOf("register_session", "heartbeat", "end_session", "start_pairing", "await_pairing"),
         "secrets" to listOf("list_secrets", "secret_url", "create_secret_upload", "request_secret", "request_secret_access", "share_secret"),
         "media" to listOf("create_upload", "attach_media"),

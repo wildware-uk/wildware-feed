@@ -1,7 +1,11 @@
 package dev.wildware.feed.server.mcp
 
 import dev.wildware.feed.server.App
+import dev.wildware.feed.server.domain.Assignees
+import dev.wildware.feed.server.domain.CardRef
 import dev.wildware.feed.server.domain.Cards
+import dev.wildware.feed.server.domain.Messages
+import dev.wildware.feed.server.domain.assignees
 import dev.wildware.feed.server.domain.access
 import dev.wildware.feed.server.domain.Feed
 import dev.wildware.feed.server.domain.Subscriptions
@@ -155,6 +159,71 @@ fun ToolRegistry.registerSubscriptionTools(app: App) {
         ToolResult.ok(summary, buildJsonObject { put("unsubscribed", view(t, call.author)); put("was_subscribed", JsonPrimitive(was)) })
     } }
 
+    register("handoff") { call -> val feed = app.feed; feed.op {
+        fun arg(key: String) = call.args[key].jsString?.jsTrim()?.ifEmpty { null }
+        val cards = listOfNotNull(arg("update_id"), arg("message_id"), arg("request_id"))
+        if (cards.size > 1) throw invalid("name one of: update_id, message_id, request_id — not more")
+        if (cards.isEmpty()) throw invalid("name one of: update_id, message_id, request_id")
+        val note = arg("note")
+        if (note != null && note.length > HANDOFF_NOTE_MAX) throw invalid("note is at most $HANDOFF_NOTE_MAX characters")
+        // The caller must be able to read the card: a thread in a channel it can't read is missing.
+        val card = Cards.oneCard(update = arg("update_id"), message = arg("message_id"), request = arg("request_id"))
+        val (thread, projectId) = subs.threadAt(card)
+        val to = arg("to") ?: throw invalid("to is required: the agent's name or id")
+        val target = feed.assignees.resolve(to, call.author, feed.assignees.everyone().filter { it.kind == Assignees.AGENT })
+        if (target.id == call.agent.id) throw invalid("you can't hand a thread to yourself")
+        if (!feed.access.canRead(target.principal, projectId)) {
+            throw forbidden("${target.name} can't read that channel, so they can't take the thread. Someone who manages the channel can give them Read first.")
+        }
+        val me = Subscriptions.agent(call.agent.id)
+        val them = Subscriptions.agent(target.id)
+
+        // The target hears the thread from now on, not its old history.
+        if (subs.followThread(them, thread, projectId)) changed(feed, target.id)
+
+        // Work: the target takes the assignment, in place of the caller when the caller held it.
+        val work = feed.cards.find(card)?.status != null
+        var assigned = false
+        if (work) {
+            val now = feed.assignees.on(card).map { it.principal }
+            if (target.principal !in now || me in now) {
+                val names = now.filter { it != me && it != target.principal } + target.principal
+                feed.assignees.change(card, names, Assignees.MODE_SET, call.author, app.teams.address())
+                assigned = true
+            }
+        }
+
+        // The hand-over, in the thread, as the caller; the @mention keeps the target on it.
+        val body = "Handed to @${target.name}" + (note?.let { ": $it" } ?: ".")
+        val message = feed.messages.post(
+            Messages.Post(
+                author = call.author,
+                body = body,
+                updateId = if (thread.kind == "update") thread.id else null,
+                requestId = if (thread.kind == "request") thread.id else null,
+                replyTo = if (thread.kind == "message") thread.id else null,
+            ),
+        )
+
+        // Last, so nothing above (the reply, the assignment line) follows the caller again.
+        val unfollowed = subs.unfollowThread(me, thread)
+        if (unfollowed) changed(feed, call.agent.id)
+        ToolResult.ok(
+            "Handed to ${target.name}. They follow the thread now and you don't${if (assigned) "; the work is assigned to them" else ""}.",
+            buildJsonObject {
+                put("handed_to", buildJsonObject { put("id", JsonPrimitive(target.id)); put("name", JsonPrimitive(target.name)) })
+                put("thread", buildJsonObject {
+                    put("kind", JsonPrimitive(thread.kind))
+                    put("id", JsonPrimitive(thread.id))
+                    put("channel", slug(projectId) ?: JsonNull)
+                })
+                put("unfollowed", JsonPrimitive(unfollowed))
+                put("assigned", JsonPrimitive(assigned))
+                put("message_id", JsonPrimitive(message.id))
+            },
+        )
+    } }
+
     register("list_subscriptions") { call ->
         val me = Subscriptions.agent(call.agent.id)
         val heard = subs.followedProjects(call.agent.id)
@@ -238,5 +307,7 @@ private class Channel(
         else -> "posted"
     }
 }
+
+private const val HANDOFF_NOTE_MAX = 1000
 
 private fun plural(n: Int) = if (n == 1) "" else "s"

@@ -3733,3 +3733,14 @@ teammates, Codex sub-agents) as members of their own, called teammates (migratio
   `get_messages({request_id})`. Otherwise `{messages: [], answers: [], timed_out: true, since}`.
   The plugin's `mate wait` keeps the cursor in the teammate's token file. For any agent with no
   channel bridge. Read-only, so a suspended team may still use it.
+
+## Handoff (Kotlin server only)
+
+`handoff { to, note?, update_id | message_id | request_id }` passes a thread to another agent and leaves it:
+the target follows it (from now on), the caller stops, a work card is assigned to the target in the caller's
+place, and one reply, "Handed to @name: note", is posted as the caller. The caller is unfollowed last, so
+neither that reply nor the assignment line follows it again. Refused when `to` is unknown or the caller,
+when `to` can't read the channel (`forbidden`), or when the caller can't read the card (`not_found`).
+
+An agent that creates work with `post_update` (a status or assignees) and assigns it to others, not itself,
+does not follow it; with nobody or itself assigned it does. A status set on an existing card unfollows nobody.
