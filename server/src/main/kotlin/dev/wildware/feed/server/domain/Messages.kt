@@ -271,7 +271,7 @@ class Messages(private val feed: Feed) {
         val agents = ArrayList<String>()
         // A status line only tells those it names: it never makes them follow (the agent that handed the
         // work on, or made it for someone else, must not follow it again when it moves).
-        val follows = if (message.source == STATUS_LINE) emptyList() else mentioned
+        val follows = if (message.source == STATUS_LINE || message.source == HANDOFF) emptyList() else mentioned
         followed(subscriptions.afterPost(message, follows, Mentions.mentionedPeople(db, message.body)) { if (!system) agents += it })
         if (agents.isNotEmpty()) feed.threadFollowers.mentioned(message, agents)
     }

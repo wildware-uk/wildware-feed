@@ -191,18 +191,21 @@ class Responders(private val db: Database) {
      */
     private fun handedTo(shape: Shape, below: Long): Map<String, Agent> {
         val named = db.query(
-            "SELECT ${shape.key}, m.seq, m.body, a.id, a.name FROM messages AS m " +
+            "SELECT ${shape.key}, m.seq, m.body, a.id, a.name, m.source FROM messages AS m " +
                 "JOIN message_mentions AS mm ON mm.team_id = m.team_id AND mm.message_id = m.id " +
                 "JOIN agents AS a ON a.team_id = m.team_id AND a.id = mm.agent_id " +
-                "WHERE m.team_id = :team AND (m.author = 'human' OR m.source = '${Messages.HANDOFF}') AND m.deleted_at IS NULL AND m.seq < ? AND ${shape.where} AND a.revoked_at IS NULL " +
-                "AND coalesce(m.source, '') <> '${Messages.ASSIGNMENT}' " +
-                "AND (SELECT count(*) FROM message_mentions AS x WHERE x.team_id = m.team_id AND x.message_id = m.id) = 1 " +
+                "WHERE m.team_id = :team AND m.deleted_at IS NULL AND m.seq < ? AND ${shape.where} AND a.revoked_at IS NULL " +
+                "AND ((m.author = 'human' AND coalesce(m.source, '') <> '${Messages.ASSIGNMENT}' " +
+                "AND (SELECT count(*) FROM message_mentions AS x WHERE x.team_id = m.team_id AND x.message_id = m.id) = 1) " +
+                // An agent's handoff line names its target first ("Handed to @name"), whatever its note mentions.
+                "OR (m.source = '${Messages.HANDOFF}' AND substr(m.body, 1, length('Handed to @' || a.name) + 1) IN " +
+                "('Handed to @' || a.name || '.', 'Handed to @' || a.name || ':'))) " +
                 "ORDER BY m.seq DESC",
             below, *shape.args.toTypedArray(),
-        ) { Hand(it.getString(1), it.getLong(2), it.getString(3), Agent(it.getString(4), it.getString(5))) }
+        ) { Hand(it.getString(1), it.getLong(2), it.getString(3), Agent(it.getString(4), it.getString(5)), it.getString(6) == Messages.HANDOFF) }
             .groupBy { it.thread }
             // A group that happened to reach one agent (@here with one online) names nobody in particular.
-            .mapValues { (_, lines) -> lines.take(HANDOVER_LOOKBACK).firstOrNull { Mentions.mentionedNames(it.body, GROUPS).isEmpty() } }
+            .mapValues { (_, lines) -> lines.take(HANDOVER_LOOKBACK).firstOrNull { it.handoff || Mentions.mentionedNames(it.body, GROUPS).isEmpty() } }
         val assigned = if (shape.kind == "request") emptyMap() else db.query(
             "SELECT ${shape.key}, m.seq, a.id, a.name FROM messages AS m " +
                 "JOIN card_assignees AS ca ON ca.team_id = m.team_id AND ca.message_id = m.id " +
@@ -210,14 +213,14 @@ class Responders(private val db: Database) {
                 "WHERE m.team_id = :team AND m.author = 'human' AND m.source = '${Messages.ASSIGNMENT}' AND m.deleted_at IS NULL AND m.seq < ? " +
                 "AND ${shape.where} AND a.revoked_at IS NULL ORDER BY m.seq DESC, ca.seq",
             below, *shape.args.toTypedArray(),
-        ) { Hand(it.getString(1), it.getLong(2), "", Agent(it.getString(3), it.getString(4))) }
+        ) { Hand(it.getString(1), it.getLong(2), "", Agent(it.getString(3), it.getString(4)), false) }
             .groupBy { it.thread }.mapValues { it.value.first() }
         return (named.keys + assigned.keys).mapNotNull { thread ->
             listOfNotNull(named[thread], assigned[thread]).maxByOrNull { it.seq }?.let { thread to it.agent }
         }.toMap()
     }
 
-    private class Hand(val thread: String, val seq: Long, val body: String, val agent: Agent)
+    private class Hand(val thread: String, val seq: Long, val body: String, val agent: Agent, val handoff: Boolean)
 
     /** 2: the first live agent assigned to each card (an update or a post can be assigned). */
     private fun assignees(kind: String, ids: List<String>): Map<String, Agent> = db.query(

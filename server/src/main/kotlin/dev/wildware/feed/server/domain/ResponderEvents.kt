@@ -22,7 +22,8 @@ internal class ResponderEvents(private val feed: Feed) {
         val source = message.json.str("source")
         if (source in Messages.SYSTEM_SOURCES) return
         val thread = Subscriptions.threadOf(message) ?: return
-        val human = message.author == Messages.HUMAN
+        // A handoff line is a hand-over, like a person's @mention.
+        val human = message.author == Messages.HUMAN || source == Messages.HANDOFF
         if (human && mentioned.isEmpty()) return
         if (!human && !message.author.startsWith(AGENT)) return
         val before = responders.before(thread, message.seq)
