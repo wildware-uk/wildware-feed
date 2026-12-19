@@ -642,5 +642,12 @@
   "file": "092-playback-warning.sql",
   "rebuildsTables": false,
   "checksum": "a73ad8f487890a4df1840e6ceba45716e71a7f99f15fb29e0530abb756bf7038"
+ },
+ {
+  "version": 93,
+  "name": "work-priority",
+  "file": "093-work-priority.sql",
+  "rebuildsTables": false,
+  "checksum": "f22c00a2a3de02efdacab7ee68fb14d3712f585e13d77b6eeab54b9c54ac8772"
  }
 ]

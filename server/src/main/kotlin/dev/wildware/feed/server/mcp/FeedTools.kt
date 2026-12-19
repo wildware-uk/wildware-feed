@@ -178,15 +178,16 @@ fun ToolRegistry.registerFeedTools(app: App) {
         // Details on work (migration 089): a size, a due date, and the cards this one waits on.
         val size = call.given("size") { it.jsNumber?.toInt() }
         val due = call.given("due") { it.jsString }
+        val priority = call.given("priority") { it.jsString ?: throw invalid("priority must be one of ${WorkDetails.PRIORITIES.joinToString(", ")}, or null for none") }
         val add = cardsArg(call.args, "depends_on")
         val remove = cardsArg(call.args, "remove_depends_on")
-        val details = size != null || due != null || add.isNotEmpty() || remove.isNotEmpty()
+        val details = size != null || due != null || priority != null || add.isNotEmpty() || remove.isNotEmpty()
         if (!call.args.containsKey("status") && !details) {
-            throw invalid("nothing to change: give status, or size, due, depends_on or remove_depends_on")
+            throw invalid("nothing to change: give status, or size, due, priority, depends_on or remove_depends_on")
         }
         // One call: everything is checked before the status or any detail is written (WorkDetails.change).
         val given = if (call.args.containsKey("status")) Given(call.text("status")) else null
-        val work = if (details) app.feed.work.change(card, size, due, add, remove, call.author, given) else null
+        val work = if (details) app.feed.work.change(card, size, due, add, remove, call.author, given, priority) else null
         followOwnCard(app, call, card)
         val status = when {
             work != null -> work.status
@@ -244,7 +245,12 @@ fun ToolRegistry.registerFeedTools(app: App) {
         // ready (migration 089): only the cards with no open blocker.
         val ready = call.args["ready"].jsBoolean == true
         // The statuses are checked first, as `listWorkInScope` does; the enum schema makes that moot.
-        val work = app.feed.cards.listWork(projectIds, statuses, call.args["limit"].jsNumber?.toInt() ?: 50, reader = call.author, assignedTo = assignedTo, ready = ready)
+        // sort, priority and cursor (migration 093): the page's `next_cursor` is the cursor for the next call.
+        val page = app.feed.cards.listWorkPage(
+            projectIds, statuses, (call.args["limit"].jsNumber?.toInt() ?: 50).coerceIn(1, 200), reader = call.author, assignedTo = assignedTo, ready = ready,
+            sort = call.text("sort"), priorities = call.texts("priority"), cursor = call.text("cursor"),
+        )
+        val work = page.items
         val assigned = app.feed.assignees.let { a ->
             a.forCards("update", work.filter { it.kind == "update" }.map { it.id }) + a.forCards("message", work.filter { it.kind == "message" }.map { it.id })
         }
@@ -254,7 +260,8 @@ fun ToolRegistry.registerFeedTools(app: App) {
         val summary = if (work.isEmpty()) {
             "No work matches. Nothing is marked in that state."
         } else {
-            "${work.size} card${plural(work.size)}: ${counts.entries.joinToString(", ") { (status, n) -> "$n ${status.replaceFirst('_', ' ')}" }}."
+            "${work.size} card${plural(work.size)}: ${counts.entries.joinToString(", ") { (status, n) -> "$n ${status.replaceFirst('_', ' ')}" }}." +
+                if (page.next != null) " More follow: pass next_cursor as cursor." else ""
         }
         ToolResult.ok(summary, buildJsonObject {
             put("work", JsonArray(work.map { item ->
@@ -273,6 +280,7 @@ fun ToolRegistry.registerFeedTools(app: App) {
                     details[CardRef(item.kind, item.id)]?.let { d ->
                         d.size?.let { put("size", it) }
                         d.due?.let { put("due", it) }
+                        d.priority?.let { put("priority", it) }
                         if (d.blockedBy.isNotEmpty()) put("blocked_by", JsonArray(d.blockedBy.map { it.toolJson }))
                         if (d.blocks.isNotEmpty()) put("blocks", JsonArray(d.blocks.map { it.toolJson }))
                         put("ready", d.ready)
@@ -280,6 +288,7 @@ fun ToolRegistry.registerFeedTools(app: App) {
                 }
             }))
             put("count", work.size)
+            put("next_cursor", page.next?.let(::JsonPrimitive) ?: JsonNull)
         })
     }
 
@@ -721,13 +730,14 @@ private fun cardsArg(args: JsonObject, key: String): List<CardRef> = (args[key] 
 private fun workLine(w: WorkDetails.Details): String = listOfNotNull(
     w.size?.let { "Size $it." },
     w.due?.let { "Due $it." },
+    w.priority?.let { "Priority $it." },
     when {
         w.openBlockers > 0 -> "Waiting on ${w.openBlockers} open card${plural(w.openBlockers)}."
         w.blockedBy.isNotEmpty() -> "Ready: everything it waits on is finished."
         else -> null
     },
     w.blocks.takeIf { it.isNotEmpty() }?.let { "${it.size} card${plural(it.size)} wait${if (it.size == 1) "s" else ""} on it." },
-).joinToString(" ").ifEmpty { "No size, due date or links." }
+).joinToString(" ").ifEmpty { "No size, due date, priority or links." }
 
 internal fun refsArg(args: JsonObject): List<CardRef>? = (args["refs"] as? JsonArray)?.map {
     val o = it as JsonObject
@@ -775,6 +785,7 @@ internal object FeedViews {
     fun work(d: WorkDetails.Details): JsonObject = buildJsonObject {
         put("size", d.size?.let(::JsonPrimitive) ?: JsonNull)
         put("due", d.due?.let(::JsonPrimitive) ?: JsonNull)
+        put("priority", d.priority?.let(::JsonPrimitive) ?: JsonNull)
         put("blocked_by", JsonArray(d.blockedBy.map { it.toolJson }))
         put("blocks", JsonArray(d.blocks.map { it.toolJson }))
         put("open_blockers", d.openBlockers)

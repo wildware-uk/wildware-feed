@@ -58,12 +58,13 @@ class WorkDetails(private val feed: Feed) {
         val status: String?,
         val size: Int?,
         val due: String?,
+        val priority: String?,
         val blockedBy: List<Linked>,
         val blocks: List<Linked>,
         val openBlockers: Int,
     ) {
         val ready: Boolean get() = openBlockers == 0
-        val empty: Boolean get() = size == null && due == null && blockedBy.isEmpty() && blocks.isEmpty() && openBlockers == 0
+        val empty: Boolean get() = size == null && due == null && priority == null && blockedBy.isEmpty() && blocks.isEmpty() && openBlockers == 0
 
         /** What the owner's apps read. */
         val json: JsonObject get() = buildJsonObject {
@@ -72,6 +73,7 @@ class WorkDetails(private val feed: Feed) {
             put("status", status)
             put("size", size?.let(::JsonPrimitive) ?: JsonNull)
             put("due", due?.let(::JsonPrimitive) ?: JsonNull)
+            put("priority", priority?.let(::JsonPrimitive) ?: JsonNull)
             put("blockedBy", JsonArray(blockedBy.map { it.json }))
             put("blocks", JsonArray(blocks.map { it.json }))
             put("openBlockers", openBlockers)
@@ -92,14 +94,14 @@ class WorkDetails(private val feed: Feed) {
     fun forCards(cards: Collection<CardRef>): Map<CardRef, Details> {
         val wanted = cards.filter { it.kind in WORKABLE }.distinct()
         if (wanted.isEmpty()) return emptyMap()
-        val sizes = HashMap<CardRef, Pair<Int?, String?>>()
+        val sizes = HashMap<CardRef, Triple<Int?, String?, String?>>()
         val blockers = HashMap<CardRef, MutableList<CardRef>>()
         val dependents = HashMap<CardRef, MutableList<CardRef>>()
         for ((kind, group) in wanted.groupBy { it.kind }) {
             for (chunk in group.map { it.id }.chunked(CHUNK)) {
                 val marks = chunk.joinToString(", ") { "?" }
-                db.query("SELECT card_id, size, due FROM card_work WHERE team_id = :team AND card_kind = ? AND card_id IN ($marks)", kind, *chunk.toTypedArray()) {
-                    CardRef(kind, it.getString(1)) to (it.longOrNull("size")?.toInt() to it.getString(3))
+                db.query("SELECT card_id, size, due, priority FROM card_work WHERE team_id = :team AND card_kind = ? AND card_id IN ($marks)", kind, *chunk.toTypedArray()) {
+                    CardRef(kind, it.getString(1)) to Triple(it.longOrNull("size")?.toInt(), it.getString(3), PRIORITIES.getOrNull((it.longOrNull("priority")?.toInt() ?: 0) - 1))
                 }.forEach { (card, value) -> sizes[card] = value }
                 db.query(
                     "SELECT card_id, blocker_kind, blocker_id FROM card_dependencies WHERE team_id = :team AND card_kind = ? AND card_id IN ($marks) ORDER BY seq",
@@ -119,13 +121,14 @@ class WorkDetails(private val feed: Feed) {
             .map { Linked(it.card, it.projectId, it.title, it.status) }
         return wanted.associateWith { card ->
             val own = info[card]
-            val (size, due) = sizes[card] ?: (null to null)
+            val (size, due, priority) = sizes[card] ?: Triple(null, null, null)
             Details(
                 card = card,
                 projectId = own?.projectId,
                 status = own?.status,
                 size = size,
                 due = due,
+                priority = priority,
                 blockedBy = shown(blockers[card]),
                 blocks = shown(dependents[card]),
                 openBlockers = blockers[card].orEmpty().count { b -> info[b]?.let { !it.deleted && it.status in OPEN } == true },
@@ -134,7 +137,7 @@ class WorkDetails(private val feed: Feed) {
     }
 
     /**
-     * Every work card this viewer can read that has a size, a due date or a link: what the owner's
+     * Every work card this viewer can read that has a size, a due date, a priority or a link: what the owner's
      * apps hold so the feed can show its chips without asking per card.
      */
     fun all(): List<Details> {
@@ -149,8 +152,8 @@ class WorkDetails(private val feed: Feed) {
     }
 
     /**
-     * Change [card]'s details as [actor] (`agent:<id>` or `member:<id>`). [size] and [due] are left
-     * alone when null; a [Given] null clears them. [add] and [remove] are blockers. A given [status]
+     * Change [card]'s details as [actor] (`agent:<id>` or `member:<id>`). [size], [due] and [priority]
+     * (one of [PRIORITIES]) are left alone when null; a [Given] null clears them. [add] and [remove] are blockers. A given [status]
      * moves the card's work state in the same call, as set_status does.
      *
      * Everything is checked before anything is written, so a refused change leaves the card as it was.
@@ -163,20 +166,22 @@ class WorkDetails(private val feed: Feed) {
         remove: List<CardRef> = emptyList(),
         actor: String,
         status: Given<String?>? = null,
+        priority: Given<String?>? = null,
     ): Details = feed.op {
         checkKind(card)
-        val details = size != null || due != null || add.isNotEmpty() || remove.isNotEmpty()
+        val details = size != null || due != null || priority != null || add.isNotEmpty() || remove.isNotEmpty()
         status?.value?.let { if (it !in Cards.STATUSES) throw invalid("status must be one of: ${Cards.STATUSES.joinToString(", ")}") }
         val row = feed.cards.resolveToWrite(card)
         if (details && status != null && status.value == null) {
-            throw invalid("taking the work mark off clears the card's details: unmark it alone, without size, due or depends_on")
+            throw invalid("taking the work mark off clears the card's details: unmark it alone, without size, due, priority or depends_on")
         }
         val workAfter = if (status != null) status.value else row.status
         if (details && workAfter == null) {
-            throw invalid("this card is not work yet: mark it with a status (todo, in progress…) first, then give it a size, a due date or blockers")
+            throw invalid("this card is not work yet: mark it with a status (todo, in progress…) first, then give it a size, a due date, a priority or blockers")
         }
         size?.value?.let { if (it !in SIZES) throw invalid("size must be one of ${SIZES.joinToString(", ")} story points, or null for none") }
         val day = due?.value?.let(::checkDue)
+        val rank = priority?.value?.let(::checkPriority)
 
         // The links: every one is checked against the team's links as they will be, before any is written.
         val links = links()
@@ -202,24 +207,25 @@ class WorkDetails(private val feed: Feed) {
         if (status != null) feed.cards.setStatus(card, status.value)
         val touched = LinkedHashSet<CardRef>()
         val now = feed.now()
-        if (size != null || due != null) {
-            val before = db.one("SELECT size, due FROM card_work WHERE team_id = :team AND card_kind = ? AND card_id = ?", card.kind, card.id) {
-                it.longOrNull("size")?.toInt() to it.getString(2)
+        if (size != null || due != null || priority != null) {
+            val before = db.one("SELECT size, due, priority FROM card_work WHERE team_id = :team AND card_kind = ? AND card_id = ?", card.kind, card.id) {
+                Triple(it.longOrNull("size")?.toInt(), it.getString(2), it.longOrNull("priority")?.toInt())
             }
             val newSize = if (size != null) size.value else before?.first
             val newDue = if (due != null) day else before?.second
-            if (before == null || before.first != newSize || before.second != newDue) {
-                if (newSize == null && newDue == null) {
+            val newPriority = if (priority != null) rank else before?.third
+            if (before == null || before.first != newSize || before.second != newDue || before.third != newPriority) {
+                if (newSize == null && newDue == null && newPriority == null) {
                     db.update("DELETE FROM card_work WHERE team_id = :team AND card_kind = ? AND card_id = ?", card.kind, card.id)
                 } else if (before == null) {
                     db.update(
-                        "INSERT INTO card_work (team_id, card_kind, card_id, size, due, updated_by, updated_at) VALUES (:team, ?, ?, ?, ?, ?, ?)",
-                        card.kind, card.id, newSize, newDue, actor, now,
+                        "INSERT INTO card_work (team_id, card_kind, card_id, size, due, priority, updated_by, updated_at) VALUES (:team, ?, ?, ?, ?, ?, ?, ?)",
+                        card.kind, card.id, newSize, newDue, newPriority, actor, now,
                     )
                 } else {
                     db.update(
-                        "UPDATE card_work SET size = ?, due = ?, updated_by = ?, updated_at = ? WHERE team_id = :team AND card_kind = ? AND card_id = ?",
-                        newSize, newDue, actor, now, card.kind, card.id,
+                        "UPDATE card_work SET size = ?, due = ?, priority = ?, updated_by = ?, updated_at = ? WHERE team_id = :team AND card_kind = ? AND card_id = ?",
+                        newSize, newDue, newPriority, actor, now, card.kind, card.id,
                     )
                 }
                 touched += card
@@ -449,6 +455,17 @@ class WorkDetails(private val feed: Feed) {
     companion object {
         /** The sizes a card can have, in story points. */
         val SIZES = listOf(1, 2, 3, 5, 8, 13)
+
+        /** The priorities a card can have, most urgent first: stored as 1 to 4 (migration 093), said as these words. */
+        val PRIORITIES = listOf("urgent", "high", "medium", "low")
+
+        /** A priority word as its stored number (1 urgent to 4 low), or null for none. */
+        fun checkPriority(word: String?): Int? {
+            if (word == null) return null
+            val at = PRIORITIES.indexOf(word.trim().lowercase())
+            if (at < 0) throw invalid("priority must be one of ${PRIORITIES.joinToString(", ")}, or null for none")
+            return at + 1
+        }
 
         /** States that keep a card waiting on this one. */
         val OPEN = setOf("todo", "in_progress", "blocked")

@@ -3,6 +3,13 @@ package dev.wildware.feed.server.domain
 import dev.wildware.feed.server.db.Ulid
 import dev.wildware.feed.server.db.Viewer
 import dev.wildware.feed.server.db.longOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull as jsonLongOrNull
+import java.util.Base64
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -155,9 +162,13 @@ class Cards(private val feed: Feed) {
         ack
     }
 
+    /** One page of work, and where the next one starts (null at the end). */
+    data class WorkPage(val items: List<WorkItem>, val next: String?)
+
     /**
      * `listWorkInScope`: [projectIds] null is every project. An agent [reader] (`agent:<id>`) is not
      * shown a message another agent @named other agents in, as get_messages does not show it one.
+     * The first [limit] cards; [listWorkPage] sorts and pages.
      */
     fun listWork(
         projectIds: List<String>?,
@@ -167,11 +178,38 @@ class Cards(private val feed: Feed) {
         assignedTo: String? = null,
         ready: Boolean = false,
         query: String? = null,
-    ): List<WorkItem> {
+    ): List<WorkItem> = listWorkPage(projectIds, statuses, limit, reader, assignedTo, ready, query).items
+
+    /**
+     * [listWork] with a [sort] and paging (migration 093). [sort] null is the newest movement first;
+     * "priority" is urgent first, none last, then the earliest due date (none last), then the oldest
+     * card, then id. [priorities] keeps only cards with one of those words, or "none". [cursor] is
+     * the previous page's `next`: a keyset over the sort key, so a card that moves between pages
+     * never repeats or hides another. It reads one card past [limit] to know whether more follow.
+     */
+    fun listWorkPage(
+        projectIds: List<String>?,
+        statuses: List<String>?,
+        limit: Int,
+        reader: String = Messages.HUMAN,
+        assignedTo: String? = null,
+        ready: Boolean = false,
+        query: String? = null,
+        sort: String? = null,
+        priorities: List<String>? = null,
+        cursor: String? = null,
+    ): WorkPage {
+        if (sort != null && sort != SORT_RECENT && sort != SORT_PRIORITY) throw invalid("sort must be one of: $SORT_RECENT, $SORT_PRIORITY")
+        val byPriority = sort == SORT_PRIORITY
+        val ranks = priorities?.map {
+            val word = it.trim().lowercase()
+            if (word == "none") NO_PRIORITY else WorkDetails.checkPriority(word)!!
+        }
+        val after = cursor?.let { decodeCursor(it, byPriority) }
         for (status in statuses.orEmpty()) if (status !in STATUSES) throw invalid("${JsText.quote(status)} is not a work state")
-        if (projectIds != null && projectIds.isEmpty()) return emptyList()
+        if (projectIds != null && projectIds.isEmpty()) return WorkPage(emptyList(), null)
         val states = statuses ?: STATUSES
-        if (states.isEmpty()) return emptyList()
+        if (states.isEmpty()) return WorkPage(emptyList(), null)
         val marks = states.joinToString(", ") { "?" }
         // Only what the reader can read; [assignedTo] (migration 074) keeps the cards assigned to them.
         val assigned = assignedTo?.let { " AND " + Assignees.assignedToSql("id") } ?: ""
@@ -196,22 +234,82 @@ class Cards(private val feed: Feed) {
         val matchMessage = if (pattern == null) "" else " AND lower(body) LIKE ? ESCAPE '\\'"
         val updateParams = params + listOfNotNull(pattern, pattern)
         val messageParams = params + listOfNotNull(pattern) + heard
-        return db.query(
+        val inner = (
             "SELECT 'update' AS kind, id, project_id, status, status_at, created_at, title, body, 'agent:' || agent_id AS author, " +
-                "COALESCE(status_at, created_at) AS moved_at FROM updates WHERE team_id = :team AND status IN ($marks) AND deleted_at IS NULL $scope${readyOnly("updates")}$matchUpdate " +
+                "COALESCE(status_at, created_at) AS moved_at, ${workKey("updates", "update")} FROM updates WHERE team_id = :team AND status IN ($marks) AND deleted_at IS NULL $scope${readyOnly("updates")}$matchUpdate " +
                 "UNION ALL SELECT 'message' AS kind, id, project_id, status, status_at, created_at, NULL AS title, body, author, " +
-                "COALESCE(status_at, created_at) AS moved_at FROM messages WHERE team_id = :team AND status IN ($marks) AND deleted_at IS NULL $scope${readyOnly("messages")}$matchMessage$audience " +
-                "ORDER BY moved_at DESC, id DESC LIMIT ?",
-            *(updateParams + messageParams).toTypedArray(), limit,
+                "COALESCE(status_at, created_at) AS moved_at, ${workKey("messages", "message")} FROM messages WHERE team_id = :team AND status IN ($marks) AND deleted_at IS NULL $scope${readyOnly("messages")}$matchMessage$audience"
+            )
+        // The filter and the cursor sit outside the union, on its computed columns: ranks 1-4, 5 for none.
+        val outer = StringBuilder("SELECT * FROM ($inner) AS page WHERE 1 = 1")
+        val outerParams = ArrayList<Any?>()
+        if (!ranks.isNullOrEmpty()) {
+            outer.append(" AND prio_key IN (${ranks.joinToString(", ") { "?" }})")
+            outerParams.addAll(ranks.map { it.toLong() })
+        }
+        if (after != null) {
+            if (byPriority) {
+                outer.append(" AND (prio_key > ? OR (prio_key = ? AND due_key > ?) OR (prio_key = ? AND due_key = ? AND created_at > ?) OR (prio_key = ? AND due_key = ? AND created_at = ? AND id > ?))")
+                val (p, d, c, id) = after
+                outerParams.addAll(listOf(p, p, d, p, d, c, p, d, c, id))
+            } else {
+                outer.append(" AND (moved_at < ? OR (moved_at = ? AND id < ?))")
+                val (m, id) = after
+                outerParams.addAll(listOf(m, m, id))
+            }
+        }
+        outer.append(if (byPriority) " ORDER BY prio_key ASC, due_key ASC, created_at ASC, id ASC LIMIT ?" else " ORDER BY moved_at DESC, id DESC LIMIT ?")
+        val rows = db.query(
+            outer.toString(),
+            *(updateParams + messageParams + outerParams).toTypedArray(), limit + 1,
         ) {
             val words = it.getString("body").jsTrim()
-            WorkItem(
+            val item = WorkItem(
                 kind = it.getString("kind"), id = it.getString("id"), projectId = it.getString("project_id"),
                 status = it.getString("status"), statusAt = it.longOrNull("status_at"), createdAt = it.getLong("created_at"),
                 title = it.getString("title"),
                 summary = if (words.length > WORK_SUMMARY_CHARS) words.substring(0, WORK_SUMMARY_CHARS) + "…" else words,
                 author = it.getString("author"),
             )
+            val key = if (byPriority) {
+                listOf(JsonPrimitive(it.getLong("prio_key")), JsonPrimitive(it.getString("due_key")), JsonPrimitive(it.getLong("created_at")), JsonPrimitive(item.id))
+            } else {
+                listOf(JsonPrimitive(it.getLong("moved_at")), JsonPrimitive(item.id))
+            }
+            item to key
+        }
+        val page = rows.take(limit)
+        val next = if (rows.size > limit && page.isNotEmpty()) encodeCursor(byPriority, page.last().second) else null
+        return WorkPage(page.map { it.first }, next)
+    }
+
+    /** The columns a card is sorted by: its priority (5 for none) and due day ('9999-12-31' for none), from card_work. */
+    private fun workKey(table: String, kind: String): String {
+        fun one(column: String) = "(SELECT w.$column FROM card_work AS w WHERE w.team_id = :team AND w.card_kind = '$kind' AND w.card_id = $table.id)"
+        return "COALESCE(${one("priority")}, $NO_PRIORITY) AS prio_key, COALESCE(${one("due")}, '$NO_DUE') AS due_key"
+    }
+
+    private fun encodeCursor(byPriority: Boolean, key: List<JsonPrimitive>): String =
+        (if (byPriority) "p" else "r") + Base64.getUrlEncoder().withoutPadding().encodeToString(JsonArray(key).toString().toByteArray())
+
+    /** A cursor's key, checked: its sort must be the one asked for now. */
+    private fun decodeCursor(cursor: String, byPriority: Boolean): List<Any> {
+        val bad = invalid("cursor is not one this list gave: start again without it")
+        if (cursor.length < 2 || cursor[0] != (if (byPriority) 'p' else 'r')) {
+            if (cursor.firstOrNull() == 'p' || cursor.firstOrNull() == 'r') throw invalid("this cursor is for the other sort: use the same sort as the call that gave it")
+            throw bad
+        }
+        val parts = runCatching {
+            Json.parseToJsonElement(String(Base64.getUrlDecoder().decode(cursor.substring(1)))).jsonArray.map { it.jsonPrimitive }
+        }.getOrNull() ?: throw bad
+        fun long(i: Int) = parts[i].takeIf { !it.isString }?.jsonLongOrNull ?: throw bad
+        fun text(i: Int) = parts[i].takeIf { it.isString }?.content ?: throw bad
+        return if (byPriority) {
+            if (parts.size != 4) throw bad
+            listOf(long(0), text(1), long(2), text(3))
+        } else {
+            if (parts.size != 2) throw bad
+            listOf(long(0), text(1))
         }
     }
 
@@ -224,6 +322,11 @@ class Cards(private val feed: Feed) {
         private val CLAIMS = listOf("thinking", "done")
         private val WORKABLE = listOf("update", "message")
         const val WORK_SUMMARY_CHARS = 240
+        const val SORT_RECENT = "recent"
+        const val SORT_PRIORITY = "priority"
+        /** What a card with no priority sorts as (after low, which is 4), and a card with no due day. */
+        private const val NO_PRIORITY = 5
+        private const val NO_DUE = "9999-12-31"
 
         /** `oneCard`: ids trimmed, blank is absent; exactly one must be named. */
         fun oneCard(update: String? = null, message: String? = null, request: String? = null): CardRef {

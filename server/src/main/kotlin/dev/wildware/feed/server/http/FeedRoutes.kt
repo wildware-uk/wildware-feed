@@ -332,6 +332,7 @@ fun Route.feedRoutes(app: App) {
                 call.respondOwner(200, buildJsonObject {
                     put("details", JsonArray(app.feed.work.all().map { it.json }))
                     put("sizes", JsonArray(WorkDetails.SIZES.map(::JsonPrimitive)))
+                    put("priorities", JsonArray(WorkDetails.PRIORITIES.map(::JsonPrimitive)))
                 })
             }
         },
@@ -354,7 +355,8 @@ fun Route.feedRoutes(app: App) {
                 Given(if (v is JsonNull) null else (v as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull() ?: throw invalid("size must be a whole number of story points, or null"))
             }
             val due = body["due"]?.let { v -> Given(if (v is JsonNull) null else v.jsString ?: throw invalid("due must be a date as YYYY-MM-DD, or null")) }
-            val details = app.feed.work.change(card(), size, due, refs("add"), refs("remove"), Viewer.MEMBER + call.person.id)
+            val priority = body["priority"]?.let { v -> Given(if (v is JsonNull) null else v.jsString ?: throw invalid("priority must be one of ${WorkDetails.PRIORITIES.joinToString(", ")}, or null")) }
+            val details = app.feed.work.change(card(), size, due, refs("add"), refs("remove"), Viewer.MEMBER + call.person.id, priority = priority)
             call.respondOwner(200, details.json)
         },
     )

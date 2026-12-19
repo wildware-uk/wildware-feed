@@ -3789,5 +3789,177 @@
     "taskSupport": "forbidden"
    }
   }
+ },
+ {
+  "tool": "set_status",
+  "path": [
+   "description"
+  ],
+  "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
+  "replace": "- due: the day it is due, \"YYYY-MM-DD\"; null for none.",
+  "with": "- due: the day it is due, \"YYYY-MM-DD\"; null for none.\n- priority: \"urgent\", \"high\", \"medium\" or \"low\"; null for none."
+ },
+ {
+  "tool": "set_status",
+  "path": [
+   "description"
+  ],
+  "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
+  "replace": "work: { size, due, blocked_by, blocks,",
+  "with": "work: { size, due, priority, blocked_by, blocks,"
+ },
+ {
+  "tool": "set_status",
+  "path": [
+   "description"
+  ],
+  "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
+  "replace": "a size, a date or a link that can't be",
+  "with": "a size, a date, a priority or a link that can't be"
+ },
+ {
+  "tool": "set_status",
+  "path": [
+   "inputSchema",
+   "properties",
+   "priority"
+  ],
+  "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
+  "now": {
+   "anyOf": [
+    {
+     "type": "string",
+     "enum": [
+      "urgent",
+      "high",
+      "medium",
+      "low"
+     ]
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "description": "How soon it matters: urgent, high, medium or low. null takes the priority off. This is the work's own priority, not the level of an update."
+  }
+ },
+ {
+  "tool": "list_work",
+  "path": [
+   "description"
+  ],
+  "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
+  "replace": "- limit (optional): at most 200, default 50.",
+  "with": "- priority (optional): only cards with one of these priorities, an array of \"urgent\", \"high\",\n  \"medium\", \"low\" and \"none\" (no priority set).\n- sort (optional): \"recent\" (default) or \"priority\".\n- limit (optional): at most 200, default 50.\n- cursor (optional): the next_cursor of the page before, to get the page after it."
+ },
+ {
+  "tool": "list_work",
+  "path": [
+   "description"
+  ],
+  "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
+  "replace": "so what somebody has just picked up or just been blocked on is at the top.",
+  "with": "so what somebody has just picked up or just been blocked on is at the top.\n\nsort \"priority\" puts urgent first and cards with no priority last, then the earliest due\ndate (none last), then the oldest card. To see what to do next, ask for\n{ status: [\"todo\", \"in_progress\", \"blocked\"], sort: \"priority\" }. When more cards match than\nlimit, next_cursor is set: pass it back as cursor, with the same other arguments, until it\nis null. Paging follows the sort, so a card that moves between calls never makes another\nrepeat or vanish."
+ },
+ {
+  "tool": "list_work",
+  "path": [
+   "description"
+  ],
+  "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
+  "replace": "size?, due?, blocked_by?",
+  "with": "size?, due?, priority?, blocked_by?"
+ },
+ {
+  "tool": "list_work",
+  "path": [
+   "description"
+  ],
+  "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
+  "replace": "ready }], count }.",
+  "with": "ready }], count, next_cursor }."
+ },
+ {
+  "tool": "list_work",
+  "path": [
+   "description"
+  ],
+  "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
+  "replace": "size and due when set;",
+  "with": "size, due and priority when set;"
+ },
+ {
+  "tool": "list_work",
+  "path": [
+   "description"
+  ],
+  "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
+  "replace": "means a state that is not one of the five.",
+  "with": "means a state that is not one of the five, or a sort, priority or cursor that is not valid."
+ },
+ {
+  "tool": "list_work",
+  "path": [
+   "inputSchema",
+   "properties",
+   "priority"
+  ],
+  "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
+  "now": {
+   "description": "Only cards with one of these priorities: urgent, high, medium, low, or none (no priority set).",
+   "type": "array",
+   "items": {
+    "type": "string",
+    "enum": [
+     "urgent",
+     "high",
+     "medium",
+     "low",
+     "none"
+    ]
+   }
+  }
+ },
+ {
+  "tool": "list_work",
+  "path": [
+   "inputSchema",
+   "properties",
+   "sort"
+  ],
+  "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
+  "now": {
+   "description": "recent (default): newest movement first. priority: urgent first, none last, then the earliest due date, then the oldest card.",
+   "type": "string",
+   "enum": [
+    "recent",
+    "priority"
+   ]
+  }
+ },
+ {
+  "tool": "list_work",
+  "path": [
+   "inputSchema",
+   "properties",
+   "cursor"
+  ],
+  "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
+  "now": {
+   "description": "The next_cursor from the last page, to get the page after it. Use the same sort and filters.",
+   "type": "string"
+  }
+ },
+ {
+  "tool": "list_work",
+  "path": [
+   "inputSchema",
+   "properties",
+   "limit",
+   "description"
+  ],
+  "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
+  "was": "How many at most, newest movement first. Default 50.",
+  "now": "How many at most on a page, in the order of sort. Default 50."
  }
 ]

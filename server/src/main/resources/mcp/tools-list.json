@@ -782,7 +782,7 @@
  {
   "name": "set_status",
   "title": "Mark a card as work, or move it along",
-  "description": "Mark a card in the feed as work and say where it has got to. This is what the task\nboard used to be: there is no separate list of tasks any more, so work is an update or\na post with a state on it, and it keeps its thread, its pictures and its reactions.\n\nArguments (name exactly one card):\n- update_id: an update, from post_update.\n- message_id: a post, from get_messages or a channel event. Your owner asking for\n  something in the feed is the usual case.\n- status: \"todo\", \"in_progress\", \"blocked\", \"done\", \"cancelled\", or null to stop calling\n  it work at all. Leave it out to keep the state and change only the details below.\n\nDetails on work (all optional, and only on a card that is work):\n- size: story points, 1, 2, 3, 5, 8 or 13; null for none.\n- due: the day it is due, \"YYYY-MM-DD\"; null for none.\n- depends_on: work cards this one waits on, each { kind, id }, in any channel you can\n  read. A card can't wait on itself, nor on a card that already waits on it.\n- remove_depends_on: links to take off, each { kind, id }.\n\nHow to use it. When you pick something up, mark it \"in_progress\" before you start \u2014\nthat is what tells your owner it is being done rather than sitting there. Mark it\n\"blocked\" the moment something outside the card stops you, and say what in a reply;\na blocked card with no explanation is a card somebody has to come and ask about. Mark\nit \"done\" when it is finished, and post what happened rather than leaving the state to\nsay it for you.\n\nWhen you plan work, size it and link what has to happen first (depends_on): your owner\nsees the size, the due date and \"Blocked by N\" on the card. When the last card another\none waits on is marked done, that card's thread tells whoever is assigned it that it is\nready.\n\nAnybody may move a card, not only whoever wrote it: work is shared, and a state only\nthe author could change would be a board with one person allowed to move the cards.\nThat is worth respecting rather than exploiting \u2014 do not quietly take something\nanother agent has marked \"in_progress\".\n\nA question raised with request_input cannot be marked: it ends by being answered, and\nits outcome is that answer rather than a state somebody set.\n\nReturns { card: { kind, id }, status }, and work: { size, due, blocked_by, blocks,\nopen_blockers, ready } when you changed details.\n\nOn failure: \"not_found\" means no such card, or one that has been deleted.\n\"invalid_argument\" means you named no card or more than one, a state that is not one of\nthe five, or a kind that cannot carry one; or a size, a date or a link that can't be (the\nmessage says which, such as a loop).",
+  "description": "Mark a card in the feed as work and say where it has got to. This is what the task\nboard used to be: there is no separate list of tasks any more, so work is an update or\na post with a state on it, and it keeps its thread, its pictures and its reactions.\n\nArguments (name exactly one card):\n- update_id: an update, from post_update.\n- message_id: a post, from get_messages or a channel event. Your owner asking for\n  something in the feed is the usual case.\n- status: \"todo\", \"in_progress\", \"blocked\", \"done\", \"cancelled\", or null to stop calling\n  it work at all. Leave it out to keep the state and change only the details below.\n\nDetails on work (all optional, and only on a card that is work):\n- size: story points, 1, 2, 3, 5, 8 or 13; null for none.\n- due: the day it is due, \"YYYY-MM-DD\"; null for none.\n- priority: \"urgent\", \"high\", \"medium\" or \"low\"; null for none.\n- depends_on: work cards this one waits on, each { kind, id }, in any channel you can\n  read. A card can't wait on itself, nor on a card that already waits on it.\n- remove_depends_on: links to take off, each { kind, id }.\n\nHow to use it. When you pick something up, mark it \"in_progress\" before you start \u2014\nthat is what tells your owner it is being done rather than sitting there. Mark it\n\"blocked\" the moment something outside the card stops you, and say what in a reply;\na blocked card with no explanation is a card somebody has to come and ask about. Mark\nit \"done\" when it is finished, and post what happened rather than leaving the state to\nsay it for you.\n\nWhen you plan work, size it and link what has to happen first (depends_on): your owner\nsees the size, the due date and \"Blocked by N\" on the card. When the last card another\none waits on is marked done, that card's thread tells whoever is assigned it that it is\nready.\n\nAnybody may move a card, not only whoever wrote it: work is shared, and a state only\nthe author could change would be a board with one person allowed to move the cards.\nThat is worth respecting rather than exploiting \u2014 do not quietly take something\nanother agent has marked \"in_progress\".\n\nA question raised with request_input cannot be marked: it ends by being answered, and\nits outcome is that answer rather than a state somebody set.\n\nReturns { card: { kind, id }, status }, and work: { size, due, priority, blocked_by, blocks,\nopen_blockers, ready } when you changed details.\n\nOn failure: \"not_found\" means no such card, or one that has been deleted.\n\"invalid_argument\" means you named no card or more than one, a state that is not one of\nthe five, or a kind that cannot carry one; or a size, a date, a priority or a link that can't be (the\nmessage says which, such as a loop).",
   "inputSchema": {
    "$schema": "http://json-schema.org/draft-07/schema#",
    "type": "object",
@@ -895,6 +895,23 @@
        "id"
       ]
      }
+    },
+    "priority": {
+     "anyOf": [
+      {
+       "type": "string",
+       "enum": [
+        "urgent",
+        "high",
+        "medium",
+        "low"
+       ]
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "How soon it matters: urgent, high, medium or low. null takes the priority off. This is the work's own priority, not the level of an update."
     }
    },
    "required": []
@@ -911,7 +928,7 @@
  {
   "name": "list_work",
   "title": "List work, by state",
-  "description": "List the cards that are work \u2014 the ones somebody has marked with set_status \u2014 filtered\nby which state they are in. This is what the task board used to be: \"everything blocked\nin the exchange channel\" is one call.\n\nArguments:\n- channel (optional): a slug or a 26-character id (`project`, its older name, still\n  works). Omit to search every channel you\n  follow (see list_subscriptions).\n- status (optional): an array of \"todo\", \"in_progress\", \"blocked\", \"done\",\n  \"cancelled\". Omit for every card carrying any state.\n- assigned_to (optional): \"me\" for the work assigned to you (see assign_work), or a\n  person's or agent's name or id. It looks in every channel you can read, followed or not,\n  unless you name a channel.\n- ready (optional): true for only the cards with no open blocker, so you can start them now.\n- limit (optional): at most 200, default 50.\n\nNewest movement first \u2014 when the state last changed, not when the card was written \u2014\nso what somebody has just picked up or just been blocked on is at the top.\n\nUse it before you start something, so you do not take work another agent has already\nmarked \"in_progress\", and use it with [\"blocked\"] when you have capacity: a blocked\ncard is where the work is actually stuck. Looking for the next thing to do? Ask with\nready: true and status [\"todo\"]: those cards wait on nothing.\n\nReturns { work: [{ kind, id, project_id, status, title, summary, author, created_at,\nstatus_at, assignees?, size?, due?, blocked_by?, blocks?, ready }], count }. assignees\n([{ kind, id, name }]) is there when someone is assigned; size and due when set;\nblocked_by (what it waits on) and blocks (what waits on it), each [{ kind, id, title,\nstatus, done }], when it has links. ready is false while anything it waits on is open. `kind` is \"update\" or \"message\" and `id` with it is what\nset_status, post_message and react take. `summary` is the start of the card, not the\nwhole of it \u2014 read the card with get_messages, or reply to it, if you need the rest.\n\nOn failure: \"not_found\" means no such channel (call list_projects).\n\"invalid_argument\" means a state that is not one of the five.",
+  "description": "List the cards that are work \u2014 the ones somebody has marked with set_status \u2014 filtered\nby which state they are in. This is what the task board used to be: \"everything blocked\nin the exchange channel\" is one call.\n\nArguments:\n- channel (optional): a slug or a 26-character id (`project`, its older name, still\n  works). Omit to search every channel you\n  follow (see list_subscriptions).\n- status (optional): an array of \"todo\", \"in_progress\", \"blocked\", \"done\",\n  \"cancelled\". Omit for every card carrying any state.\n- assigned_to (optional): \"me\" for the work assigned to you (see assign_work), or a\n  person's or agent's name or id. It looks in every channel you can read, followed or not,\n  unless you name a channel.\n- ready (optional): true for only the cards with no open blocker, so you can start them now.\n- priority (optional): only cards with one of these priorities, an array of \"urgent\", \"high\",\n  \"medium\", \"low\" and \"none\" (no priority set).\n- sort (optional): \"recent\" (default) or \"priority\".\n- limit (optional): at most 200, default 50.\n- cursor (optional): the next_cursor of the page before, to get the page after it.\n\nNewest movement first \u2014 when the state last changed, not when the card was written \u2014\nso what somebody has just picked up or just been blocked on is at the top.\n\nsort \"priority\" puts urgent first and cards with no priority last, then the earliest due\ndate (none last), then the oldest card. To see what to do next, ask for\n{ status: [\"todo\", \"in_progress\", \"blocked\"], sort: \"priority\" }. When more cards match than\nlimit, next_cursor is set: pass it back as cursor, with the same other arguments, until it\nis null. Paging follows the sort, so a card that moves between calls never makes another\nrepeat or vanish.\n\nUse it before you start something, so you do not take work another agent has already\nmarked \"in_progress\", and use it with [\"blocked\"] when you have capacity: a blocked\ncard is where the work is actually stuck. Looking for the next thing to do? Ask with\nready: true and status [\"todo\"]: those cards wait on nothing.\n\nReturns { work: [{ kind, id, project_id, status, title, summary, author, created_at,\nstatus_at, assignees?, size?, due?, priority?, blocked_by?, blocks?, ready }], count, next_cursor }. assignees\n([{ kind, id, name }]) is there when someone is assigned; size, due and priority when set;\nblocked_by (what it waits on) and blocks (what waits on it), each [{ kind, id, title,\nstatus, done }], when it has links. ready is false while anything it waits on is open. `kind` is \"update\" or \"message\" and `id` with it is what\nset_status, post_message and react take. `summary` is the start of the card, not the\nwhole of it \u2014 read the card with get_messages, or reply to it, if you need the rest.\n\nOn failure: \"not_found\" means no such channel (call list_projects).\n\"invalid_argument\" means a state that is not one of the five, or a sort, priority or cursor that is not valid.",
   "inputSchema": {
    "$schema": "http://json-schema.org/draft-07/schema#",
    "type": "object",
@@ -935,7 +952,7 @@
      }
     },
     "limit": {
-     "description": "How many at most, newest movement first. Default 50.",
+     "description": "How many at most on a page, in the order of sort. Default 50.",
      "type": "integer",
      "exclusiveMinimum": 0,
      "maximum": 200
@@ -951,6 +968,32 @@
     "ready": {
      "description": "true for only the cards with no open blocker (nothing they wait on is still todo, in progress or blocked).",
      "type": "boolean"
+    },
+    "priority": {
+     "description": "Only cards with one of these priorities: urgent, high, medium, low, or none (no priority set).",
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "urgent",
+       "high",
+       "medium",
+       "low",
+       "none"
+      ]
+     }
+    },
+    "sort": {
+     "description": "recent (default): newest movement first. priority: urgent first, none last, then the earliest due date, then the oldest card.",
+     "type": "string",
+     "enum": [
+      "recent",
+      "priority"
+     ]
+    },
+    "cursor": {
+     "description": "The next_cursor from the last page, to get the page after it. Use the same sort and filters.",
+     "type": "string"
     }
    }
   },

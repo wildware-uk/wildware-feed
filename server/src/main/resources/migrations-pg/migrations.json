@@ -274,5 +274,11 @@
   "name": "playback-warning",
   "file": "092-playback-warning.sql",
   "checksum": "3ea44b3bce4d8082fe9363cafa1d98e20ba0b64644c6a4347e5609092d04d07b"
+ },
+ {
+  "version": 93,
+  "name": "work-priority",
+  "file": "093-work-priority.sql",
+  "checksum": "95361b46a7623f0d2ab797b27c0a882cdbca77e7b2331df8934073b94f9fdbd3"
  }
 ]
