@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.wildware.agents.WorkPriorities
 import dev.wildware.agents.app.design.AgentTheme
 import dev.wildware.agents.app.design.Icons
 import dev.wildware.agents.app.design.TextInput
@@ -63,6 +64,8 @@ object WorkSizes {
     val all: List<Int> = listOf(1, 2, 3, 5, 8, 13)
 }
 
+private fun priorityLabel(word: String) = word.replaceFirstChar { it.uppercase() }
+
 /** A card at the other end of a link: [open] while its state is todo, in progress or blocked. */
 @Immutable
 data class WorkLink(val kind: String, val id: String, val title: String, val open: Boolean, val status: WorkStatus?)
@@ -75,6 +78,8 @@ data class WorkLink(val kind: String, val id: String, val title: String, val ope
 @Immutable
 data class WorkInfo(
     val size: Int? = null,
+    /** "urgent", "high", "medium" or "low"; null is none. */
+    val priority: String? = null,
     /** YYYY-MM-DD. */
     val due: String? = null,
     /** "Due 12 December", "Due today": what the chip says. */
@@ -114,6 +119,7 @@ private fun points(size: Int) = if (size == 1) "1 pt" else "$size pts"
 internal fun workSpoken(work: WorkInfo, status: WorkStatus?): String {
     val open = status?.isOpen == true
     return listOfNotNull(
+        work.priority?.let { "${it} priority" },
         work.size?.let { if (it == 1) "1 point" else "$it points" },
         work.openBlockers.takeIf { it > 0 && open }?.let { "blocked by $it" },
         work.blocking.takeIf { it > 0 && open }?.let { "blocks $it" },
@@ -138,6 +144,7 @@ fun WorkChipLine(work: WorkInfo, status: WorkStatus?, modifier: Modifier = Modif
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        work.priority?.let { WorkChip(priorityLabel(it), if (it == "urgent") colors.error else colors.textMuted, strong = it == "urgent") }
         work.size?.let { WorkChip(points(it), colors.textMuted) }
         if (open && work.openBlockers > 0) WorkChip("Blocked by ${work.openBlockers}", colors.status(WorkStatus.Blocked))
         if (open && work.blocking > 0) WorkChip("Blocks ${work.blocking}", colors.textMuted)
@@ -180,7 +187,7 @@ fun WorkDetailsSection(item: Threaded, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().semantics { testTag = "work-details" }.padding(horizontal = 4.dp, vertical = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Work details", Modifier.semantics { heading() }, color = colors.textMuted, style = AgentTheme.type.label)
-            val said = workSpoken(work, status).replaceFirstChar { it.uppercase() }.ifEmpty { "No size, due date or blockers" }
+            val said = workSpoken(work, status).replaceFirstChar { it.uppercase() }.ifEmpty { "No priority, size, due date or blockers" }
             MetaText(said, Modifier.weight(1f, fill = false).padding(start = 8.dp), color = if (work.late) colors.error else colors.textFaint)
             AppButton(
                 if (open) "Done" else "Change",
@@ -201,6 +208,17 @@ private fun WorkDetailsEditor(item: Threaded, status: WorkStatus, work: WorkInfo
     val edit = editing.value
     DisposableEffect(item.id) { onDispose { ui.emit(FeedEvent.CloseWorkEdit(item.id)) } }
     Column(Modifier.fillMaxWidth()) {
+
+        DetailRow("Priority") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                (WorkPriorities.all.map { it as String? } + null).forEach { word ->
+                    val chosen = work.priority == word
+                    Choice(word?.let(::priorityLabel) ?: "None", word?.let { "$it priority" } ?: "No priority", chosen, Modifier.semantics { testTag = "work-priority-${word ?: "none"}" }) {
+                        if (!chosen) ui.emit(FeedEvent.SetWorkPriority(item.id, word))
+                    }
+                }
+            }
+        }
 
         DetailRow("Size") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

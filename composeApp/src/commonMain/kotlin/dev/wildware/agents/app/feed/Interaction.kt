@@ -246,6 +246,8 @@ sealed interface FeedEvent {
     data object CloseFollowers : FeedEvent
     /** A work card's size in story points ([WorkSizes]); null takes it off (docs/WORK_DETAILS.md). */
     data class SetWorkSize(val targetId: String, val size: Int?) : FeedEvent
+    /** A work card's priority, one of [WorkPriorities]; null takes it off. */
+    data class SetWorkPriority(val targetId: String, val priority: String?) : FeedEvent
     /** A work card's due date as YYYY-MM-DD; null takes it off. */
     data class SetWorkDue(val targetId: String, val due: String?) : FeedEvent
     /** The work card [targetId] waits on the card [kind]/[id] ([add] true), or stops waiting on it. */

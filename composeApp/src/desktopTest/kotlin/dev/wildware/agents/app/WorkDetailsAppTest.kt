@@ -106,6 +106,13 @@ class WorkDetailsAppTest {
         assertEquals("", workSpoken(WorkInfo(), WorkStatus.Todo))
     }
 
+    @Test
+    fun aPriorityIsSpokenFirstAndNoPriorityAddsNothing() {
+        assertEquals("urgent priority, 5 points", workSpoken(WorkInfo(priority = "urgent", size = 5), WorkStatus.Todo))
+        assertEquals("low priority", workSpoken(WorkInfo(priority = "low"), WorkStatus.Done))
+        assertEquals("5 points", workSpoken(WorkInfo(priority = null, size = 5), WorkStatus.Todo))
+    }
+
     private fun ComposeUiTest.app(width: Int, height: Int) {
         val platform = AppPlatform.inMemory(engine = { server.engine() }, sessions = MemorySessionStore(SavedSession("https://dash.test", "key-1", "Test device")))
         setContent { Box(Modifier.size(width.dp, height.dp)) { AgentsApp(platform, dark = true, accessibility = AccessibilityPrefs()) } }

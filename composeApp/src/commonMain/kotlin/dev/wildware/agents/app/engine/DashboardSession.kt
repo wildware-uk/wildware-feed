@@ -1377,6 +1377,7 @@ class DashboardSession(
             is FeedEvent.SetFollower -> follow.set(event.agentId, event.follows)
             is FeedEvent.CloseFollowers -> follow.close()
             is FeedEvent.SetWorkSize -> cardRef(event.targetId)?.let { work.change(it, WorkChange.size(event.size)) }
+            is FeedEvent.SetWorkPriority -> cardRef(event.targetId)?.let { work.change(it, WorkChange.priority(event.priority)) }
             is FeedEvent.SetWorkDue -> cardRef(event.targetId)?.let { work.change(it, WorkChange.due(event.due)) }
             is FeedEvent.SetBlocker -> cardRef(event.targetId)?.let { card ->
                 val other = dev.wildware.agents.CardRef(event.kind, event.id)

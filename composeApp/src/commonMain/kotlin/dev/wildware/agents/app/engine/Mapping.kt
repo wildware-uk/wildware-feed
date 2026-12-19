@@ -542,6 +542,7 @@ internal class FeedMapper(
         val today = dayOf(now())
         return WorkInfo(
             size = view.size,
+            priority = view.priority,
             due = view.due,
             dueLabel = due?.let { dueLabel(it, today) },
             late = due != null && due < today && status.isOpen,

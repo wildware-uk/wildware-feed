@@ -17,8 +17,13 @@ import kotlinx.serialization.json.put
 
 /*
  * Details on work (docs/WORK_DETAILS.md, server migration 089): a size in story points, a due date,
- * and the other work cards a card waits on.
+ * a priority, and the other work cards a card waits on.
  */
+
+/** The priorities a work card can have, most urgent first; none is no priority. */
+object WorkPriorities {
+    val all: List<String> = listOf("urgent", "high", "medium", "low")
+}
 
 /** A card at the other end of a link. [open] is whether its state is still todo, in progress or blocked. */
 @Serializable
@@ -43,6 +48,8 @@ data class WorkDetailsView(
     val size: Int? = null,
     /** A date with no time, as YYYY-MM-DD. */
     val due: String? = null,
+    /** One of [WorkPriorities.all], or null for none. */
+    val priority: String? = null,
     val blockedBy: List<WorkLinkView> = emptyList(),
     val blocks: List<WorkLinkView> = emptyList(),
     val openBlockers: Int = 0,
@@ -54,6 +61,7 @@ data class WorkDetailsView(
 data class AllWorkDetails(
     val details: List<WorkDetailsView> = emptyList(),
     val sizes: List<Int> = emptyList(),
+    val priorities: List<String> = emptyList(),
 )
 
 /** A work card found by words, for the "waits on" picker. */
@@ -79,10 +87,13 @@ data class WorkChange(
     val due: String?,
     val add: List<CardRef>,
     val remove: List<CardRef>,
+    val setPriority: Boolean = false,
+    val priority: String? = null,
 ) {
     companion object {
         fun size(size: Int?) = WorkChange(true, size, false, null, emptyList(), emptyList())
         fun due(due: String?) = WorkChange(false, null, true, due, emptyList(), emptyList())
+        fun priority(priority: String?) = WorkChange(false, null, false, null, emptyList(), emptyList(), true, priority)
         fun add(card: CardRef) = WorkChange(false, null, false, null, listOf(card), emptyList())
         fun remove(card: CardRef) = WorkChange(false, null, false, null, emptyList(), listOf(card))
     }
@@ -90,6 +101,7 @@ data class WorkChange(
     internal val json: JsonObject get() = buildJsonObject {
         if (setSize) put("size", size?.let(::JsonPrimitive) ?: JsonNull)
         if (setDue) put("due", due?.let(::JsonPrimitive) ?: JsonNull)
+        if (setPriority) put("priority", priority?.let(::JsonPrimitive) ?: JsonNull)
         if (add.isNotEmpty()) put("add", JsonArray(add.map { it.ref() }))
         if (remove.isNotEmpty()) put("remove", JsonArray(remove.map { it.ref() }))
     }

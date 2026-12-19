@@ -164,4 +164,4 @@ class WorkWatch(
 
 /** Nothing set and no links: drawn as nothing. */
 internal val WorkDetailsView.empty: Boolean
-    get() = size == null && due == null && blockedBy.isEmpty() && blocks.isEmpty() && openBlockers == 0
+    get() = size == null && due == null && priority == null && blockedBy.isEmpty() && blocks.isEmpty() && openBlockers == 0

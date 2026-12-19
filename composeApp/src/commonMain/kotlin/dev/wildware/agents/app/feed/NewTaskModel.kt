@@ -33,6 +33,9 @@ class NewTaskModel @OptIn(ExperimentalUuidApi::class) constructor(
     var status by mutableStateOf("todo")
     var size by mutableStateOf<Int?>(null)
 
+    /** One of [WorkPriorities.all], or null for none. */
+    var priority by mutableStateOf<String?>(null)
+
     var creating by mutableStateOf(false)
         private set
 
@@ -72,6 +75,7 @@ class NewTaskModel @OptIn(ExperimentalUuidApi::class) constructor(
         assignees = assignees.toList(),
         size = size,
         due = dueDate,
+        priority = priority,
     )
 
     /**

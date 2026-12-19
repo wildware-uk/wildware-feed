@@ -17,6 +17,8 @@ data class NewTask(
     val assignees: List<String> = emptyList(),
     val size: Int? = null,
     val due: String? = null,
+    /** One of [WorkPriorities.all]. */
+    val priority: String? = null,
 ) {
     /**
      * The post's words: the title as a bold first line (a card's title is its first line, without
@@ -61,9 +63,13 @@ suspend fun DashboardClient.createTask(
     }
     detail("status") { setCardStatus(card, task.status) }
     if (task.assignees.isNotEmpty()) detail("assignees") { assignCard(card, task.assignees, "set") }
-    if (task.size != null || task.due != null) {
-        detail(if (task.size != null && task.due != null) "size and due date" else if (task.size != null) "size" else "due date") {
-            changeWork(card, WorkChange(task.size != null, task.size, task.due != null, task.due, emptyList(), emptyList()))
+    if (task.size != null || task.due != null || task.priority != null) {
+        val names = listOfNotNull("size".takeIf { task.size != null }, "due date".takeIf { task.due != null }, "priority".takeIf { task.priority != null })
+        detail(names.joinToString(" and ")) {
+            changeWork(
+                card,
+                WorkChange(task.size != null, task.size, task.due != null, task.due, emptyList(), emptyList(), task.priority != null, task.priority),
+            )
         }
     }
     return TaskCreated(id, unsaved)

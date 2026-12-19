@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import dev.wildware.agents.CardKinds
+import dev.wildware.agents.WorkPriorities
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -215,6 +216,13 @@ private fun NewTaskModal(ui: FeedUi, model: NewTaskModel, phone: Boolean, safeAr
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             (listOf<Int?>(null) + WorkSizes.all).forEach { size ->
                                 Chip(size?.toString() ?: "None", selected = model.size == size, Modifier.semantics { testTag = "new-task-size-${size ?: "none"}" }) { model.size = size }
+                            }
+                        }
+                    }
+                    Field("Priority") {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            (listOf<String?>(null) + WorkPriorities.all).forEach { word ->
+                                Chip(word?.replaceFirstChar { it.uppercase() } ?: "None", selected = model.priority == word, Modifier.semantics { testTag = "new-task-priority-${word ?: "none"}" }) { model.priority = word }
                             }
                         }
                     }

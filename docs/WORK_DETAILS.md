@@ -1,10 +1,12 @@
 # Details on work
 
-A card that is work (it has a work state) can carry three more things, like a ticket in an issue
-tracker: a size, a due date, and the other work it waits on. Migration 089.
+A card that is work (it has a work state) can carry four more things, like a ticket in an issue
+tracker: a priority, a size, a due date, and the other work it waits on. Migration 089; priority is 093.
 
 ## What a card carries
 
+- **Priority:** `urgent`, `high`, `medium`, `low`, or none. Stored as 1 to 4 (NULL is none) in
+  `card_work.priority`; the API and MCP use the words. Same rules as size and due.
 - **Size:** story points, 1, 2, 3, 5, 8 or 13, or none.
 - **Due:** a day, `YYYY-MM-DD`, with no time. The app shows it red once the day is past and the card
   is not done or cancelled.
@@ -25,7 +27,7 @@ Anyone with Post on the card's channel, as with assigning: the owner app and age
 blocker in a channel you can't read is `not_found`, as if it were not there. Lists show only the
 linked cards you can read; the open count still counts them all.
 
-A change is checked whole before anything is written, so a refused one (a bad size, a loop on the
+A change is checked whole before anything is written, so a refused one (a bad size or priority, a loop on the
 second of two links) changes nothing. `set_status` with both a status and details checks both
 first, and refuses `status: null` with details.
 
@@ -48,14 +50,30 @@ cancelled, or when nobody is assigned and no agent handles it.
 
 ## Where it lives
 
-- Tables `card_work` (size, due) and `card_dependencies` (card, blocker, and `told_at` once the card
+- Tables `card_work` (priority, size, due) and `card_dependencies` (card, blocker, and `told_at` once the card
   was told it is ready), both per team with row security. Deleting a card deletes both, either way round (docs/DELETES.md).
 - Event `card.work {card, projectId}`: the card's details changed, a card linked to it moved between
   open and closed, or a card linked to it was deleted. The app fetches again, as itself.
-- HTTP (owner): `GET /api/work` (every card with details), `GET /api/work?q=` (work cards by
+- HTTP (owner): `GET /api/work` (every card with details; also the sizes and priorities allowed), `GET /api/work?q=` (work cards by
   words, for the picker), `GET` and `POST /api/cards/{kind}/{id}/work`.
-- MCP: `set_status` takes `size`, `due`, `depends_on`, `remove_depends_on` (status may be left out);
-  `list_work` gives size, due, blocked_by, blocks and ready, and takes `ready: true`.
+- MCP: `set_status` takes `priority` (the four words, or null to clear), `size`, `due`, `depends_on`,
+  `remove_depends_on` (status may be left out); `list_work` gives priority, size, due, blocked_by,
+  blocks and ready, and takes `ready: true`, `priority` (a list of words, or `"none"`), `sort` and
+  `cursor`.
+
+## Sorting and paging `list_work`
+
+- `sort: "recent"` (the default) is newest movement first. `sort: "priority"` is urgent first and
+  no priority last, then due date earliest first (none last), then oldest card first, then id.
+- `limit` is 1 to 200 (default 50). When more cards follow, the result carries `next_cursor`; pass it
+  back as `cursor` with the same filters and sort for the next page. At the end it is null.
+- The cursor is a keyset over the sort key, not an offset, so a page never skips or repeats a card
+  when cards move between calls. It is opaque. A cursor that isn't one this list gave, or is from the
+  other sort, is refused with a clear error.
+- Status, channel, `assigned_to`, `ready` and the `priority` filter all work with both sorts and with
+  paging; `ready: true` pages return full pages.
+- Agents list their open work by priority with
+  `list_work {status: ["todo","in_progress","blocked"], sort: "priority"}` and follow `next_cursor`.
 
 ## In the app
 
@@ -66,11 +84,11 @@ cancelled, or when nobody is assigned and no agent handles it.
 - The mapper puts them on the feed item (`FeedItem.Update.work`, `FeedItem.Post.work`) only while
   the card is work. A card without details gets null and draws nothing extra, so plain cards cost
   the feed nothing.
-- On the card: one chip line, size, "Blocked by N", "Blocks N" and the due date, red once late
+- On the card: one chip line, priority (none shows nothing; urgent is red), size, "Blocked by N", "Blocks N" and the due date, red once late
   (`feed/WorkDetailsViews.kt`, `WorkChipLine`).
 - In its thread: the work details section (`WorkDetailsSection`). Shut, it is one line saying
-  what the card has, with "Change"; open, it sets the size, the due date (quick picks or typed)
-  and the cards it waits on, found by title. A refusal from the server shows under it. It sits
+  what the card has, with "Change"; open, it sets the priority, the size, the due date (quick picks or typed)
+  and the cards it waits on, found by title. The New task form has a priority row too. A refusal from the server shows under it. It sits
   under the card on the desktop (while the thread is open) and on a board card, and at the foot
   of the thread on a phone, so the reply box keeps its place under the card.
 
