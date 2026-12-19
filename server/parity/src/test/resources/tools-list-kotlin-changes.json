@@ -3859,7 +3859,7 @@
   ],
   "why": "Priority on work (migration 093, docs/WORK_DETAILS.md): urgent, high, medium or low on a work card; list_work can sort by it, filter on it and page.",
   "replace": "so what somebody has just picked up or just been blocked on is at the top.",
-  "with": "so what somebody has just picked up or just been blocked on is at the top.\n\nsort \"priority\" puts urgent first and cards with no priority last, then the earliest due\ndate (none last), then the oldest card. To see what to do next, ask for\n{ status: [\"todo\", \"in_progress\", \"blocked\"], sort: \"priority\" }. When more cards match than\nlimit, next_cursor is set: pass it back as cursor, with the same other arguments, until it\nis null. Paging follows the sort, so a card that moves between calls never makes another\nrepeat or vanish."
+  "with": "so what somebody has just picked up or just been blocked on is at the top.\n\nsort \"priority\" puts urgent first and cards with no priority last, then the earliest due\ndate (none last), then the oldest card. To see what to do next, ask for\n{ status: [\"todo\", \"in_progress\", \"blocked\"], sort: \"priority\" }. When more cards match than\nlimit, next_cursor is set: pass it back as cursor, with the same other arguments, until it\nis missing. Paging follows the sort, so a card that moves between calls never makes another\nrepeat or vanish."
  },
  {
   "tool": "list_work",

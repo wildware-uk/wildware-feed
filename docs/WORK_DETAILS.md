@@ -66,7 +66,7 @@ cancelled, or when nobody is assigned and no agent handles it.
 - `sort: "recent"` (the default) is newest movement first. `sort: "priority"` is urgent first and
   no priority last, then due date earliest first (none last), then oldest card first, then id.
 - `limit` is 1 to 200 (default 50). When more cards follow, the result carries `next_cursor`; pass it
-  back as `cursor` with the same filters and sort for the next page. At the end it is null.
+  back as `cursor` with the same filters and sort for the next page. At the end it is left out.
 - The cursor is a keyset over the sort key, not an offset, so cards that stay put never shift
   between pages. A card that itself moves between calls (its priority, due date or state changes)
   can show again or be missed. It is opaque. A cursor that isn't one this list gave, or is from the

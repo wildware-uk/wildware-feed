@@ -165,7 +165,7 @@ class WorkPriorityTest {
             val page = list("limit" to JsonPrimitive(limit), *extra.toTypedArray())
             pages++
             out += ids(page["work"])
-            cursor = page["next_cursor"]!!.takeIf { it !is JsonNull }?.jsonPrimitive?.content
+            cursor = page["next_cursor"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.content
             if (cursor == null) return out to pages
             assertTrue(pages < 50, "paging does not end")
         }
@@ -271,8 +271,8 @@ class WorkPriorityTest {
         assertEquals(whole.filter { id -> words[all.indexOf(id) % 5].let { it == "urgent" || it == null } }, filtered)
         // A full page is not followed by an empty one: the end carries no cursor.
         val last = list("sort" to "priority", "limit" to JsonPrimitive(11))
-        assertEquals(JsonNull, last["next_cursor"])
-        assertNotNull(list("sort" to "priority", "limit" to JsonPrimitive(10))["next_cursor"]!!.takeIf { it !is JsonNull })
+        assertNull(last["next_cursor"])
+        assertNotNull(list("sort" to "priority", "limit" to JsonPrimitive(10))["next_cursor"])
     }
 
     @Test

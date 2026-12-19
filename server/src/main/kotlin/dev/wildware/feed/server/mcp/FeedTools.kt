@@ -288,7 +288,7 @@ fun ToolRegistry.registerFeedTools(app: App) {
                 }
             }))
             put("count", work.size)
-            put("next_cursor", page.next?.let(::JsonPrimitive) ?: JsonNull)
+            page.next?.let { put("next_cursor", it) }
         })
     }
 
