@@ -558,7 +558,15 @@ class McpEdgeTest : ParityTest() {
             item("update", w1, "blocked", "w1"), item("update", long, "todo", "one " + "x".repeat(236) + "…"),
         )
         a.whole("list_work", obj("project" to p.slug), "4 cards: 3 todo, 1 blocked.", obj("work" to all, "count" to 4))
-        a.whole("list_work", obj("project" to p.slug, "limit" to 1), "1 card: 1 todo.", obj("work" to all.take(1), "count" to 1))
+        if (Parity.kotlin) {
+            // More cards follow, so the Kotlin server also gives a cursor for the next page (migration 093).
+            val page = a.tool("list_work", obj("project" to p.slug, "limit" to 1))
+            assertEquals("1 card: 1 todo. More follow: pass next_cursor as cursor.", page.text.substringBefore('\n'), page.raw.toString())
+            assertTrue(page.structured["next_cursor"].s.isNotEmpty(), page.raw.toString())
+            assertEquals(obj("work" to all.take(1), "count" to 1), stamped(JsonObject(page.structured.toMap() - "next_cursor")), page.raw.toString())
+        } else {
+            a.whole("list_work", obj("project" to p.slug, "limit" to 1), "1 card: 1 todo.", obj("work" to all.take(1), "count" to 1))
+        }
         a.whole("list_work", obj("project" to p.slug.uppercase(), "status" to arr("blocked")), "1 card: 1 blocked.", obj("work" to listOf(all[2]), "count" to 1))
         a.whole("list_work", obj("project" to p.slug, "status" to arr("todo")), "3 cards: 3 todo.", obj("work" to all.filter { it["status"].s == "todo" }, "count" to 3))
         val none = obj("work" to arr(), "count" to 0)
