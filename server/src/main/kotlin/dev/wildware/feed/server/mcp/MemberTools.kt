@@ -118,7 +118,10 @@ fun ToolRegistry.registerMemberTools(app: App) {
         fun given(key: String): Given<String?>? = if (key in call.args) Given(call.args[key].jsString) else null
         val change = Profiles.Change(role = given("role"), description = given("description"), avatar = given("avatar_media_id"))
         if (change.empty) throw invalid("pass role, description, avatar_media_id, or more than one")
-        val named = call.args["agent"].jsString?.takeIf { it.isNotBlank() }
+        // "agent" present but not a non-blank string must refuse, never quietly mean the caller.
+        val named = if ("agent" in call.args) {
+            (call.args["agent"].jsString?.takeIf { it.isNotBlank() } ?: throw invalid("agent must be an agent's name or id"))
+        } else null
         val target = named?.let { app.agents.named(it) } ?: call.agent
         if (target.id != call.agent.id) {
             // Another agent's picture only: its role and description are its own words.

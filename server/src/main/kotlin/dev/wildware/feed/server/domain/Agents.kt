@@ -66,8 +66,9 @@ class Agents(private val db: Database, private val tokenSecret: String, private 
         if (raw.isEmpty()) throw invalid("name an agent: list_members shows who is on the team")
         val live = list(includeRevoked = false)
         live.firstOrNull { it.id == raw }?.let { return it }
-        val bare = raw.removePrefix("@").lowercase()
-        val named = live.filter { it.name.lowercase() == bare }
+        // The name as written wins (an agent may really be called "@dev"); then the name without its "@".
+        val exact = live.filter { it.name.equals(raw, ignoreCase = true) }
+        val named = exact.ifEmpty { live.filter { it.name.equals(raw.removePrefix("@"), ignoreCase = true) } }
         return when (named.size) {
             1 -> named.single()
             0 -> throw notFound("no agent called ${JsText.quote(raw)} on this team: list_members shows who is")

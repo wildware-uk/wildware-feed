@@ -491,6 +491,18 @@ class MemberProfilesTest {
     }
 
     @Test
+    fun `an agent argument that is not a name is refused and never retargets the caller`() = withTeams { _, client, a, _, _ ->
+        val own = client.agentUpload(a, a.devToken)
+        for (bad in listOf(JsonPrimitive(123), JsonNull, JsonPrimitive("   "))) {
+            val call = buildJsonObject { put("agent", bad); put("avatar_media_id", own) }
+            // A non-string is refused by the tool's input schema before the handler; a blank one by the handler.
+            val refused = client.tool(a, a.devToken, "set_profile", call)
+            assertTrue(refused.error() == "invalid_argument" || refused.text().contains("Input validation"), refused.toString())
+        }
+        assertNull(client.agent(a, a.samKey, a.dev.id).str("avatarMediaId"))
+    }
+
+    @Test
     fun `another team can't use or see a picture`() = withTeams { _, client, a, b, _ ->
         val bravos = client.upload(b, b.samKey)
         client.json(b, b.samKey, "PATCH", "/api/me", """{"avatarMediaId":"$bravos"}""")
