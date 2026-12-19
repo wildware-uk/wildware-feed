@@ -448,7 +448,10 @@ class MemberProfilesTest {
             assertEquals("true", scout["has_picture"].toString())
         }
         // Kept while it is scout's picture, though dev uploaded it.
-        assertTrue(app.db.query("SELECT id FROM media WHERE team_id = 'alpha' AND id IN (${dev.wildware.feed.server.domain.Profiles.AVATAR_IDS.replace(":team", "'alpha'")})") { it.getString(1) }.contains(mine))
+        val kept = dev.wildware.feed.server.db.Tenant.with("alpha") {
+            app.db.query(dev.wildware.feed.server.domain.Profiles.AVATAR_IDS) { it.getString(1) }
+        }
+        assertTrue(mine in kept, kept.toString())
 
         // Itself by name or id works as before; by id for another works too.
         val own = client.agentUpload(a, a.devToken)
