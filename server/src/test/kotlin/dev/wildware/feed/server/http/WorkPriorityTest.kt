@@ -235,6 +235,9 @@ class WorkPriorityTest {
         assertEquals(listOf(urgentSoon, urgentLate), ids(list("sort" to "priority", "priority" to listOf("urgent"), "limit" to JsonPrimitive(2))["work"]))
         assertEquals(listOf(none1, none2), ids(list("sort" to "priority", "priority" to listOf("none"))["work"]))
         assertEquals(listOf(high, low, none1, none2), ids(list("sort" to "priority", "priority" to listOf("high", "low", "none"))["work"]))
+        // An empty priority list keeps nothing, as an empty status list does.
+        assertEquals(emptyList(), ids(list("priority" to emptyList<String>())["work"]))
+        assertEquals(emptyList(), ids(list("sort" to "priority", "priority" to emptyList<String>())["work"]))
         assertEquals("urgent", list("sort" to "priority")["work"]!!.jsonArray.first().jsonObject.str("priority"))
         assertContains(client.tool(roverToken, "list_work", args("priority" to listOf("soon"))).toString(), "expected one of")
         assertContains(client.tool(roverToken, "list_work", args("sort" to "random")).toString(), "expected one of")
@@ -279,7 +282,7 @@ class WorkPriorityTest {
         all.forEachIndexed { i, id -> mark(id, listOf("urgent", "high")[i % 2]) }
         val first = list("sort" to "priority", "limit" to JsonPrimitive(2))
         val cursor = first["next_cursor"]!!.jsonPrimitive.content
-        // A card already shown moves to the end, one not yet shown becomes urgent: neither repeats nor vanishes.
+        // A card already shown moves to the end: the cards after the cursor keep their places, and it is not shown again.
         val shown = ids(first["work"])
         mark(shown[0], "low")
         val rest = ids(list("sort" to "priority", "limit" to JsonPrimitive(50), "cursor" to cursor)["work"])

@@ -58,7 +58,7 @@ cancelled, or when nobody is assigned and no agent handles it.
   words, for the picker), `GET` and `POST /api/cards/{kind}/{id}/work`.
 - MCP: `set_status` takes `priority` (the four words, or null to clear), `size`, `due`, `depends_on`,
   `remove_depends_on` (status may be left out); `list_work` gives priority, size, due, blocked_by,
-  blocks and ready, and takes `ready: true`, `priority` (a list of words, or `"none"`), `sort` and
+  blocks and ready, and takes `ready: true`, `priority` (a list of words, or `"none"`; an empty list gives an empty page, as `status: []` does), `sort` and
   `cursor`.
 
 ## Sorting and paging `list_work`
@@ -67,8 +67,9 @@ cancelled, or when nobody is assigned and no agent handles it.
   no priority last, then due date earliest first (none last), then oldest card first, then id.
 - `limit` is 1 to 200 (default 50). When more cards follow, the result carries `next_cursor`; pass it
   back as `cursor` with the same filters and sort for the next page. At the end it is null.
-- The cursor is a keyset over the sort key, not an offset, so a page never skips or repeats a card
-  when cards move between calls. It is opaque. A cursor that isn't one this list gave, or is from the
+- The cursor is a keyset over the sort key, not an offset, so cards that stay put never shift
+  between pages. A card that itself moves between calls (its priority, due date or state changes)
+  can show again or be missed. It is opaque. A cursor that isn't one this list gave, or is from the
   other sort, is refused with a clear error.
 - Status, channel, `assigned_to`, `ready` and the `priority` filter all work with both sorts and with
   paging; `ready: true` pages return full pages.

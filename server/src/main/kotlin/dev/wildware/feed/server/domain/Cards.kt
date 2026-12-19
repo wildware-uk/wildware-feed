@@ -185,7 +185,7 @@ class Cards(private val feed: Feed) {
      * "priority" is urgent first, none last, then the earliest due date (none last), then the oldest
      * card, then id. [priorities] keeps only cards with one of those words, or "none". [cursor] is
      * the previous page's `next`: a keyset over the sort key, so a card that moves between pages
-     * never repeats or hides another. It reads one card past [limit] to know whether more follow.
+     * never shifts the others; a card that itself moves can show again or be missed. It reads one card past [limit] to know whether more follow.
      */
     fun listWorkPage(
         projectIds: List<String>?,
@@ -209,7 +209,10 @@ class Cards(private val feed: Feed) {
         for (status in statuses.orEmpty()) if (status !in STATUSES) throw invalid("${JsText.quote(status)} is not a work state")
         if (projectIds != null && projectIds.isEmpty()) return WorkPage(emptyList(), null)
         val states = statuses ?: STATUSES
-        if (states.isEmpty()) return WorkPage(emptyList(), null)
+        // An empty list of states or of priorities keeps nothing.
+        if (states.isEmpty() || ranks?.isEmpty() == true) return WorkPage(emptyList(), null)
+        // The two card_work lookups are paid for only when the sort or the filter needs them.
+        val keyed = byPriority || ranks != null
         val marks = states.joinToString(", ") { "?" }
         // Only what the reader can read; [assignedTo] (migration 074) keeps the cards assigned to them.
         val assigned = assignedTo?.let { " AND " + Assignees.assignedToSql("id") } ?: ""
@@ -236,14 +239,14 @@ class Cards(private val feed: Feed) {
         val messageParams = params + listOfNotNull(pattern) + heard
         val inner = (
             "SELECT 'update' AS kind, id, project_id, status, status_at, created_at, title, body, 'agent:' || agent_id AS author, " +
-                "COALESCE(status_at, created_at) AS moved_at, ${workKey("updates", "update")} FROM updates WHERE team_id = :team AND status IN ($marks) AND deleted_at IS NULL $scope${readyOnly("updates")}$matchUpdate " +
+                "COALESCE(status_at, created_at) AS moved_at${workKey(keyed, "updates", "update")} FROM updates WHERE team_id = :team AND status IN ($marks) AND deleted_at IS NULL $scope${readyOnly("updates")}$matchUpdate " +
                 "UNION ALL SELECT 'message' AS kind, id, project_id, status, status_at, created_at, NULL AS title, body, author, " +
-                "COALESCE(status_at, created_at) AS moved_at, ${workKey("messages", "message")} FROM messages WHERE team_id = :team AND status IN ($marks) AND deleted_at IS NULL $scope${readyOnly("messages")}$matchMessage$audience"
+                "COALESCE(status_at, created_at) AS moved_at${workKey(keyed, "messages", "message")} FROM messages WHERE team_id = :team AND status IN ($marks) AND deleted_at IS NULL $scope${readyOnly("messages")}$matchMessage$audience"
             )
         // The filter and the cursor sit outside the union, on its computed columns: ranks 1-4, 5 for none.
         val outer = StringBuilder("SELECT * FROM ($inner) AS page WHERE 1 = 1")
         val outerParams = ArrayList<Any?>()
-        if (!ranks.isNullOrEmpty()) {
+        if (ranks != null) {
             outer.append(" AND prio_key IN (${ranks.joinToString(", ") { "?" }})")
             outerParams.addAll(ranks.map { it.toLong() })
         }
@@ -284,9 +287,10 @@ class Cards(private val feed: Feed) {
     }
 
     /** The columns a card is sorted by: its priority (5 for none) and due day ('9999-12-31' for none), from card_work. */
-    private fun workKey(table: String, kind: String): String {
+    private fun workKey(keyed: Boolean, table: String, kind: String): String {
+        if (!keyed) return ""
         fun one(column: String) = "(SELECT w.$column FROM card_work AS w WHERE w.team_id = :team AND w.card_kind = '$kind' AND w.card_id = $table.id)"
-        return "COALESCE(${one("priority")}, $NO_PRIORITY) AS prio_key, COALESCE(${one("due")}, '$NO_DUE') AS due_key"
+        return ", COALESCE(${one("priority")}, $NO_PRIORITY) AS prio_key, COALESCE(${one("due")}, '$NO_DUE') AS due_key"
     }
 
     private fun encodeCursor(byPriority: Boolean, key: List<JsonPrimitive>): String =
