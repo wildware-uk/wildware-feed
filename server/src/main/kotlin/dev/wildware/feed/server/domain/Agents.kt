@@ -57,6 +57,24 @@ class Agents(private val db: Database, private val tokenSecret: String, private 
         "SELECT * FROM agents WHERE team_id = :team ${if (includeRevoked) "" else "AND revoked_at IS NULL"} ORDER BY seq",
     ) { row(it) }
 
+    /**
+     * The live agent [text] names: its id, or its name with or without the `@`. Unknown, released or
+     * another team's is `not_found`; a name two agents share is `invalid_argument`.
+     */
+    fun named(text: String): Agent {
+        val raw = text.jsTrim()
+        if (raw.isEmpty()) throw invalid("name an agent: list_members shows who is on the team")
+        val live = list(includeRevoked = false)
+        live.firstOrNull { it.id == raw }?.let { return it }
+        val bare = raw.removePrefix("@").lowercase()
+        val named = live.filter { it.name.lowercase() == bare }
+        return when (named.size) {
+            1 -> named.single()
+            0 -> throw notFound("no agent called ${JsText.quote(raw)} on this team: list_members shows who is")
+            else -> throw invalid("${JsText.quote(raw)} is more than one agent: name one by id (${named.joinToString(", ") { it.id }})")
+        }
+    }
+
     fun find(id: String): Agent? = db.one("SELECT * FROM agents WHERE team_id = :team AND id = ?", id) { row(it) }
 
     /**

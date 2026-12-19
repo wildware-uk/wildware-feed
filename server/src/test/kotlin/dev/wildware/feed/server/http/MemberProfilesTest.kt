@@ -432,6 +432,62 @@ class MemberProfilesTest {
     }
 
     @Test
+    fun `an agent sets and clears another agent's picture from its own upload`() = withTeams { app, client, a, b, events ->
+        val mine = client.agentUpload(a, a.devToken)
+        val set = client.tool(a, a.devToken, "set_profile", args("agent" to "scout", "avatar_media_id" to mine))
+        assertNull(set.error(), set.toString())
+        assertEquals(mine, set.data().str("avatar_media_id"))
+        assertTrue(set.text().contains("scout"), set.text())
+        assertEquals(mine, client.agent(a, a.samKey, a.scout.id).str("avatarMediaId"))
+        assertNull(client.agent(a, a.samKey, a.dev.id).str("avatarMediaId"))
+        assertEquals(200, client.avatar(a, a.samKey, mine).status.value)
+        assertTrue(synchronized(events) { events.any { it.type == "agent.profile" && it.payload.toString().contains(a.scout.id) } })
+        // list_members shows it for scout, seen by both agents.
+        for (token in listOf(a.devToken, a.scoutToken)) {
+            val scout = client.members(a, token).first { it.str("name") == "scout" }
+            assertEquals("true", scout["has_picture"].toString())
+        }
+        // Kept while it is scout's picture, though dev uploaded it.
+        assertTrue(app.db.query("SELECT id FROM media WHERE team_id = 'alpha' AND id IN (${dev.wildware.feed.server.domain.Profiles.AVATAR_IDS.replace(":team", "'alpha'")})") { it.getString(1) }.contains(mine))
+
+        // Itself by name or id works as before; by id for another works too.
+        val own = client.agentUpload(a, a.devToken)
+        assertNull(client.tool(a, a.devToken, "set_profile", args("agent" to "@dev", "avatar_media_id" to own)).error())
+        assertEquals(own, client.agent(a, a.samKey, a.dev.id).str("avatarMediaId"))
+        assertEquals(mine, client.agent(a, a.samKey, a.scout.id).str("avatarMediaId"))
+        val third = client.agentUpload(a, a.devToken)
+        assertNull(client.tool(a, a.devToken, "set_profile", args("agent" to a.scout.id, "avatar_media_id" to third)).error())
+
+        // Clears.
+        assertNull(client.tool(a, a.devToken, "set_profile", args("agent" to "scout", "avatar_media_id" to "")).error())
+        assertNull(client.agent(a, a.samKey, a.scout.id).str("avatarMediaId"))
+
+        // Role and description are its own words.
+        assertEquals("invalid_argument", client.tool(a, a.devToken, "set_profile", args("agent" to "scout", "role" to "Boss")).error())
+        assertEquals("invalid_argument", client.tool(a, a.devToken, "set_profile", args("agent" to "scout", "description" to "x", "avatar_media_id" to third)).error())
+        assertNull(client.agent(a, a.samKey, a.scout.id).str("profileRole"))
+
+        // Someone else's upload (scout's own) is not dev's to give; nor is a person's.
+        val scouts = client.agentUpload(a, a.scoutToken)
+        assertEquals("not_found", client.tool(a, a.devToken, "set_profile", args("agent" to "scout", "avatar_media_id" to scouts)).error())
+        val persons = client.upload(a, a.samKey)
+        assertEquals("not_found", client.tool(a, a.devToken, "set_profile", args("agent" to "scout", "avatar_media_id" to persons)).error())
+
+        // Not an image, too big, on a card: as for itself.
+        val text = client.tool(a, a.devToken, "create_upload", buildJsonObject { put("filename", "n.txt"); put("mime", "text/plain"); put("bytes", 5) }).data().str("media_id")!!
+        assertEquals("invalid_argument", client.tool(a, a.devToken, "set_profile", args("agent" to "scout", "avatar_media_id" to text)).error())
+        val big = client.agentUpload(a, a.devToken, picture(1000, 800))
+        assertEquals("invalid_argument", client.tool(a, a.devToken, "set_profile", args("agent" to "scout", "avatar_media_id" to big)).error())
+
+        // Unknown, cross-team and released agents are not_found.
+        val fresh = client.agentUpload(a, a.devToken)
+        assertEquals("not_found", client.tool(a, a.devToken, "set_profile", args("agent" to "nobody", "avatar_media_id" to fresh)).error())
+        assertEquals("not_found", client.tool(b, b.devToken, "set_profile", args("agent" to a.scout.id, "avatar_media_id" to client.agentUpload(b, b.devToken))).error())
+        dev.wildware.feed.server.db.Tenant.with("alpha") { app.agents.revoke(a.scout.id) }
+        assertEquals("not_found", client.tool(a, a.devToken, "set_profile", args("agent" to "scout", "avatar_media_id" to fresh)).error())
+    }
+
+    @Test
     fun `another team can't use or see a picture`() = withTeams { _, client, a, b, _ ->
         val bravos = client.upload(b, b.samKey)
         client.json(b, b.samKey, "PATCH", "/api/me", """{"avatarMediaId":"$bravos"}""")

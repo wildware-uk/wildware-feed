@@ -8,7 +8,7 @@ import dev.wildware.feed.server.db.Database
  * when to contact them) and a picture. Agents read them in `list_members` to pick whom to @mention.
  *
  * A person's is on their membership, so it is per team, and only they change it. An agent sets
- * its own with `set_profile`; owners and admins may change any agent's too.
+ * its own with `set_profile`, or just the picture of another agent on its team; owners and admins may change any agent's too.
  *
  * A picture is an image uploaded as any other (`POST /api/media`, or `create_upload`), not on any
  * card, at most [AVATAR_MAX_BYTES]. It counts toward the team's storage like any upload. While it
@@ -36,6 +36,9 @@ class Profiles(private val db: Database) {
 
         /** An owner or admin, for an agent: a person's upload or that agent's. */
         data class ForAgent(val agentId: String) : Setter
+
+        /** An agent, for another agent on its team: one of the caller's own uploads. */
+        data class AgentForAgent(val callerId: String) : Setter
     }
 
     /** Makes the 256 px square of a new picture ([dev.wildware.feed.server.media.Derive.avatar]); set by the app. */
@@ -105,6 +108,7 @@ class Profiles(private val db: Database) {
             Setter.Person -> row.agentId == null
             is Setter.Agent -> row.agentId == setter.agentId
             is Setter.ForAgent -> row.agentId == null || row.agentId == setter.agentId
+            is Setter.AgentForAgent -> row.agentId == setter.callerId
         }
         // Someone else's upload, or one on a card, is missing as far as a picture goes.
         if (row == null || !mine || row.attached || row.removed) throw notFound("no such upload: $mediaId")

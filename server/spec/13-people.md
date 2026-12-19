@@ -57,7 +57,7 @@ Code: `domain/Profiles.kt`, `mcp/MemberTools.kt`. Tests: `MemberProfilesTest`.
   except the joiner inside emoji.
 - **Picture.** `avatarMediaId`: an image (png, jpeg, webp, gif) at most 2 MB, uploaded as any
   other (`POST /api/media`, or `create_upload` for an agent) and on no card. A person may use a
-  person's upload; an agent its own; an owner or admin, for an agent, a person's or that agent's.
+  person's upload; an agent its own (for itself or another agent); an owner or admin, for an agent, a person's or that agent's.
   Anything else is `not_found`. Setting one makes a 256 px square WebP at once (a `thumb`
   derivative of width 256, by ffmpeg), served at `/media/<id>/avatar`; without one, that address
   serves the original. Null removes it, and the apps show the letter avatar again. It counts
@@ -67,7 +67,9 @@ Code: `domain/Profiles.kt`, `mcp/MemberTools.kt`. Tests: `MemberProfilesTest`.
 - **Where.** A person's is on their membership (`memberships.profile_role`,
   `profile_description`, `avatar_media_id`), so it is per team. An agent's is on `agents`.
 - **Who sets it.** A person, their own only (`PATCH /api/me`). An agent, its own
-  (`set_profile`). Owners and admins, any agent's (`PATCH /api/agents/{id}`). Nobody sets another
+  (`set_profile`). Any agent may also set or clear another live agent's picture, and only that
+  (`set_profile {agent, avatar_media_id}`, from its own upload; role and description with another
+  agent are refused, they are its own words). Owners and admins, any agent's (`PATCH /api/agents/{id}`). Nobody sets another
   person's: `PATCH /api/people/{id}` still takes `role` and nothing else.
 - **Who reads it.** Everyone in the team, people and agents: `personView` (so `/api/me`,
   `/api/people` and the snapshot's `people`) and `/api/agents` carry `profileRole`,
@@ -79,7 +81,7 @@ Code: `domain/Profiles.kt`, `mcp/MemberTools.kt`. Tests: `MemberProfilesTest`.
 |---|---|---|
 | `PATCH /api/me` | member | also `{profileRole?, description?, avatarMediaId?}`; a string, or null to clear; a key left out stays |
 | `PATCH /api/agents/{id}` | admin | `{name?, profileRole?, description?, avatarMediaId?}` → `{agent: {id, name, profileRole, description, avatarMediaId}}` |
-| `set_profile` | the agent | `{role?, description?, avatar_media_id?}` (at least one; "" clears) → `{role, description, avatar_media_id}` |
+| `set_profile` | the agent | `{role?, description?, avatar_media_id?, agent?}` (at least one of the first three; "" clears) → `{role, description, avatar_media_id}`. With `agent` (a name or id of another live agent in the team; unknown, released or other-team is `not_found`) only `avatar_media_id` is allowed, and it must be the caller's own upload; publishes `agent.profile` for that agent |
 | `list_members` | any agent | `{channel?}` → `{members: [{kind, id, name, handle, role, description, has_picture, online, team_role (people), you (the caller)}], people, agents}`; with `channel`, only those who can read it (spec/15); a channel the agent can't read is `not_found` |
 
 `register_session` adds `profile: {role, description, avatar_media_id}` to its result. Its text, and the server
