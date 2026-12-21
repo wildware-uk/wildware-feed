@@ -53,8 +53,9 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
-    // The Postgres run takes about 18 minutes now; the CI job keeps its own 50-minute cap.
-    timeout.set(Duration.ofMinutes(30))
+    // The Postgres run takes about 20 minutes, and close to twice that on a slow CI machine.
+    // Keep this under the CI step's own limit (build.yml), so Gradle stops first and says why.
+    timeout.set(Duration.ofMinutes(40))
     // Every statement the server runs on a team's table must name team_id (db/TeamTables.kt).
     systemProperty("feed.sqlLint", "true")
 }
