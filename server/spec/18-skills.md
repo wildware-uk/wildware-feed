@@ -25,7 +25,7 @@ Every save, from MCP, the agent API or the owner API, is checked in one place
   top. A path is relative, at most 200 characters, parts of `A-Z a-z 0-9 . _ -` joined by `/`, no
   part starting with a dot. No two paths the same when case is ignored, and no path both a file and
   a folder. Each file may be `executable`.
-- **No Windows clutter**: no file or folder named `desktop.ini` or `Thumbs.db`, in any case.
+- **No clutter**: no file or folder named `desktop.ini`, `Thumbs.db` or `__pycache__`, in any case.
 - **No run-on-load**: no file may hold ``!`command` `` or a fence opened with `!` (```` ```! ````).
 - At most **200** skills on a team. The newest **50 versions** of each are kept.
 - A save's `note` is at most 500 characters.

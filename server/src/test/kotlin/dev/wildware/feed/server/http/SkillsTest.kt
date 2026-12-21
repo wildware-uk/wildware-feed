@@ -423,7 +423,7 @@ class SkillsTest {
     @Test
     fun `Windows' own files are refused by name, in any case and any folder`() = withTeam { client ->
         val skill = file("SKILL.md", md("w"))
-        for (bad in listOf("desktop.ini", "a/Desktop.INI", "Thumbs.db", "a/b/THUMBS.DB")) {
+        for (bad in listOf("desktop.ini", "a/Desktop.INI", "Thumbs.db", "a/b/THUMBS.DB", "__pycache__/x.pyc", "a/__PyCache__/b.md", "a/__pycache__")) {
             refused(client, "w", listOf(skill, file(bad, "x")), bad)
         }
         put(client, "w", null, listOf(skill, file("thumbs.db.md", "x")), 201)
