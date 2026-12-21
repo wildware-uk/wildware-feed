@@ -4,6 +4,7 @@ whisper-jni = "1.7.1"
 kotlin = "2.4.20"
 ktor = "3.6.1"
 coroutines = "1.11.0"
+atomicfu = "0.33.0"
 serialization = "1.13.0"
 compose-multiplatform = "1.12.2"
 compose-material3 = "1.12.0-alpha03"
@@ -72,6 +73,8 @@ commonmark-tables = { module = "org.commonmark:commonmark-ext-gfm-tables", versi
 commonmark-strikethrough = { module = "org.commonmark:commonmark-ext-gfm-strikethrough", version.ref = "commonmark" }
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+# A plain lock that works on every platform. The iPhone and web builds carry it already, through Compose.
+atomicfu = { module = "org.jetbrains.kotlinx:atomicfu", version.ref = "atomicfu" }
 coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }

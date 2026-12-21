@@ -172,6 +172,7 @@ kotlin {
             // "Try a demo" answers the app from memory through ktor's mock network.
             implementation(libs.ktor.client.mock)
             implementation(libs.coroutines.core)
+            implementation(libs.atomicfu)
             implementation(libs.serialization.json)
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor)

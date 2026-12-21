@@ -17,6 +17,32 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+/** Starts [change] on another thread and lets it run until it has finished or has to wait for this thread. */
+internal fun startAndLetRun(change: () -> Unit): Thread {
+    val other = kotlin.concurrent.thread { change() }
+    while (other.state != Thread.State.TERMINATED && other.state != Thread.State.BLOCKED) Thread.onSpinWait()
+    return other
+}
+
+/** A store in memory that runs [meanwhile], once, in the middle of its next read or write: what was read or is to be written is already settled. */
+internal class MeddledStore : TextStore {
+    @Volatile private var text: String? = null
+
+    @Volatile var meanwhile: (() -> Unit)? = null
+
+    private fun meddle() = meanwhile?.let {
+        meanwhile = null
+        it()
+    }
+
+    override fun read(): String? = text.also { meddle() }
+
+    override fun write(text: String) {
+        meddle()
+        this.text = text
+    }
+}
+
 /** The teams a device is signed in to: the one it had before teams, adding, opening and removing them, and their own files. */
 class TeamListTest {
     private val a = SavedSession("https://a.test", "key-a", "Test device", deviceId = "d-a")
@@ -118,6 +144,48 @@ class TeamListTest {
         val teams = list(MemorySessionStore(b), store).load()
         assertEquals(listOf(a, b), teams.teams.map { it.session })
         assertEquals(b, teams.activeTeam?.session)
+    }
+
+    /** Every way the saved list is changed, on a list holding team A (open, tour due), team B and one linked tab. */
+    private val changes: Map<String, (TeamList) -> Unit> = mapOf(
+        "reload" to { it.reload() },
+        "add" to { it.add(SavedSession("https://c.test", "key-c", "Test device"), "Gamma") },
+        "activate" to { it.activate("k2") },
+        "tourDone" to { it.tourDone("k1") },
+        "update" to { it.update("k2", b.copy(token = "key-b2")) },
+        "remove" to { it.remove("k2") },
+        "addLink" to { it.addLink("https://d.test", "Delta") },
+        "removeLink" to { it.removeLink("https://link.test") },
+    )
+
+    /** A list to change, its store, and what to run once in the middle of the next time the store is used. */
+    private inner class Changing {
+        val store = MeddledStore()
+        private val sessions = MemorySessionStore()
+        private var made = 0
+        val teams = TeamList(sessions, store, clock = { 1L }, newKey = { "k${++made}" }).apply {
+            add(SavedSession("https://first.test", "key-0", "Test device"))
+            add(a)
+            add(b)
+            addLink("https://link.test", "Link")
+            activate("k1")
+        }
+    }
+
+    @Test
+    fun `no change to the list is lost to another one under way`() {
+        val lost = mutableListOf<String>()
+        for ((firstName, first) in changes) for ((secondName, second) in changes) {
+            val inTurn = Changing().apply { first(teams); second(teams) }
+            val atOnce = Changing()
+            var other: Thread? = null
+            atOnce.store.meanwhile = { other = startAndLetRun { second(atOnce.teams) } }
+            first(atOnce.teams)
+            other!!.join()
+            if (atOnce.teams.load() != inTurn.teams.load()) lost += "$secondName during $firstName, in the running app"
+            if (atOnce.store.read() != inTurn.store.read()) lost += "$secondName during $firstName, on the device"
+        }
+        assertEquals(emptyList(), lost)
     }
 
     @Test

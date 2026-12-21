@@ -362,9 +362,12 @@ class AppModel(
      */
     fun tourDue(demo: Boolean): Boolean = platform.guidedTour && if (demo) !demoTourDone else teamList.load().activeTeam?.tour == true
 
-    /** The tour was finished or skipped: kept on this device, per team. */
+    /**
+     * The tour was finished or skipped: kept on this device, per team. While the open team is being
+     * closed or opened again [activeKey] is empty for a moment; the list still says which one it is.
+     */
     fun tourDone(demo: Boolean) {
-        if (demo) demoTourDone = true else activeKey?.let { teamList.tourDone(it) }
+        if (demo) demoTourDone = true else (activeKey ?: teamList.load().active)?.let { teamList.tourDone(it) }
     }
 
     /** The demo's dashboard while one is open; thrown away when it is left. */

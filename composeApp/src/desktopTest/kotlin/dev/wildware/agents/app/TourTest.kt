@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import dev.wildware.agents.MemoryTextStore
+import dev.wildware.agents.TextStore
 import dev.wildware.agents.app.design.AccessibilityPrefs
 import dev.wildware.agents.app.design.AgentTheme
 import dev.wildware.agents.app.engine.AppModel
@@ -42,6 +43,7 @@ import dev.wildware.agents.app.feed.TourStep
 import dev.wildware.agents.app.session.AppPlatform
 import dev.wildware.agents.app.session.MemorySessionStore
 import dev.wildware.agents.app.session.SavedSession
+import dev.wildware.agents.app.session.TeamList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -245,7 +247,7 @@ class TourTest {
         assertEquals(1, ended)
     }
 
-    private fun platform(sessions: MemorySessionStore, teams: MemoryTextStore) = AppPlatform(
+    private fun platform(sessions: MemorySessionStore, teams: TextStore) = AppPlatform(
         sessions, MemoryTextStore(), dev.wildware.agents.MemoryOutboxStorage(), { server.engine() }, "Test device",
         imageCacheDir = null, teamList = teams, guidedTour = true,
     )
@@ -266,6 +268,23 @@ class TourTest {
         val again = AppModel(platform(sessions, teams), scope, accountService = "")
         again.signedIn()
         assertFalse(again.tourDue(demo = false))
+    }
+
+    @Test
+    fun `a tour finished while the team is being opened again is kept`() = runBlocking {
+        val sessions = MemorySessionStore()
+        val store = MeddledStore()
+        // Signed in on the device, with the tour still due.
+        TeamList(sessions, store, clock = { 1L }).run { activate(add(SavedSession("https://a.test", "key-1", "Test device")).first.key) }
+        val model = AppModel(platform(sessions, store), scope, accountService = "")
+        model.signedIn()
+        assertTrue(model.tourDue(demo = false))
+        // Signing in again closes the team and opens it anew: the tour ends as the list is being saved.
+        var finishing: Thread? = null
+        store.meanwhile = { finishing = startAndLetRun { model.tourDone(demo = false) } }
+        model.signIn("https://a.test", "right", "Test device")
+        finishing!!.join()
+        assertFalse(model.tourDue(demo = false))
     }
 
     @Test

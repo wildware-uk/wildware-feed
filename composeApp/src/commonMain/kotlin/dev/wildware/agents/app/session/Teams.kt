@@ -6,7 +6,10 @@ import dev.wildware.agents.Outbox
 import dev.wildware.agents.OutboxStorage
 import dev.wildware.agents.SignIn
 import dev.wildware.agents.TextStore
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.serialization.Serializable
+import kotlin.concurrent.Volatile
 import kotlin.random.Random
 
 /**
@@ -56,6 +59,10 @@ class TeamFiles(
  * private: a 0600 file, the Android Keystore's box, the iPhone's Keychain). The open team's
  * sign-in is kept in [sessions] as well, exactly as when the app knew only one: the iPhone's
  * widgets, share sheet, Siri, alerts and watch read it there.
+ *
+ * Safe to use from any thread: the screen and the background both change it, and each change reads
+ * the list, alters it and saves it under [lock], so none undoes another. Reading a
+ * list already loaded never waits.
  */
 class TeamList(
     private val sessions: SessionStore,
@@ -63,6 +70,10 @@ class TeamList(
     private val clock: () -> Long,
     private val newKey: () -> String = { randomKey() },
 ) {
+    /** Held for the whole of every change, saving included. Nothing under it suspends. */
+    private val lock = SynchronizedObject()
+
+    @Volatile
     private var cached: SavedTeams? = null
 
     /**
@@ -70,8 +81,10 @@ class TeamList(
      * one becomes the first team, with the files it already has. If [sessions] holds a sign-in the
      * list doesn't (another part of the app signed in), that one is added and opened.
      */
-    fun load(): SavedTeams {
-        cached?.let { return it }
+    fun load(): SavedTeams = cached ?: synchronized(lock) { cached ?: read() }
+
+    /** Reads the store, holding [lock]. What was cached stands until the new list takes its place. */
+    private fun read(): SavedTeams {
         val kept = store.read()?.takeIf { it.isNotBlank() }?.let { text ->
             runCatching { SessionJson.decodeFromString(SavedTeams.serializer(), text) }.getOrNull()
         }
@@ -100,10 +113,7 @@ class TeamList(
      * [load], reading the store again: what another model of the app saved since this one first read it
      * (the iPhone builds a new model while the old one is still finishing).
      */
-    fun reload(): SavedTeams {
-        cached = null
-        return load()
-    }
+    fun reload(): SavedTeams = synchronized(lock) { read() }
 
     /** The team signed in to [server], if any. */
     fun find(server: String): SavedTeam? = load().teams.firstOrNull { sameServer(it.session.server, server) }
@@ -112,34 +122,34 @@ class TeamList(
      * Adds a sign-in, marked open; [activate] then puts its key in [sessions]. Signing in again to a team already here replaces that team's
      * sign-in and keeps its files; the sign-in it had is returned, so its device can be ended.
      */
-    fun add(session: SavedSession, name: String? = null): Pair<SavedTeam, SavedSession?> {
+    fun add(session: SavedSession, name: String? = null): Pair<SavedTeam, SavedSession?> = synchronized(lock) {
         val teams = load()
         val same = teams.teams.firstOrNull { sameServer(it.session.server, session.server) }
         val team = same?.copy(session = session, name = name ?: same.name, lastUsed = clock())
             ?: SavedTeam(if (teams.teams.none { it.key == "" }) "" else newKey(), session, name ?: nameFor(session), clock(), tour = true)
         val others = teams.teams.filter { it.key != team.key }
         write(teams.copy(active = team.key, teams = others + team))
-        return team to same?.session?.takeIf { it != session }
+        team to same?.session?.takeIf { it != session }
     }
 
     /** Opens the team [key]. */
-    fun activate(key: String): SavedTeam? {
+    fun activate(key: String): SavedTeam? = synchronized(lock) {
         val teams = load()
-        val team = teams.teams.firstOrNull { it.key == key }?.copy(lastUsed = clock()) ?: return null
+        val team = teams.teams.firstOrNull { it.key == key }?.copy(lastUsed = clock()) ?: return@synchronized null
         write(teams.copy(active = key, teams = teams.teams.map { if (it.key == key) team else it }))
         sessions.save(team.session)
-        return team
+        team
     }
 
     /** The guided tour was finished or skipped on team [key]: it doesn't start by itself there again. */
-    fun tourDone(key: String) {
+    fun tourDone(key: String): Unit = synchronized(lock) {
         val teams = load()
-        if (teams.teams.none { it.key == key && it.tour }) return
+        if (teams.teams.none { it.key == key && it.tour }) return@synchronized
         write(teams.copy(teams = teams.teams.map { if (it.key == key) it.copy(tour = false) else it }))
     }
 
     /** The open team's sign-in changed (the server on this computer moved to another port). */
-    fun update(key: String, session: SavedSession) {
+    fun update(key: String, session: SavedSession): Unit = synchronized(lock) {
         val teams = load()
         write(teams.copy(teams = teams.teams.map { if (it.key == key) it.copy(session = session) else it }))
         if (teams.active == key) sessions.save(session)
@@ -149,7 +159,7 @@ class TeamList(
      * Forgets the team [key]. When it was the open one, none is open until the next [activate]; the
      * key in [sessions] is cleared only when no team is left, since the next one replaces it.
      */
-    fun remove(key: String) {
+    fun remove(key: String): Unit = synchronized(lock) {
         val teams = load()
         val left = teams.teams.filter { it.key != key }
         write(teams.copy(active = if (teams.active == key) null else teams.active, teams = left))
@@ -157,17 +167,18 @@ class TeamList(
     }
 
     /** Remembers a team the web app opened in another tab. */
-    fun addLink(server: String, name: String) {
+    fun addLink(server: String, name: String): Unit = synchronized(lock) {
         val teams = load()
-        if (teams.links.any { sameServer(it.server, server) }) return
+        if (teams.links.any { sameServer(it.server, server) }) return@synchronized
         write(teams.copy(links = teams.links + TeamLink(server, name)))
     }
 
-    fun removeLink(server: String) {
+    fun removeLink(server: String): Unit = synchronized(lock) {
         val teams = load()
         write(teams.copy(links = teams.links.filter { !sameServer(it.server, server) }))
     }
 
+    /** Saves [teams], holding [lock]. */
     private fun write(teams: SavedTeams) {
         cached = teams
         runCatching { store.write(SessionJson.encodeToString(SavedTeams.serializer(), teams)) }
