@@ -17,11 +17,25 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Starts [change] on another thread and lets it run until it has finished or has to wait for this thread. */
+/** How long another thread gets before a test calls it stuck. */
+private const val StuckAfterMillis = 10_000L
+
+/** Starts [change] on another thread and lets it run until it has finished or has to wait for this thread. Fails if it does neither. */
 internal fun startAndLetRun(change: () -> Unit): Thread {
-    val other = kotlin.concurrent.thread { change() }
-    while (other.state != Thread.State.TERMINATED && other.state != Thread.State.BLOCKED) Thread.onSpinWait()
+    // A daemon, so one that is stuck can't keep the test run alive.
+    val other = kotlin.concurrent.thread(isDaemon = true) { change() }
+    val giveUpAt = System.nanoTime() + StuckAfterMillis * 1_000_000
+    while (other.state != Thread.State.TERMINATED && other.state != Thread.State.BLOCKED) {
+        check(System.nanoTime() < giveUpAt) { "The other thread is stuck: ${other.state}" }
+        Thread.onSpinWait()
+    }
     return other
+}
+
+/** Waits for a thread from [startAndLetRun] to finish. Fails if it doesn't. */
+internal fun Thread.finish() {
+    join(StuckAfterMillis)
+    check(!isAlive) { "The other thread is stuck: $state" }
 }
 
 /** A store in memory that runs [meanwhile], once, in the middle of its next read or write: what was read or is to be written is already settled. */
@@ -181,7 +195,7 @@ class TeamListTest {
             var other: Thread? = null
             atOnce.store.meanwhile = { other = startAndLetRun { second(atOnce.teams) } }
             first(atOnce.teams)
-            other!!.join()
+            other!!.finish()
             if (atOnce.teams.load() != inTurn.teams.load()) lost += "$secondName during $firstName, in the running app"
             if (atOnce.store.read() != inTurn.store.read()) lost += "$secondName during $firstName, on the device"
         }

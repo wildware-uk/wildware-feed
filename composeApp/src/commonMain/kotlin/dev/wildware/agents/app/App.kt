@@ -239,7 +239,7 @@ fun AgentsApp(
                     val state = session.state.collectAsState()
                     val folds = remember(session) { CardFolds(session.cardFolds) }
                     // Read once per team opened: the tour starts by itself only on a first sign-in.
-                    val tour = remember(session) { TourSeen(model.tourDue(screen.demo)) { model.tourDone(screen.demo) } }
+                    val tour = remember(session) { TourSeen(model.tourDue(screen)) { model.tourDone(screen) } }
                     val recentEmoji = remember(platform) { dev.wildware.agents.RecentEmoji(platform.recentEmoji) }
                     CompositionLocalProvider(
                         LocalCardFolds provides folds,

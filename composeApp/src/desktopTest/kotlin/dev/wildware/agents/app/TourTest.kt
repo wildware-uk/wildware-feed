@@ -260,14 +260,13 @@ class TourTest {
         val teams = MemoryTextStore()
         val first = AppModel(platform(sessions, teams), scope, accountService = "")
         first.signIn("https://a.test", "right", "Test device")
-        first.signedIn()
-        assertTrue(first.tourDue(demo = false), "a new sign-in shows the tour")
-        first.tourDone(demo = false)
-        assertFalse(first.tourDue(demo = false))
+        val screen = first.signedIn()
+        assertTrue(first.tourDue(screen), "a new sign-in shows the tour")
+        first.tourDone(screen)
+        assertFalse(first.tourDue(screen))
         // The app opened again on this device: still done.
         val again = AppModel(platform(sessions, teams), scope, accountService = "")
-        again.signedIn()
-        assertFalse(again.tourDue(demo = false))
+        assertFalse(again.tourDue(again.signedIn()))
     }
 
     @Test
@@ -277,28 +276,72 @@ class TourTest {
         // Signed in on the device, with the tour still due.
         TeamList(sessions, store, clock = { 1L }).run { activate(add(SavedSession("https://a.test", "key-1", "Test device")).first.key) }
         val model = AppModel(platform(sessions, store), scope, accountService = "")
-        model.signedIn()
-        assertTrue(model.tourDue(demo = false))
+        val screen = model.signedIn()
+        assertTrue(model.tourDue(screen))
         // Signing in again closes the team and opens it anew: the tour ends as the list is being saved.
         var finishing: Thread? = null
-        store.meanwhile = { finishing = startAndLetRun { model.tourDone(demo = false) } }
+        store.meanwhile = { finishing = startAndLetRun { model.tourDone(screen) } }
         model.signIn("https://a.test", "right", "Test device")
-        finishing!!.join()
-        assertFalse(model.tourDue(demo = false))
+        finishing!!.finish()
+        assertFalse(model.tourDue(screen))
+    }
+
+    private suspend fun AppModel.openOn(server: String): AppScreen.Signed = withTimeout(10_000) {
+        screen.first { (it as? AppScreen.Signed)?.session?.saved?.server == server } as AppScreen.Signed
+    }
+
+    @Test
+    fun `a tour finished while another team is being added is that team's own`() = runBlocking {
+        val sessions = MemorySessionStore()
+        val store = MeddledStore()
+        TeamList(sessions, store, clock = { 1L }).run { activate(add(SavedSession("https://a.test", "key-1", "Test device")).first.key) }
+        val model = AppModel(platform(sessions, store), scope, accountService = "")
+        val a = model.openOn("https://a.test")
+        // The new team is saved as the open one, then saved again as it opens: the first team's tour ends in between.
+        var finishing: Thread? = null
+        var addedByThen = false
+        store.meanwhile = {
+            store.meanwhile = {
+                addedByThen = "https://b.test" in store.read().orEmpty()
+                finishing = startAndLetRun { model.tourDone(a) }
+            }
+        }
+        model.signIn("https://b.test", "right", "Test device")
+        val b = model.openOn("https://b.test")
+        finishing!!.finish()
+        assertTrue(addedByThen, "the tour ended before the new team was in the list")
+        assertTrue(model.tourDue(b), "the new team lost its tour")
+        assertFalse(model.tourDue(a), "the finished tour starts again")
+    }
+
+    @Test
+    fun `a tour finished on a screen left behind by a switch is that team's own`() = runBlocking {
+        val model = AppModel(platform(MemorySessionStore(), MemoryTextStore()), scope, accountService = "")
+        model.signIn("https://a.test", "right", "Test device")
+        val a = model.openOn("https://a.test")
+        model.signIn("https://b.test", "right", "Test device")
+        val b = model.openOn("https://b.test")
+        // The other team is open, but the first one's screen has yet to go.
+        model.tourDone(a)
+        assertTrue(model.tourDue(b), "the new team lost its tour")
+        assertFalse(model.tourDue(a), "the finished tour starts again")
     }
 
     @Test
     fun `a device already signed in before the tour existed doesn't show it`() = runBlocking {
         val model = AppModel(platform(MemorySessionStore(SavedSession("https://a.test", "key-1", "Test device")), MemoryTextStore()), scope, accountService = "")
-        model.signedIn()
-        assertFalse(model.tourDue(demo = false))
+        assertFalse(model.tourDue(model.signedIn()))
     }
 
     @Test
-    fun `the demo shows the tour once while the app runs`() {
+    fun `the demo shows the tour once while the app runs`() = runBlocking {
         val model = AppModel(platform(MemorySessionStore(), MemoryTextStore()), scope, accountService = "")
-        assertTrue(model.tourDue(demo = true))
-        model.tourDone(demo = true)
-        assertFalse(model.tourDue(demo = true))
+        model.enterDemo()
+        val demo = model.signedIn()
+        assertTrue(model.tourDue(demo))
+        model.tourDone(demo)
+        model.leaveDemo()
+        model.enterDemo()
+        assertFalse(model.tourDue(model.signedIn()))
     }
 }

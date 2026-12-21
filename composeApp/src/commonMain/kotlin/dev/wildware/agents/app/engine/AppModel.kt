@@ -63,8 +63,11 @@ sealed interface AppScreen {
      */
     data class LocalServerDown(val problem: String) : AppScreen
 
-    /** The feed. [demo] when it runs on the built-in sample data rather than a dashboard. */
-    data class Signed(val session: DashboardSession, val demo: Boolean = false) : AppScreen
+    /**
+     * The feed of the team whose key is [team]. [demo] when it runs on the built-in sample data
+     * rather than a dashboard, with no team.
+     */
+    data class Signed(val session: DashboardSession, val demo: Boolean = false, val team: String? = null) : AppScreen
 }
 
 /**
@@ -109,9 +112,9 @@ class AppModel(
 
     private var watcher: Job? = null
 
-    /** The open team's key, and its live session once there is one. */
+    /** The open team's key, and its feed once it has a live session. */
     private var activeKey: String? = null
-    private var current: DashboardSession? = null
+    private var current: AppScreen.Signed? = null
 
     private val watch = TeamWatch(platform.httpEngine, scope, platform.foreground, watchIntervalMillis)
 
@@ -198,7 +201,7 @@ class AppModel(
         watcher = null
         val closing = current
         current = null
-        closing?.stopAndSettle()
+        closing?.session?.stopAndSettle()
         activeKey?.let { key -> runCatching { moveOutbox(platform.outbox, platform.teamFiles(key).outbox) } }
         activeKey = null
     }
@@ -314,15 +317,15 @@ class AppModel(
 
     /** "Back" from adding a team: the open team's feed again. */
     fun cancelAddingTeam() {
-        val session = current
+        val open = current
         hostedLogin?.startOver()
-        mutableScreen.value = if (session != null) AppScreen.Signed(session) else AppScreen.SigningIn()
+        mutableScreen.value = open ?: AppScreen.SigningIn()
     }
 
     /** Opens the team [key]. A web team in another tab is opened by the screen, not here. */
     fun switchTeam(key: String) {
         if (key == activeKey && current != null) {
-            current?.let { mutableScreen.value = AppScreen.Signed(it) }
+            current?.let { mutableScreen.value = it }
             return
         }
         val team = teamList.load().teams.firstOrNull { it.key == key } ?: return
@@ -357,17 +360,18 @@ class AppModel(
     private var demoTourDone = false
 
     /**
-     * Whether the guided tour should start by itself on the open team: once, after signing in to a
+     * Whether the guided tour should start by itself on [screen]: once, after signing in to a
      * team new to this device. The demo shows it once each time the app runs.
      */
-    fun tourDue(demo: Boolean): Boolean = platform.guidedTour && if (demo) !demoTourDone else teamList.load().activeTeam?.tour == true
+    fun tourDue(screen: AppScreen.Signed): Boolean =
+        platform.guidedTour && if (screen.demo) !demoTourDone else teamList.load().teams.any { it.key == screen.team && it.tour }
 
     /**
-     * The tour was finished or skipped: kept on this device, per team. While the open team is being
-     * closed or opened again [activeKey] is empty for a moment; the list still says which one it is.
+     * The tour was finished or skipped on [screen]: kept on this device, per team. It is the screen's
+     * own team, not the open one: another may be opening while this screen is still showing.
      */
-    fun tourDone(demo: Boolean) {
-        if (demo) demoTourDone = true else (activeKey ?: teamList.load().active)?.let { teamList.tourDone(it) }
+    fun tourDone(screen: AppScreen.Signed) {
+        if (screen.demo) demoTourDone = true else screen.team?.let { teamList.tourDone(it) }
     }
 
     /** The demo's dashboard while one is open; thrown away when it is left. */
@@ -429,7 +433,7 @@ class AppModel(
                     watcher?.cancel()
                     watcher = null
                     watch.stop()
-                    val session = current ?: (mutableScreen.value as? AppScreen.Signed)?.session
+                    val session = (current ?: mutableScreen.value as? AppScreen.Signed)?.session
                     current = null
                     session?.stopAndSettle()
                     demoServer?.close()
@@ -480,7 +484,7 @@ class AppModel(
             val closing = current
             current = null
             activeKey = null
-            closing?.stopAndSettle()
+            closing?.session?.stopAndSettle()
             // What waited to send was that team's.
             runCatching { clearOutbox(platform.outbox) }
         }
@@ -520,8 +524,9 @@ class AppModel(
         hostedLogin?.startOver()
         val session = DashboardSession(team.session, platform, scope, teamFiles = platform.teamFiles(team.key))
         session.start()
-        current = session
-        mutableScreen.value = AppScreen.Signed(session)
+        val open = AppScreen.Signed(session, team = team.key)
+        current = open
+        mutableScreen.value = open
         val key = team.key
         watcher = scope.launch {
             session.signedOut.first { it }
