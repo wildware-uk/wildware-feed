@@ -271,8 +271,9 @@ class FakeServer {
         return when (path) {
             "/api/stream" -> {
                 val channel = ByteChannel(autoFlush = true)
-                streams += channel
                 channel.writeStringUtf8("retry: 2000\n\n: connected\n\n")
+                // Listed only once greeted, so close() never cancels a stream that is mid-write.
+                streams += channel
                 respond(channel, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
             }
             "/api/snapshot" -> {
@@ -360,7 +361,8 @@ class FakeServer {
         streams.toList().forEach { runCatching { it.writeStringUtf8(frame) } }
     }
 
-    fun close() = streams.forEach { it.cancel(null) }
+    // A copy, taken under the list's lock: the app may still be opening a stream as a test ends.
+    fun close() = synchronized(streams) { streams.toList() }.forEach { it.cancel(null) }
 
     companion object {
         fun now() = System.currentTimeMillis()
