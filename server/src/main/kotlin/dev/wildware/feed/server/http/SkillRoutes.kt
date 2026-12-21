@@ -144,8 +144,7 @@ fun Route.skillRoutes(app: App) {
             saving { app.skills.edit(name(), base, change, actor()) }
         },
         HttpMethod.Delete to {
-            managed()
-            val skill = app.skills.delete(name())
+            val skill = app.skills.delete(managed())
             call.respondOwner(200, buildJsonObject { put("skill", buildJsonObject { put("id", skill.id); put("name", skill.name); put("deleted", true) }) })
         },
     )
@@ -183,8 +182,8 @@ fun Route.skillRoutes(app: App) {
             val body = call.jsonObjectBody()
             val v = version(body["version"], "version")
             val base = version(body["baseVersion"], "baseVersion")
-            managed()
-            saving { app.skills.restore(name(), v, base, actor()) }
+            val skill = managed()
+            saving { app.skills.restore(skill, v, base, actor()) }
         },
     )
 
@@ -193,8 +192,7 @@ fun Route.skillRoutes(app: App) {
         HttpMethod.Post to {
             val body = call.jsonObjectBody()
             val enabled = body["enabled"].jsBoolean ?: throw invalid("enabled must be true or false")
-            managed()
-            answer(200, app.skills.setEnabled(name(), enabled))
+            answer(200, app.skills.setEnabled(managed(), enabled))
         },
     )
 

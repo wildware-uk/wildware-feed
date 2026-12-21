@@ -19,13 +19,18 @@ Every save, from MCP, the agent API or the owner API, is checked in one place
 
 - **Name**: lowercase letters and digits in words joined by single hyphens, at most 64. Fixed once
   made. Not `synced`, and not starting `anthropic` or `claude`. Unique among the team's skills
-  (`409 conflict`); a deleted skill's name is free again.
-- **Description**: 1 to 1024 characters, one line, no control characters, no `<` or `>`.
+  (`409 conflict`); a deleted skill's name is free again, and a skill remade under it starts one
+  version above the old one, so a save based on the old skill gets `409`.
+- **Description**: 1 to 1024 characters, one line, no control characters, no `<` or `>`, no `---`.
 - **Files**: at most 50, at most 512 KB of UTF-8 text in all, no NUL. `SKILL.md` is required at the
   top. A path is relative, at most 200 characters, parts of `A-Z a-z 0-9 . _ -` joined by `/`, no
   part starting with a dot. No two paths the same when case is ignored, and no path both a file and
   a folder. Each file may be `executable`.
 - **No clutter**: no file or folder named `desktop.ini`, `Thumbs.db` or `__pycache__`, in any case.
+- **No settings**: nothing under a top-level `agents/` folder, in any case (Codex reads
+  `agents/openai.yaml` as the skill's settings).
+- **One `SKILL.md`**: no other path may end in a file of that name, in any case (Codex would list it
+  as a skill of its own, with frontmatter nobody checked).
 - **No run-on-load**: no file may hold ``!`command` `` or a fence opened with `!` (```` ```! ````).
 - At most **200** skills on a team. The newest **50 versions** of each are kept.
 - A save's `note` is at most 500 characters.
@@ -35,6 +40,9 @@ Every save, from MCP, the agent API or the owner API, is checked in one place
 `SKILL.md` starts with a `---` line, the fields, and a `---` line. It is read strictly: what can't
 be read is refused, never guessed at.
 
+- Only spaces, tabs and a carriage return may follow the `---` on the two marker lines.
+- `---` may not appear anywhere between them, comments and block text included: Claude Code ends
+  the frontmatter at the first one it meets, even mid-line.
 - Allowed fields: `name`, `description`, `license`, `compatibility`, `metadata`. `name` (the
   skill's) and `description` are required.
 - Each is one string: plain, `'single'` or `"double"` quoted (escapes `\\ \" \/ \n \t`), or a `|`
@@ -46,7 +54,7 @@ be read is refused, never guessed at.
 
 ## 4. Versions, digest, conflicts
 
-- A new skill is version 1; each save that changes any file adds 1. Saving the same files again
+- A new skill is version 1 (a name used before carries on, see §2); each save that changes any file adds 1. Saving the same files again
   changes nothing. Switching off or on makes no version.
 - Every save names the version it was based on. If the skill is past it: `409 conflict`, nothing
   saved. Restoring an old version is a new save with `restoredFrom` set.

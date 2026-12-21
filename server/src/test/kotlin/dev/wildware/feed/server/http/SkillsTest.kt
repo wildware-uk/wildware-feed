@@ -36,6 +36,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertFailsWith
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -351,8 +352,8 @@ class SkillsTest {
         client.json(ownerKey, "GET", "/api/skills/triage/versions", status = 404)
         assertEquals(listOf("alpha"), client.json(roverToken, "GET", "/api/agent/skills").names())
         assertEquals(0, app.db.one("SELECT count(*) FROM skill_versions WHERE team_id = :team AND skill_id = ?", made.text("id")) { it.getInt(1) })
-        // The name is free again.
-        assertEquals(1L, create(client, "triage").child("skill").number("version"))
+        // The name is free again, and its version numbers carry on.
+        assertEquals(4L, create(client, "triage").child("skill").number("version"))
         stop()
         val changes = events.filter { it.type == "skill.updated" && it.payload.text("name") == "triage" }.map { it.payload.text("change") }
         assertEquals(listOf("created", "edited", "restored", "disabled", "enabled", "deleted", "created"), changes)
@@ -477,6 +478,82 @@ class SkillsTest {
         assertEquals(429, write.status.value)
         assertTrue(write.headers["Retry-After"]!!.toInt() >= 1)
         client.tool(scoutToken, "list_skills", obj()).data()
+    }
+
+    @Test
+    fun `a skill carries no settings for Codex`() = withTeam { client ->
+        val skill = file("SKILL.md", md("c"))
+        for (bad in listOf("agents/openai.yaml", "Agents/notes.md", "AGENTS/a/b.md")) {
+            refused(client, "c", listOf(skill, file(bad, "x")), bad, "agents")
+        }
+        put(client, "c", null, listOf(skill, file("agents.md", "x"), file("docs/agents/a.md", "x")), 201)
+    }
+
+    @Test
+    fun `only the top file may be called SKILL md`() = withTeam { client ->
+        val skill = file("SKILL.md", md("nest"))
+        for (bad in listOf("sub/SKILL.md", "a/b/skill.md", "a/Skill.MD")) {
+            refused(client, "nest", listOf(skill, file(bad, md("other"))), bad, "SKILL.md")
+        }
+        put(client, "nest", null, listOf(skill, file("sub/MY-SKILL.md", "x"), file("SKILL.md.bak", "x")), 201)
+    }
+
+    @Test
+    fun `three hyphens never stand inside the frontmatter or a description`() = withTeam { client ->
+        for (front in listOf(
+            "name: h\ndescription: before --- after\n",
+            "name: h\ndescription: d\n# a --- comment\n",
+            "name: h\ndescription: d\nlicense: |\n  one\n  ---two\n",
+            "name: h\ndescription: d\nmetadata:\n  a: \"x---y\"\n",
+        )) {
+            refused(client, "h", listOf(file("SKILL.md", "---\n$front---\nBody\n")), "---", "frontmatter")
+        }
+        val answer = client.tool(roverToken, "create_skill", obj("name" to "h", "description" to "before --- after", "instructions" to "x"))
+        assertContains(answer.message(), "description can't contain ---")
+        put(client, "h", null, listOf(file("SKILL.md", md("h", "a -- b", "Body --- is fine here\n\n---\n"))), 201)
+    }
+
+    @Test
+    fun `only blanks may follow the marker lines`() = withTeam { client ->
+        for (odd in listOf("\u000B", "\u000C", "\u00A0", "\u2003", "x")) {
+            refused(client, "m", listOf(file("SKILL.md", "---\nname: m\ndescription: d\n---$odd\nBody\n")), "---")
+            refused(client, "m", listOf(file("SKILL.md", "---$odd\nname: m\ndescription: d\n---\nBody\n")), "frontmatter")
+        }
+        put(client, "m", null, listOf(file("SKILL.md", "--- \t\r\nname: m\r\ndescription: d\r\n--- \t\r\nBody\n")), 201)
+    }
+
+    @Test
+    fun `a remade name carries on its versions, so an old base can't overwrite it`() = withTeam { client ->
+        put(client, "again", null, listOf(file("SKILL.md", md("again"))), 201)
+        client.json(ownerKey, "DELETE", "/api/skills/again")
+        val remade = put(client, "again", null, listOf(file("SKILL.md", md("again", "New text."))), 201)
+        assertEquals(2L, remade.number("version"))
+        assertEquals(2L, put(client, "again", 1, listOf(file("SKILL.md", md("again", "Old."))), 409).number("version"))
+        client.json(ownerKey, "DELETE", "/api/skills/again")
+        assertEquals(3L, create(client, "again").child("skill").number("version"))
+        assertEquals(1L, create(client, "fresh").child("skill").number("version"))
+    }
+
+    @Test
+    fun `switching off, restoring and deleting act only on the skill whose rights were checked`() = withTeam { client ->
+        create(client, "mine")
+        val checked = app.skills.get("mine")
+        app.skills.delete(checked)
+        create(client, "mine", instructions = "Someone else's.\n")
+        val remade = app.skills.get("mine")
+        val events = mutableListOf<AppEvent>()
+        val stop = app.bus.subscribe { events.add(it) }
+        for (act in listOf<() -> Any>(
+            { app.skills.setEnabled(checked, false) },
+            { app.skills.delete(checked) },
+            { app.skills.restore(checked, 1, remade.version, "member:${owner.id}") },
+        )) {
+            assertEquals("not_found", assertFailsWith<DomainError> { act() }.code)
+        }
+        stop()
+        assertEquals(remade, app.skills.get("mine"))
+        assertEquals(1, app.skills.versions(remade).size)
+        assertEquals(emptyList(), events.filter { it.type == "skill.updated" })
     }
 
     @Test

@@ -39,14 +39,21 @@ class Frontmatter private constructor(
 
         private fun refuse(line: Int, why: String): Nothing = throw invalid("SKILL.md frontmatter, line ${line + 1}: $why")
 
+        /** A `---` line: only spaces, tabs and a carriage return may follow, as the plugins read it. */
+        private fun marker(line: String) = line.startsWith("---") && line.substring(3).all { it == ' ' || it == '\t' || it == '\r' }
+
         fun parse(content: String): Frontmatter {
             val lines = content.split('\n')
-            if (lines.first().trimEnd() != "---" || lines.size < 2) throw invalid("SKILL.md must start with frontmatter: a --- line, name and description, then a --- line")
-            val close = (1 until lines.size).firstOrNull { lines[it].trimEnd() == "---" }
-                ?: throw invalid("SKILL.md frontmatter has no closing --- line")
+            if (!marker(lines.first()) || lines.size < 2) throw invalid("SKILL.md must start with frontmatter: a --- line, name and description, then a --- line")
+            val close = (1 until lines.size).firstOrNull { marker(lines[it]) }
+                ?: throw invalid("SKILL.md frontmatter has no closing --- line (only spaces or tabs may follow the ---)")
             val inner = lines.subList(0, close).map { it.removeSuffix("\r") }
             inner.forEachIndexed { i, line ->
                 if (line.any { (it.isISOControl() && it != '\t') || it == '\u2028' || it == '\u2029' || it == '\u0085' }) refuse(i, "a control character or odd line break in the frontmatter")
+            }
+            // Claude Code ends the frontmatter at the first --- it meets, even mid-line.
+            for (i in 1 until inner.size) {
+                if ("---" in inner[i]) refuse(i, "--- may not appear between the two --- lines, not even inside a value or a comment")
             }
             val values = HashMap<String, String>()
             var descriptionLines: IntRange? = null

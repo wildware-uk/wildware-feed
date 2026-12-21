@@ -38,6 +38,8 @@ object SkillRules {
         if (description.length > MAX_DESCRIPTION) throw invalid("description must be at most $MAX_DESCRIPTION characters")
         if (description.any { it.isISOControl() || it == '\u2028' || it == '\u2029' || it == '\u0085' }) throw invalid("description must be one line, without control characters")
         if ('<' in description || '>' in description) throw invalid("description can't contain < or >")
+        // Claude Code ends the frontmatter at the first --- it meets, even mid-line.
+        if ("---" in description) throw invalid("description can't contain ---: it would end SKILL.md's frontmatter early")
     }
 
     /** Check a whole skill folder, and answer the description its SKILL.md gives. */
@@ -81,6 +83,14 @@ object SkillRules {
     private fun checkPath(path: String) {
         if (path.split('/').any { it.lowercase() in CLUTTER }) {
             throw invalid("bad path ${JsText.quote(path.take(MAX_PATH))}: a skill can't hold desktop.ini, Thumbs.db or __pycache__; leave that file out")
+        }
+        val parts = path.split('/')
+        // Codex reads agents/openai.yaml as the skill's settings, and lists a nested SKILL.md as a skill of its own.
+        if (parts.size > 1 && parts.first().lowercase() == "agents") {
+            throw invalid("bad path ${JsText.quote(path.take(MAX_PATH))}: a skill can't hold a top-level agents/ folder, which Codex reads as settings; rename the folder")
+        }
+        if (path != SKILL_MD && parts.last().equals(SKILL_MD, ignoreCase = true)) {
+            throw invalid("bad path ${JsText.quote(path.take(MAX_PATH))}: only the file at the top may be called $SKILL_MD; rename this one")
         }
         val bad = path.length > MAX_PATH || path.split('/').any { !PART.matches(it) || it.startsWith('.') }
         if (bad) {

@@ -131,13 +131,15 @@ class Skills(private val feed: Feed) {
         val count = db.one("SELECT count(*) FROM skills WHERE team_id = :team AND deleted_at IS NULL") { it.getInt(1) } ?: 0
         if (count >= MAX_SKILLS) throw invalid("a team holds at most $MAX_SKILLS skills: delete one you no longer need first")
         val now = feed.now()
-        val skill = SkillRow(Ulid.next(now), name, description, 1, true, SkillRules.digest(files), files.size, actor, now, actor, now)
+        // A name used before carries on its version numbers: a save based on the old skill must not fit the new one.
+        val last = db.one("SELECT max(version) FROM skills WHERE team_id = :team AND name = ? AND deleted_at IS NOT NULL", name) { it.getLong(1) } ?: 0
+        val skill = SkillRow(Ulid.next(now), name, description, last + 1, true, SkillRules.digest(files), files.size, actor, now, actor, now)
         try {
             db.transaction {
                 db.update(
                     "INSERT INTO skills (team_id, id, name, description, version, enabled, digest, file_count, created_by, created_at, updated_by, updated_at) " +
-                        "VALUES (:team, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?)",
-                    skill.id, name, description, skill.digest, skill.fileCount, actor, now, actor, now,
+                        "VALUES (:team, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)",
+                    skill.id, name, description, skill.version, skill.digest, skill.fileCount, actor, now, actor, now,
                 )
                 keepVersion(skill, files, said, null)
             }
@@ -158,11 +160,21 @@ class Skills(private val feed: Feed) {
     }
 
     /** Save version [version]'s files again, as a new version. */
-    fun restore(name: String, version: Long, baseVersion: Long, actor: String): SkillRow = feed.op {
-        val skill = get(name)
+    fun restore(checked: SkillRow, version: Long, baseVersion: Long, actor: String): SkillRow = feed.op {
+        val skill = live(checked)
         if (baseVersion != skill.version) throw Conflict(skill, baseVersion)
         save(skill, files(skill, version), null, actor, version)
     }
+
+    /**
+     * [checked] as it is now, by id: [canManage] was asked about that row, and by now its name may
+     * belong to a new skill that someone else made.
+     */
+    private fun live(checked: SkillRow): SkillRow =
+        db.one("SELECT $COLUMNS FROM skills WHERE team_id = :team AND id = ? AND deleted_at IS NULL", checked.id) { row(it) }
+            ?: throw gone(checked)
+
+    private fun gone(skill: SkillRow) = notFound("no such skill: ${skill.name}")
 
     private fun save(skill: SkillRow, files: List<SkillFile>, note: String?, actor: String, restoredFrom: Long?): SkillRow {
         val description = SkillRules.check(skill.name, files)
@@ -185,20 +197,25 @@ class Skills(private val feed: Feed) {
     }
 
     /** Switch a skill on or off: agents are only given the ones that are on. No new version. */
-    fun setEnabled(name: String, enabled: Boolean): SkillRow = feed.op {
-        val skill = get(name)
+    fun setEnabled(checked: SkillRow, enabled: Boolean): SkillRow = feed.op {
+        val skill = live(checked)
         if (skill.enabled == enabled) return@op skill
-        db.update("UPDATE skills SET enabled = ? WHERE team_id = :team AND id = ?", if (enabled) 1 else 0, skill.id)
+        val changed = db.update("UPDATE skills SET enabled = ? WHERE team_id = :team AND id = ? AND deleted_at IS NULL", if (enabled) 1 else 0, skill.id)
+        if (changed == 0) throw gone(skill)
         val now = skill.copy(enabled = enabled)
         announce(now, if (enabled) "enabled" else "disabled")
         now
     }
 
     /** Delete a skill: its text and versions go, a tombstone row stays, and the name is free again. */
-    fun delete(name: String): SkillRow = feed.op {
-        val skill = get(name)
+    fun delete(checked: SkillRow): SkillRow = feed.op {
+        val skill = live(checked)
         db.transaction {
-            db.update("UPDATE skills SET deleted_at = ?, description = '', digest = '' WHERE team_id = :team AND id = ?", feed.now(), skill.id)
+            val changed = db.update(
+                "UPDATE skills SET deleted_at = ?, description = '', digest = '' WHERE team_id = :team AND id = ? AND deleted_at IS NULL",
+                feed.now(), skill.id,
+            )
+            if (changed == 0) throw gone(skill)
             db.update("DELETE FROM skill_versions WHERE team_id = :team AND skill_id = ?", skill.id)
         }
         announce(skill, "deleted")
