@@ -208,6 +208,8 @@ sealed interface FeedEvent {
     data class SetStatus(val targetId: String, val status: WorkStatus?) : FeedEvent
     /** Something done in the Docs tab (server migration 076). */
     data class Docs(val action: DocsAction) : FeedEvent
+    /** Something done on the Skills page. */
+    data class Skills(val action: SkillsAction) : FeedEvent
     /** Something done in the Media tab. */
     data class Media(val action: MediaAction) : FeedEvent
     /** The board is on screen for [scope], or (null) put away: the dashboard reads it while it shows. */
@@ -696,6 +698,7 @@ class FeedUi(
         boardMenu = null
         docsOpen = false
         mediaOpen = false
+        skillsOpen = false
         boardOpen = !boardOpen
     }
 
@@ -705,6 +708,7 @@ class FeedUi(
         boardGroup = groupId
         docsOpen = false
         mediaOpen = false
+        skillsOpen = false
         boardOpen = true
     }
 
@@ -717,6 +721,7 @@ class FeedUi(
         boardMenu = null
         boardOpen = false
         mediaOpen = false
+        skillsOpen = false
         docsOpen = on && state.current.slug != null
     }
 
@@ -729,6 +734,7 @@ class FeedUi(
         boardMenu = null
         boardOpen = false
         docsOpen = false
+        skillsOpen = false
         mediaOpen = on && state.current.slug != null
     }
 
@@ -759,11 +765,68 @@ class FeedUi(
         boardMenu = null
         boardOpen = false
         mediaOpen = false
+        skillsOpen = false
         docsOpen = true
     }
 
     /** A [[link]] waiting for the Docs tab to show its channel: (channel, title). */
     var pendingDocLink by mutableStateOf<Pair<String, String>?>(null)
+
+    /** The team's Skills page in the main pane: it belongs to no channel. */
+    var skillsOpen by mutableStateOf(false)
+
+    /** The new or edit form's words, kept here so leaving the page and coming back loses nothing. */
+    internal var skillDraft by mutableStateOf<SkillDraft?>(null)
+
+    /** "Discard changes?" is up over the form. */
+    internal var skillDiscardAsked by mutableStateOf(false)
+
+    fun showSkills() {
+        menu = null
+        boardMenu = null
+        boardOpen = false
+        docsOpen = false
+        mediaOpen = false
+        aloneId?.let { closeAlone() }
+        skillsOpen = true
+    }
+
+    internal fun newSkill() {
+        emit(FeedEvent.Skills(SkillsAction.ClearProblem))
+        emit(FeedEvent.Skills(SkillsAction.Close))
+        skillDiscardAsked = false
+        skillDraft = SkillDraft(null)
+    }
+
+    internal fun editSkill(open: OpenSkill) {
+        emit(FeedEvent.Skills(SkillsAction.ClearProblem))
+        skillDiscardAsked = false
+        skillDraft = SkillDraft(open)
+    }
+
+    /** Puts the form away, asking first when something was typed into it. */
+    internal fun leaveSkillDraft(force: Boolean = false) {
+        val draft = skillDraft ?: return
+        if (!force && draft.dirty) {
+            skillDiscardAsked = true
+            return
+        }
+        skillDiscardAsked = false
+        skillDraft = null
+        emit(FeedEvent.Skills(SkillsAction.ClearProblem))
+    }
+
+    /** One step back on the Skills page: the form, an old version, the history, the skill, the page. */
+    internal fun skillsBack() {
+        val open = state.skills.open
+        when {
+            skillDraft != null -> leaveSkillDraft()
+            open?.viewing != null -> emit(FeedEvent.Skills(SkillsAction.ViewVersion(null)))
+            open?.history != null -> emit(FeedEvent.Skills(SkillsAction.History(false)))
+            open != null || state.skills.opening != null -> emit(FeedEvent.Skills(SkillsAction.Close))
+            else -> skillsOpen = false
+        }
+    }
 
     /** The tab showing in the main pane, as its toggle names it: "Feed", "Board", "Docs" or "Media". */
     val tabName: String
@@ -1084,6 +1147,7 @@ class FeedUi(
         boardOpen = false
         docsOpen = false
         mediaOpen = false
+        skillsOpen = false
         reveal(id)
         highlighted = id
     }
@@ -1577,6 +1641,7 @@ class FeedUi(
                 cursor = null
                 boardGroup = null
                 boardFocus = null
+                skillsOpen = false
                 // Docs are a channel's: on All channels the feed comes back.
                 if (event.slug == null) {
                     docsOpen = false

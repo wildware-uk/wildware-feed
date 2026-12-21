@@ -39,6 +39,7 @@ val FeedState.waitingTotal: Int get() = projects.sumOf { it.waiting }
  * opens must be too.
  */
 fun FeedUi.showWaiting() {
+    skillsOpen = false
     if (state.current.slug != null) emit(FeedEvent.SelectProject(null))
     filter = FeedFilter.Waiting
 }
@@ -48,12 +49,13 @@ fun FeedUi.showWaiting() {
  * on it rather than only the waiting ones [showWaiting] left.
  */
 fun FeedUi.showAll() {
+    skillsOpen = false
     if (place.project != null) emit(FeedEvent.SelectProject(null))
     if (filter == FeedFilter.Waiting) filter = FeedFilter.All
 }
 
 /** Whether the screen is showing every waiting question, as [showWaiting] leaves it. */
-val FeedUi.showingWaiting: Boolean get() = filter == FeedFilter.Waiting && state.current.slug == null
+val FeedUi.showingWaiting: Boolean get() = filter == FeedFilter.Waiting && state.current.slug == null && !skillsOpen
 
 /** The time now, in epoch milliseconds. Tests and screenshots set a fixed one. */
 @OptIn(ExperimentalTime::class)

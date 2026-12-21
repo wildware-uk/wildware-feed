@@ -209,7 +209,7 @@ fun Sidebar(
             Spacer(Modifier.height(14.dp))
             NavRow(
                 "All channels",
-                selected = state.current.slug == null && !ui.showingWaiting,
+                selected = state.current.slug == null && !ui.showingWaiting && !ui.skillsOpen,
                 leading = { Icon(Icons.Inbox, null, tint = colors.textMuted, modifier = Modifier.size(18.dp)) },
                 trailing = { UnreadBadge(state.totalUnread) },
                 spoken = "All channels, ${state.totalUnread} unread",
@@ -225,6 +225,14 @@ fun Sidebar(
                 trailing = { WaitingBadge(state.waitingTotal) },
                 spoken = "Waiting on you, " + if (state.waitingTotal == 0) "nothing" else questions(state.waitingTotal),
                 modifier = Modifier.tourTarget(ui.tour, TourTarget.Waiting),
+            )
+            if (state.skills.available) NavRow(
+                "Skills",
+                selected = ui.skillsOpen,
+                leading = { Icon(Icons.File, null, tint = colors.textMuted, modifier = Modifier.size(18.dp)) },
+                trailing = {},
+                spoken = "Skills",
+                onClick = { ui.showSkills() },
             )
             Spacer(Modifier.height(22.dp))
             ArrangeableChannels(
@@ -250,7 +258,7 @@ private val NothingMore: () -> Unit = {}
 /** One channel in the sidebar, under its project or among the loose ones. */
 @Composable
 internal fun SidebarChannelRow(ui: FeedUi, p: Project) {
-    val selected = p.id == ui.state.current.id
+    val selected = p.id == ui.state.current.id && !ui.skillsOpen
     NavRow(
         p.name,
         selected = selected,
@@ -318,7 +326,7 @@ internal fun ArchivedProjects(ui: FeedUi) {
 private fun ArchivedChannelRow(ui: FeedUi, p: Project) {
     NavRow(
         p.name,
-        selected = p.id == ui.state.current.id,
+        selected = p.id == ui.state.current.id && !ui.skillsOpen,
         leading = { ProjectGlyph(p) },
         spoken = "${p.name}, archived",
         onClick = { ui.emit(FeedEvent.SelectProject(p.slug)) },

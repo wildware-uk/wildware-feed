@@ -133,6 +133,9 @@ class DashboardSession(
     /** The Docs tab, read while it is on screen and again whenever one of its docs changes. */
     private val docs = DocsWatch(client, scope, dashboard.docChanges, mapper::relativeLabel, mapper::docMedia)
 
+    /** The team's shared skills: read as the app opens, to know whether to offer the page. */
+    private val skills = SkillsWatch(client, scope, dashboard.skillChanges, mapper::relativeLabel)
+
     /** The Media tab: a channel's pictures, videos and files, read while it is on screen, a page at a time. */
     private val mediaTab = MediaWatch(
         read = { channel, filter, cursor -> client.channelMedia(channel, filter.kind, cursor) },
@@ -493,6 +496,7 @@ class DashboardSession(
         }.combine(follow.state) { shown, listing -> shown.copy(follow = listing) }
             .combine(work.edit) { shown, editing -> shown.copy(workEdit = editing) }
             .combine(docs.state) { shown, onDocs -> shown.copy(docs = onDocs) }
+            .combine(skills.state) { shown, onSkills -> shown.copy(skills = onSkills) }
             .combine(mediaTab.state) { shown, onMedia -> shown.copy(media = onMedia) }
             .combine(mutableGitHub) { shown, github -> shown.copy(github = github) }
     }
@@ -1352,6 +1356,7 @@ class DashboardSession(
             is FeedEvent.SetStatus -> cardRef(event.targetId)?.let { actions.setStatus(it, event.status?.wire) }
             is FeedEvent.ShowBoard -> board.show(event.scope)
             is FeedEvent.Docs -> docs.handle(event.action)
+            is FeedEvent.Skills -> skills.handle(event.action)
             is FeedEvent.Media -> mediaTab.handle(event.action)
             is FeedEvent.BoardMove -> board.move(event.kind, event.id, event.status)
             is FeedEvent.BoardRemove -> board.remove(event.kind, event.id, event.removed)

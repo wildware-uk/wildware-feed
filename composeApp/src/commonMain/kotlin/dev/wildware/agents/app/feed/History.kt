@@ -68,6 +68,7 @@ fun FeedUi.arriveFromBrowser(place: Place) {
 
 /** Shows [place] as it was: its channel, and its thread open or closed. */
 internal fun FeedUi.show(place: Place) {
+    skillsOpen = false
     menu = null
     cursor = null
     closeBoardCard(refocus = false)

@@ -332,6 +332,7 @@ internal suspend fun FeedUi.goTo(open: OpenCard, unfold: (String) -> Unit = {}) 
         docsOpen = false
         boardOpen = false
         mediaOpen = false
+        skillsOpen = false
     }
     if (open.project != state.current.slug) emit(FeedEvent.SelectProject(open.project))
     val id = open.cardId ?: return

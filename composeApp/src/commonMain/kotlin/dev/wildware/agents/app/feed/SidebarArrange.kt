@@ -756,7 +756,7 @@ private fun ArrangeChannelRow(
             .heldRow(drag, held),
     ) {
         if (drawer) {
-            DrawerProjectRow(p, selected = p.id == ui.state.current.id, dragging = held, grip = false) {
+            DrawerProjectRow(p, selected = p.id == ui.state.current.id && !ui.skillsOpen, dragging = held, grip = false) {
                 ui.emit(FeedEvent.SelectProject(p.slug))
                 onOpened()
             }

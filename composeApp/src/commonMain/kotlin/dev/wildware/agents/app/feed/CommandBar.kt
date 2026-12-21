@@ -248,6 +248,9 @@ private fun commandsFor(
         if (state.retention.allowed && wanted("Keep media", "retention", "delete", "media", "settings")) {
             add(Command("Actions", "Keep media", "How long the dashboard keeps pictures and files", Icons.Clock, done { ui.retentionOpen = true }))
         }
+        if (state.skills.available && wanted("Skills", "Instructions agents share")) {
+            add(Command("Actions", "Skills", "Instructions agents share", Icons.File, done { ui.showSkills() }))
+        }
         if (state.secrets.available && wanted("Secrets", "keys", "passwords", "tokens", "settings")) {
             add(Command("Actions", "Secrets", "Keys and passwords shared with agents", Icons.Lock, done { ui.secretsOpen = true }))
         }

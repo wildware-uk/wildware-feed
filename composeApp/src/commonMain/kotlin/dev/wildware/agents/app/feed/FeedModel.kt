@@ -853,6 +853,8 @@ data class FeedState(
     val workEdit: WorkEditState? = null,
     /** The Docs tab, while it is on screen: the channel's linked docs (server migration 076). */
     val docs: DocsState = DocsState(),
+    /** The team's shared skills, the Skills page. */
+    val skills: SkillsState = SkillsState(),
     /** The Media tab, while it is on screen: the channel's pictures, videos and files. */
     val media: MediaTabState = MediaTabState(),
     /** The hosted team's plan, read when Settings opens. */

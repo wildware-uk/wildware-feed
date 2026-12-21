@@ -396,6 +396,7 @@ private fun DesktopColumns(ui: FeedUi, showRail: Boolean, startAt: String?, feed
         Box(Modifier.weight(1f).fillMaxWidth()) {
         // Under a card on its own the tab is hidden, so a screen reader doesn't reach past the card into it.
         Box(Modifier.fillMaxSize().then(if (ui.aloneId != null) Modifier.clearAndSetSemantics { } else Modifier)) {
+        if (ui.skillsOpen) SkillsPane(ui, Modifier.fillMaxSize()) else
         if (ui.docsOpen && !ui.boardOpen) DocsPane(ui, Modifier.fillMaxSize()) else
         if (ui.mediaOpen && !ui.boardOpen) MediaPane(ui, Modifier.fillMaxSize()) else
         if (ui.boardOpen) BoardPane(ui, Modifier.fillMaxSize()) else Box(Modifier.fillMaxSize()) {
@@ -514,7 +515,11 @@ private fun PhoneFeed(ui: FeedUi, safeArea: SafeArea, startAt: String?, widthPx:
         LaunchedEffect(ui) {
             snapshotFlow { ui.phoneThreadOpen }.collect { open -> if (!open && ui.aloneId != null) ui.closeAlone() }
         }
-        if (ui.docsOpen && !ui.boardOpen) {
+        if (ui.skillsOpen) {
+            SkillsPane(ui, Modifier.fillMaxSize().safePadding(safeArea, top = 0.dp, bottom = 0.dp), phone = true) {
+                PhoneTopBar(state, onProjects = openDrawer, onTapBar = {}, onSearch = { ui.commandOpen = true }, onBell = { ui.bellOpen = !ui.bellOpen }, onAccount = { ui.alertsOpen = true })
+            }
+        } else if (ui.docsOpen && !ui.boardOpen) {
             DocsPane(ui, Modifier.fillMaxSize().safePadding(safeArea, top = 0.dp, bottom = 0.dp), phone = true) {
                 PhoneTopBar(state, onProjects = openDrawer, onTapBar = {}, onSearch = { ui.commandOpen = true }, onBell = { ui.bellOpen = !ui.bellOpen }, onAccount = { ui.alertsOpen = true })
             }

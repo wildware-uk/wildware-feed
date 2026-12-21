@@ -43,7 +43,7 @@ internal const val DrawerWidthFraction = 0.84f
 private const val CommitFraction = 1f / 3f
 
 /** What a back swipe is doing, fixed when it starts so it can't change meaning halfway through. */
-private enum class BackMode { Overlay, Composer, CloseDrawer, OpenDrawer, Thread, History, AllChannels }
+private enum class BackMode { Overlay, Composer, CloseDrawer, OpenDrawer, Thread, Skills, History, AllChannels }
 
 /**
  * What system back does on the feed, topmost thing first. It closes the picture viewer, search or
@@ -68,6 +68,8 @@ internal fun FollowSystemBack(ui: FeedUi, widthPx: Float) {
 
     fun modeNow(): BackMode? = when {
         ui.overlayOpen -> BackMode.Overlay
+        // On the Skills page back steps out of it; on an iPhone's list the left edge still opens the drawer.
+        ui.skillsOpen && ui.drawer.value == 0f && ui.phoneThread == null && (ui.skillDraft != null || ui.state.skills.open != null || !system.ownsLeftEdge) -> BackMode.Skills
         // The open message box closes before the screen under it moves; what was written stays.
         ui.composerOpen -> BackMode.Composer
         ui.drawer.value > 0f -> BackMode.CloseDrawer
@@ -87,9 +89,10 @@ internal fun FollowSystemBack(ui: FeedUi, widthPx: Float) {
     fun finish(mode: BackMode?, back: Boolean) {
         gesture[0] = null
         past[0] = false
-        if (back && feels && mode != null && mode != BackMode.Overlay && mode != BackMode.Composer && mode != BackMode.History && mode != BackMode.AllChannels) haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+        if (back && feels && mode != null && mode != BackMode.Overlay && mode != BackMode.Composer && mode != BackMode.Skills && mode != BackMode.History && mode != BackMode.AllChannels) haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
         when (mode) {
             BackMode.Overlay -> if (back) ui.closeTopOverlay()
+            BackMode.Skills -> if (back) ui.skillsBack()
             BackMode.Composer -> if (back) ui.closeComposer()
             BackMode.CloseDrawer -> scope.launch { ui.drawer.settle(!back, motion.settle()) }
             BackMode.OpenDrawer -> scope.launch { ui.drawer.settle(back, motion.settle()) }
@@ -121,7 +124,7 @@ internal fun FollowSystemBack(ui: FeedUi, widthPx: Float) {
                 BackMode.CloseDrawer -> swipe.progress.also { ui.drawer.value = 1f - it }
                 BackMode.OpenDrawer -> swipe.across(widthPx * DrawerWidthFraction).also { ui.drawer.value = it }
                 BackMode.Thread -> swipe.across(widthPx).also { ui.threadBack.value = it }
-                BackMode.Overlay, BackMode.Composer, BackMode.History, BackMode.AllChannels, null -> null
+                BackMode.Overlay, BackMode.Composer, BackMode.Skills, BackMode.History, BackMode.AllChannels, null -> null
             }
             if (feels && across != null && (across >= CommitFraction) != past[0]) {
                 past[0] = !past[0]

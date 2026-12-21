@@ -353,6 +353,13 @@ class FakeServer {
         else -> ""
     }
 
+    /** Sends one live event to every open stream. */
+    fun push(type: String, payload: String) = kotlinx.coroutines.runBlocking {
+        val at = System.currentTimeMillis()
+        val frame = "event: $type\nid: $at\ndata: {\"type\":\"$type\",\"seq\":$at,\"payload\":$payload}\n\n"
+        streams.toList().forEach { runCatching { it.writeStringUtf8(frame) } }
+    }
+
     fun close() = streams.forEach { it.cancel(null) }
 
     companion object {

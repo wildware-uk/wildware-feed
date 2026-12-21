@@ -680,6 +680,14 @@ class Dashboard internal constructor(
      */
     val docChanges: SharedFlow<DocChange> = mutableDocChanges.asSharedFlow()
 
+    private val mutableSkillChanges = MutableSharedFlow<SkillChange>(extraBufferCapacity = 16, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+
+    /**
+     * A skill was made, changed, switched or deleted (`skill.updated`), or the stream started over
+     * (change "resync", no name), so the list and an open skill read themselves again.
+     */
+    val skillChanges: SharedFlow<SkillChange> = mutableSkillChanges.asSharedFlow()
+
     private val mutableMemberChanges = MutableSharedFlow<String>(extraBufferCapacity = 8, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
 
     /**
@@ -704,6 +712,7 @@ class Dashboard internal constructor(
         if (event.type == ClearedEvent) clearedTags(event)?.let { mutableCleared.tryEmit(it) }
         if (event.type in BoardEvents) mutableBoardChanges.tryEmit(Unit)
         docChange(event)?.let { mutableDocChanges.tryEmit(it) }
+        skillChange(event)?.let { mutableSkillChanges.tryEmit(it) }
         if (event.type in MemberEvents) mutableMemberChanges.tryEmit(event.type)
         threadFollowersCard(event)?.let { mutableFollowerChanges.tryEmit(it) }
         cardWorkCard(event)?.let { mutableWorkChanges.tryEmit(it) }

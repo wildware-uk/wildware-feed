@@ -437,6 +437,16 @@ fun ProjectsDrawer(ui: FeedUi, progress: EdgeProgress, widthPx: Float, safeArea:
             // The way back to every channel's feed, as the sidebar has it at its top.
             DrawerAllRow(ui, close)
             DrawerWaitingRow(ui, close)
+            if (ui.state.skills.available) DrawerNavRow(
+                "Skills",
+                spoken = "Skills",
+                selected = ui.skillsOpen,
+                icon = { Icon(Icons.File, null, tint = AgentTheme.colors.textMuted, modifier = Modifier.size(18.dp)) },
+                badge = {},
+            ) {
+                ui.showSkills()
+                close()
+            }
             Spacer(Modifier.height(12.dp))
             // Hold a channel or a project to drag it; hold and let go for its menu.
             ArrangeableChannels(ui, ui.channelSections, ui.state.mayArrange, drag, scroll, drawer = true, hint = "Hold to reorder", onOpened = close)
@@ -469,7 +479,7 @@ private fun DrawerAllRow(ui: FeedUi, close: () -> Unit) {
     DrawerNavRow(
         "All channels",
         spoken = "All channels, $unread unread",
-        selected = ui.state.current.slug == null && !ui.showingWaiting,
+        selected = ui.state.current.slug == null && !ui.showingWaiting && !ui.skillsOpen,
         icon = { Icon(Icons.Inbox, null, tint = AgentTheme.colors.textMuted, modifier = Modifier.size(18.dp)) },
         badge = { UnreadBadge(unread) },
     ) {

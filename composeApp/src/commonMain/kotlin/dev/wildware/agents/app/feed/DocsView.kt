@@ -131,7 +131,7 @@ private fun DocsHeader(ui: FeedUi, compact: Boolean) {
 }
 
 @Composable
-private fun Empty(text: String) {
+internal fun Empty(text: String) {
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
         Text(text, color = AgentTheme.colors.textMuted, style = AgentTheme.type.body)
     }
@@ -430,12 +430,13 @@ private fun DocEditor(ui: FeedUi, open: OpenDoc, phone: Boolean) {
 
 /** The doc's markdown. Files dropped on it, or pasted into it, attach. */
 @Composable
-private fun EditorBox(
+internal fun EditorBox(
     state: TextFieldState,
     modifier: Modifier,
     hovering: Boolean = false,
     onHover: (Boolean) -> Unit = {},
     onFiles: ((List<PendingFile>) -> Unit)? = null,
+    spoken: String = "Doc text",
 ) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.medium
@@ -453,14 +454,14 @@ private fun EditorBox(
     ) {
         // On a phone its own Paste attaches pictures and files too.
         PastesFiles(enabled = onFiles != null, onFiles = { onFiles?.invoke(it) }) { pastes ->
-            TextInput(state, "Doc text", "Write in markdown…", Modifier.fillMaxWidth().then(paste).then(pastes), multiline = true, minLines = 12, style = AgentTheme.type.code)
+            TextInput(state, spoken, "Write in markdown…", Modifier.fillMaxWidth().then(paste).then(pastes), multiline = true, minLines = 12, style = AgentTheme.type.code)
         }
     }
 }
 
 /** The text as it will read, its files and all, with a chip for each file still going up. */
 @Composable
-private fun PreviewBox(markdown: String, media: Map<String, DocMediaItem>, uploads: List<FileTransfer>, modifier: Modifier) {
+internal fun PreviewBox(markdown: String, media: Map<String, DocMediaItem>, uploads: List<FileTransfer>, modifier: Modifier) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.medium
     val pieces = rememberDocPieces(markdown, media)
@@ -543,7 +544,7 @@ private fun ConflictMerge(ui: FeedUi, open: OpenDoc, conflict: DocConflict, phon
 }
 
 @Composable
-private fun TextPanel(label: String, text: String, modifier: Modifier) {
+internal fun TextPanel(label: String, text: String, modifier: Modifier) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.medium
     Column(modifier.clip(shape).background(colors.surfaceSunken).border(1.dp, colors.border, shape).padding(12.dp).heightIn(max = 360.dp)) {

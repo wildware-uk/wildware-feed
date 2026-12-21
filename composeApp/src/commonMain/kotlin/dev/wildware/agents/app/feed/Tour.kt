@@ -282,6 +282,7 @@ fun FeedUi.startTour() {
     boardOpen = false
     docsOpen = false
     mediaOpen = false
+    skillsOpen = false
     askForTop()
     val card = tourCardIn(sections) != null
     tour.start(
