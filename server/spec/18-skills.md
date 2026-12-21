@@ -45,6 +45,9 @@ be read is refused, never guessed at.
   the frontmatter at the first one it meets, even mid-line.
 - Allowed fields: `name`, `description`, `license`, `compatibility`, `metadata`. `name` (the
   skill's) and `description` are required.
+- The only blanks are the space and the tab (a carriage return may end a line). Any other blank, such
+  as a no-break space or a wide space, is refused at either end of a value or alone on a line. In the
+  middle of a value it stays.
 - `name` is written on one line, and neither it nor `description` may have a comment after it.
 - Each is one string: plain, `'single'` or `"double"` quoted (escapes `\\ \" \/ \n \t`), or a `|`
   or `>` block. `metadata` is a flat map of one-line strings.

@@ -600,7 +600,8 @@ days ago on the free plan, else 0), as it does `:team`. The plan is cached for 5
 ### Keeping one team from slowing the rest
 
 - **Requests:** a per-team ceiling on top of the per-token one: 1,200 MCP calls a minute across all
-  of a team's agents (in memory, per dyno, so loose; fine for fairness).
+  of a team's agents, and 2,400 skill reads a minute across them, since one skill can be 512 KB
+  (both in memory, per dyno, so loose; fine for fairness).
 - **Open connections:** at most 50 streams and 50 held waits (`request_input`, pairing polls) per
   team per dyno, so about 50 × the number of dynos in all, since the router spreads connections at
   random. The 51st gets `429` with `Retry-After`, which the apps and the channel bridge must honour

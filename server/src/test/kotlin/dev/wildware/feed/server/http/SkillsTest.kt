@@ -1,5 +1,8 @@
 package dev.wildware.feed.server.http
 
+import java.sql.SQLException
+import dev.wildware.feed.server.domain.SkillFile
+import dev.wildware.feed.server.db.Dialect
 import dev.wildware.feed.server.App
 import dev.wildware.feed.server.Config
 import dev.wildware.feed.server.auth.Passwords
@@ -555,6 +558,63 @@ class SkillsTest {
             threads.forEach { it.join() }
             assertEquals(emptyList(), failed.toList())
             assertEquals(1, got.size, "$got")
+        }
+    }
+
+    @Test
+    fun `only spaces and tabs are blanks at the ends of a value or alone on a line`() = withTeam { client ->
+        fun skill(front: String) = listOf(file("SKILL.md", "---\n$front---\nBody\n"))
+        for (odd in listOf('\u00a0', '\u3000', '\u2003', '\ufeff')) {
+            refused(client, "p", skill("name: p$odd\ndescription: d\n"), "line 2", "blank")
+            refused(client, "p", skill("name: p\ndescription: ${odd}d\n"), "line 3", "blank")
+            refused(client, "p", skill("name: p\ndescription: \"d$odd\"\n"), "line 3", "blank")
+            refused(client, "p", skill("name: p\ndescription: d\n$odd\n"), "line 4", "blank")
+            refused(client, "p", skill("name: p\ndescription: >-\n  d$odd\n"), "line", "blank")
+            refused(client, "p", skill("name: p\ndescription: d\nlicense: \"M\"$odd\n"), "line 4", "blank")
+            refused(client, "p", skill("name: p\ndescription: d\nmetadata:\n  a: b$odd\n"), "line 5", "blank")
+        }
+        refused(client, "p", skill("name: p\ndescription: d\nlicense: \"M\"\u00a0# c\n"), "line 4")
+        put(client, "p", null, skill("name: p \t\r\ndescription: a\u00a0b\u3000c\t \r\n \t\r\n"), 201)
+    }
+
+    @Test
+    fun `a skill made and deleted by another server meanwhile doesn't leave an old version number`() = withTeam {
+        // As a second process on the same database would, between reading the last version and saving.
+        app.sql(
+            "INSERT INTO skills (team_id, id, name, description, version, enabled, digest, file_count, created_by, created_at, updated_by, updated_at, deleted_at) " +
+                "VALUES ('home', 'other', NEW.name, '', 5, 1, '', 1, 'x', 1, 'x', 1, 2)",
+            "AFTER",
+        )
+        val conflict = assertFailsWith<DomainError> { app.skills.createFolder("race", listOf(SkillFile("SKILL.md", md("race"))), null, "rover") }
+        assertEquals(409, conflict.status)
+        assertEquals(null, app.skills.find("race"))
+    }
+
+    @Test
+    fun `two creates at once are a conflict, and other database errors stay errors`() = withTeam {
+        val files = listOf(SkillFile("SKILL.md", md("race")))
+        app.sql(
+            "INSERT INTO skills (team_id, id, name, description, version, enabled, digest, file_count, created_by, created_at, updated_by, updated_at) " +
+                "VALUES ('home', 'other', NEW.name, '', 1, 1, '', 1, 'x', 1, 'x', 1)",
+            "BEFORE",
+        )
+        val conflict = assertFailsWith<DomainError> { app.skills.createFolder("race", files, null, "rover") }
+        assertEquals(409, conflict.status)
+        app.sql("INSERT INTO no_such_table VALUES (1)", "BEFORE", name = "broken")
+        assertFailsWith<SQLException> { app.skills.createFolder("other-name", listOf(SkillFile("SKILL.md", md("other-name"))), null, "rover") }
+    }
+
+    /** Run [statement] [at] each new skill, inside the same transaction. */
+    private fun App.sql(statement: String, at: String, name: String = "meanwhile") = db.withConnection { c ->
+        c.createStatement().use { st ->
+            if (name == "broken") st.execute("DROP TRIGGER meanwhile" + if (db.dialect == Dialect.SQLITE) "" else " ON skills")
+            val guard = "NEW.id <> 'other'"
+            if (db.dialect == Dialect.SQLITE) {
+                st.execute("CREATE TRIGGER $name $at INSERT ON skills WHEN $guard BEGIN $statement; END")
+            } else {
+                st.execute("CREATE FUNCTION $name() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN $statement; RETURN NEW; END \$\$")
+                st.execute("CREATE TRIGGER $name $at INSERT ON skills FOR EACH ROW WHEN ($guard) EXECUTE FUNCTION $name()")
+            }
         }
     }
 

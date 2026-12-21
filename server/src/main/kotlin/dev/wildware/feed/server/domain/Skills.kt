@@ -132,7 +132,7 @@ class Skills(private val feed: Feed) {
         if (count >= MAX_SKILLS) throw invalid("a team holds at most $MAX_SKILLS skills: delete one you no longer need first")
         val now = feed.now()
         // A name used before carries on its version numbers: a save based on the old skill must not fit the new one.
-        val last = db.one("SELECT max(version) FROM skills WHERE team_id = :team AND name = ? AND deleted_at IS NOT NULL", name) { it.getLong(1) } ?: 0
+        val last = deletedVersion(name)
         val skill = SkillRow(Ulid.next(now), name, description, last + 1, true, SkillRules.digest(files), files.size, actor, now, actor, now)
         try {
             db.transaction {
@@ -142,14 +142,29 @@ class Skills(private val feed: Feed) {
                     skill.id, name, description, skill.version, skill.digest, skill.fileCount, actor, now, actor, now,
                 )
                 keepVersion(skill, files, said, null)
+                // Another server on this database may have made and deleted the name since [last] was read.
+                if (deletedVersion(name) >= skill.version) throw taken(name)
             }
         } catch (e: SQLException) {
+            if (!isNameTaken(e)) throw e
             // Someone made it a moment ago.
             find(name)?.let { throw Conflict(it, null) }
-            throw e
+            throw taken(name)
         }
         announce(skill, "created")
         skill
+    }
+
+    /** The highest version a deleted skill called [name] reached, or 0. */
+    private fun deletedVersion(name: String): Long =
+        db.one("SELECT max(version) FROM skills WHERE team_id = :team AND name = ? AND deleted_at IS NOT NULL", name) { it.getLong(1) } ?: 0
+
+    private fun taken(name: String) = DomainError("conflict", "someone else just made or deleted a skill called $name: try again", 409)
+
+    /** Whether [e] is the unique index on live names (Postgres names the index, SQLite the columns). */
+    private fun isNameTaken(e: SQLException): Boolean {
+        val message = e.message.orEmpty()
+        return "UNIQUE constraint failed: skills.team_id, skills.name" in message || (e.sqlState == "23505" && "\"skills_name\"" in message)
     }
 
     /** Save a change to [name] based on [baseVersion]; [Conflict] when it has moved past that. */

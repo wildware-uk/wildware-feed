@@ -42,6 +42,18 @@ class Frontmatter private constructor(
         /** A `---` line: only spaces, tabs and a carriage return may follow, as the plugins read it. */
         private fun marker(line: String) = line.startsWith("---") && line.substring(3).all { it == ' ' || it == '\t' || it == '\r' }
 
+        /** YAML's blanks are the space and the tab; readers disagree about every other one. */
+        private fun oddBlank(c: Char) = c != ' ' && c != '\t' && (c.isWhitespace() || c == '\uFEFF')
+
+        /** Refuse a value that starts or ends with a blank a tool might keep, or might drop. */
+        private fun checkEnds(value: String, line: Int, key: String) {
+            if (value.isNotEmpty() && (oddBlank(value.first()) || oddBlank(value.last()))) {
+                refuse(line, "$key starts or ends with an unusual blank character (like a no-break space): only spaces and tabs may be there")
+            }
+        }
+
+        private fun trimBlanks(text: String) = text.trim(' ', '\t')
+
         fun parse(content: String): Frontmatter {
             val lines = content.split('\n')
             if (!marker(lines.first()) || lines.size < 2) throw invalid("SKILL.md must start with frontmatter: a --- line, name and description, then a --- line")
@@ -51,6 +63,11 @@ class Frontmatter private constructor(
             val inner = listOf("---") + lines.subList(1, close).map { it.removeSuffix("\r") }
             inner.forEachIndexed { i, line ->
                 if (line.any { (it.isISOControl() && it != '\t') || it == '\u2028' || it == '\u2029' || it == '\u0085' }) refuse(i, "a control character or odd line break in the frontmatter")
+            }
+            inner.forEachIndexed { i, line ->
+                if (line.any(::oddBlank) && line.all { it == ' ' || it == '\t' || oddBlank(it) }) {
+                    refuse(i, "a line holding an unusual blank character (like a no-break space): a blank line may hold only spaces and tabs")
+                }
             }
             // Claude Code ends the frontmatter at the first --- it meets, even mid-line.
             for (i in 1 until inner.size) {
@@ -67,7 +84,8 @@ class Frontmatter private constructor(
                 val key = match.groupValues[1]
                 if (key !in FIELDS) throw invalid("SKILL.md frontmatter can't have ${JsText.quote(key)}: a shared skill may set only ${FIELDS.joinToString(", ")}")
                 if (key in values) refuse(i, "$key is there twice")
-                val raw = match.groupValues[2].trim()
+                val raw = trimBlanks(match.groupValues[2])
+                checkEnds(raw, i, key)
                 val start = i
                 i++
                 // The plugins read these two more simply than YAML does.
@@ -86,6 +104,7 @@ class Frontmatter private constructor(
                         if (i < inner.size && inner[i].isNotBlank() && inner[i].first() in " \t") refuse(start, "$key runs onto the next line: write it on one line, or as a | or > block")
                     }
                 }
+                values[key]?.let { checkEnds(it.trim('\n'), start, key) }
                 if (key == "description") descriptionLines = start until i
             }
             return Frontmatter(
@@ -113,7 +132,9 @@ class Frontmatter private constructor(
                 val match = KEY.matchEntire(text) ?: refuse(i, "metadata expects \"key: value\"")
                 val key = "metadata.${match.groupValues[1]}"
                 if (!keys.add(key)) refuse(i, "$key is there twice")
-                scalar(match.groupValues[2].trim(), i, key)
+                val value = trimBlanks(match.groupValues[2])
+                checkEnds(value, i, key)
+                checkEnds(scalar(value, i, key), i, key)
                 i++
             }
             return i
@@ -155,7 +176,7 @@ class Frontmatter private constructor(
                 if (c == quote) {
                     if (quote == '\'' && raw.getOrNull(i + 1) == '\'') { out.append('\''); i += 2; continue }
                     val rest = raw.substring(i + 1)
-                    if (rest.isNotEmpty() && !(rest.first().isWhitespace() && rest.trimStart().startsWith('#'))) refuse(line, "$key has text after its closing quote")
+                    if (rest.isNotEmpty() && !(rest.first() in " \t" && trimBlanks(rest).startsWith('#'))) refuse(line, "$key has text after its closing quote")
                     return out.toString()
                 }
                 if (quote == '"' && c == '\\') {
