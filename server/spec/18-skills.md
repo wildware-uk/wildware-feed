@@ -45,6 +45,7 @@ be read is refused, never guessed at.
   the frontmatter at the first one it meets, even mid-line.
 - Allowed fields: `name`, `description`, `license`, `compatibility`, `metadata`. `name` (the
   skill's) and `description` are required.
+- `name` is written on one line, and neither it nor `description` may have a comment after it.
 - Each is one string: plain, `'single'` or `"double"` quoted (escapes `\\ \" \/ \n \t`), or a `|`
   or `>` block. `metadata` is a flat map of one-line strings.
 - A plain value YAML would read as something else (`true`, `12`, a date, `null`), or one with

@@ -34,6 +34,10 @@ import java.net.http.HttpRequest
 import java.nio.file.Files
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFailsWith
@@ -519,7 +523,39 @@ class SkillsTest {
             refused(client, "m", listOf(file("SKILL.md", "---\nname: m\ndescription: d\n---$odd\nBody\n")), "---")
             refused(client, "m", listOf(file("SKILL.md", "---$odd\nname: m\ndescription: d\n---\nBody\n")), "frontmatter")
         }
+        // More than one carriage return is still only blanks, on either marker.
+        put(client, "cr", null, listOf(file("SKILL.md", "---\r\r\nname: cr\ndescription: d\n---\r\r\nBody\n")), 201)
         put(client, "m", null, listOf(file("SKILL.md", "--- \t\r\nname: m\r\ndescription: d\r\n--- \t\r\nBody\n")), 201)
+    }
+
+    @Test
+    fun `name and description are written as the plugins read them`() = withTeam { client ->
+        fun skill(front: String) = listOf(file("SKILL.md", "---\n$front---\nBody\n"))
+        refused(client, "p", skill("name: >-\n  p\ndescription: d\n"), "name", "one line")
+        refused(client, "p", skill("name: |-\n  p\ndescription: d\n"), "name", "one line")
+        refused(client, "p", skill("name: \"p\" # c\ndescription: d\n"), "name", "comment")
+        refused(client, "p", skill("name: p\ndescription: \"d\" # a <tag>\n"), "description", "comment")
+        put(client, "p", null, skill("name: 'p'\ndescription: >-\n  Does a\n  thing.\nlicense: \"MIT\" # fine\n"), 201)
+    }
+
+    @Test
+    fun `two first requests at once get one and the same id for the home team`() = withTeam {
+        repeat(20) {
+            app.db.update("DELETE FROM server_settings WHERE team_id = :team AND key = ?", "skills_library_id")
+            val gate = CountDownLatch(1)
+            val got = ConcurrentHashMap.newKeySet<String>()
+            val failed = ConcurrentLinkedQueue<Throwable>()
+            val threads = (1..8).map {
+                thread {
+                    gate.await()
+                    runCatching { got.add(app.skills.libraryId()) }.onFailure { failed.add(it) }
+                }
+            }
+            gate.countDown()
+            threads.forEach { it.join() }
+            assertEquals(emptyList(), failed.toList())
+            assertEquals(1, got.size, "$got")
+        }
     }
 
     @Test

@@ -47,7 +47,8 @@ class Frontmatter private constructor(
             if (!marker(lines.first()) || lines.size < 2) throw invalid("SKILL.md must start with frontmatter: a --- line, name and description, then a --- line")
             val close = (1 until lines.size).firstOrNull { marker(lines[it]) }
                 ?: throw invalid("SKILL.md frontmatter has no closing --- line (only spaces or tabs may follow the ---)")
-            val inner = lines.subList(0, close).map { it.removeSuffix("\r") }
+            // The first line is a checked marker: all it may hold besides --- is blanks.
+            val inner = listOf("---") + lines.subList(1, close).map { it.removeSuffix("\r") }
             inner.forEachIndexed { i, line ->
                 if (line.any { (it.isISOControl() && it != '\t') || it == '\u2028' || it == '\u2029' || it == '\u0085' }) refuse(i, "a control character or odd line break in the frontmatter")
             }
@@ -69,6 +70,9 @@ class Frontmatter private constructor(
                 val raw = match.groupValues[2].trim()
                 val start = i
                 i++
+                // The plugins read these two more simply than YAML does.
+                if (key == "name" && (raw.startsWith('|') || raw.startsWith('>'))) refuse(start, "name must be written on one line")
+                if ((key == "name" || key == "description") && hasComment(raw)) refuse(start, "$key can't have a comment after it: put the comment on its own line")
                 values[key] = when {
                     key == "metadata" -> { i = metadata(inner, start, raw); "" }
                     raw.startsWith('|') || raw.startsWith('>') -> {
@@ -113,6 +117,21 @@ class Frontmatter private constructor(
                 i++
             }
             return i
+        }
+
+        /** Whether a quoted value is followed by a `#` comment (a plain one with " #" is refused anyway). */
+        private fun hasComment(raw: String): Boolean {
+            val quote = raw.firstOrNull()?.takeIf { it == '"' || it == '\'' } ?: return false
+            var i = 1
+            while (i < raw.length) {
+                when {
+                    quote == '"' && raw[i] == '\\' -> i += 2
+                    raw[i] != quote -> i++
+                    quote == '\'' && raw.getOrNull(i + 1) == '\'' -> i += 2
+                    else -> return raw.substring(i + 1).trimStart().startsWith('#')
+                }
+            }
+            return false
         }
 
         /** A one-line value: plain, 'single quoted' or "double quoted". */
