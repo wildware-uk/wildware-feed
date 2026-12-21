@@ -72,8 +72,12 @@ data class SkillsState(
     val loaded: Boolean = false,
     val query: String = "",
     val skills: List<SkillRow> = emptyList(),
-    /** Why the list or the open skill couldn't be read or changed. */
+    /** Why the open skill couldn't be read or changed. */
     val problem: String? = null,
+    /** Why the list couldn't be read, until it is. */
+    val listProblem: String? = null,
+    /** A skill found to be deleted, so a form still open on it can say so. */
+    val gone: String? = null,
     /** The name being opened. */
     val opening: String? = null,
     val open: OpenSkill? = null,
@@ -92,9 +96,8 @@ sealed interface SkillsAction {
     data class Open(val name: String) : SkillsAction
     data object Close : SkillsAction
     class Create(val name: String, val description: String, val instructions: String, val note: String, val done: () -> Unit = {}) : SkillsAction
-    /** Saves the open skill over [baseVersion], the version the editing started from. */
-    class Save(val description: String, val instructions: String, val note: String, val baseVersion: Long, val done: () -> Unit = {}) : SkillsAction
-    data object DismissConflict : SkillsAction
+    /** Saves [name] over [baseVersion], the version the editing started from. */
+    class Save(val name: String, val description: String, val instructions: String, val note: String, val baseVersion: Long, val done: () -> Unit = {}) : SkillsAction
     data class SetEnabled(val on: Boolean) : SkillsAction
     data object Delete : SkillsAction
     data class History(val open: Boolean) : SkillsAction

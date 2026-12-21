@@ -134,7 +134,7 @@ class DashboardSession(
     private val docs = DocsWatch(client, scope, dashboard.docChanges, mapper::relativeLabel, mapper::docMedia)
 
     /** The team's shared skills: read as the app opens, to know whether to offer the page. */
-    private val skills = SkillsWatch(client, scope, dashboard.skillChanges, mapper::relativeLabel)
+    private val skills = SkillsWatch(client, scope, dashboard.skillChanges, mapper::relativeLabel, dashboard.status.map { it == StreamStatus.Live })
 
     /** The Media tab: a channel's pictures, videos and files, read while it is on screen, a page at a time. */
     private val mediaTab = MediaWatch(

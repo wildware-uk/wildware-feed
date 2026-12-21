@@ -72,9 +72,28 @@ internal class SkillDraft(val base: OpenSkill?) {
     val instructions = TextFieldState(base?.instructions.orEmpty())
     val note = TextFieldState()
 
+    /** The merge screen's boxes, kept here so leaving the page and coming back loses nothing. */
+    private var merge: SkillMerge? = null
+
+    fun mergeOf(conflict: SkillConflict): SkillMerge = merge?.takeIf { it.conflict == conflict } ?: SkillMerge(conflict).also { merge = it }
+
+    /** The same words as a new skill: the merged ones, if there was a merge. */
+    fun asNew(): SkillDraft = SkillDraft(null).also { new ->
+        new.name.setTextAndPlaceCursorAtEnd(name.text.toString())
+        new.description.setTextAndPlaceCursorAtEnd((merge?.description ?: description).text.toString())
+        new.instructions.setTextAndPlaceCursorAtEnd((merge?.instructions ?: instructions).text.toString())
+        new.note.setTextAndPlaceCursorAtEnd(note.text.toString())
+    }
+
     val dirty: Boolean
-        get() = name.text.toString() != base?.name.orEmpty() || description.text.toString() != base?.description.orEmpty() ||
+        get() = merge != null || name.text.toString() != base?.name.orEmpty() || description.text.toString() != base?.description.orEmpty() ||
             instructions.text.toString() != base?.instructions.orEmpty() || note.text.isNotEmpty()
+}
+
+/** What is in the merge screen's boxes, starting from this person's words. */
+internal class SkillMerge(val conflict: SkillConflict) {
+    val description = TextFieldState(conflict.mineDescription)
+    val instructions = TextFieldState(conflict.mineInstructions)
 }
 
 /**
@@ -103,6 +122,17 @@ internal fun SkillsPane(ui: FeedUi, modifier: Modifier = Modifier, phone: Boolea
             }
         }
     }
+    // Over the whole page, so it is there whichever screen of the form is up.
+    if (ui.skillDraft != null && ui.skillDiscardAsked) {
+        Ask(
+            title = "Discard changes?",
+            text = "What you typed here hasn't been saved.",
+            keep = "Keep editing",
+            go = "Discard",
+            onKeep = { ui.keepSkillDraft() },
+            onGo = { ui.discardSkillDraft() },
+        )
+    }
 }
 
 @Composable
@@ -130,7 +160,7 @@ private fun SkillList(ui: FeedUi, skills: SkillsState, modifier: Modifier) {
             }
             IconAction(Icons.Plus, "New skill", Modifier.padding(start = 6.dp)) { ui.newSkill() }
         }
-        if (ui.state.skills.open == null) skills.problem?.let { Warning(it) }
+        (skills.listProblem ?: skills.problem.takeIf { skills.open == null })?.let { Warning(it) }
         Spacer(Modifier.height(8.dp))
         when {
             !skills.loaded -> MetaText("Reading skills…", Modifier.padding(vertical = 8.dp))
@@ -154,8 +184,7 @@ private fun SkillList(ui: FeedUi, skills: SkillsState, modifier: Modifier) {
                         .clip(shape)
                         .background(if (chosen) colors.text.copy(alpha = if (colors.isDark) 0.12f else 0.06f) else colors.background.copy(alpha = 0f))
                         .pressable("${skill.name}$off, ${skill.description}, changed by ${skill.changedBy} ${skill.changedAgo}", shape) {
-                            ui.skillDraft = null
-                            ui.emit(FeedEvent.Skills(SkillsAction.Open(skill.name)))
+                            ui.openSkill(skill.name)
                         }
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                 ) {
@@ -205,7 +234,7 @@ private fun SkillArea(ui: FeedUi, skills: SkillsState, phone: Boolean, modifier:
         }
         val conflict = skills.conflict
         when {
-            draft != null && conflict != null -> Merge(ui, skills, draft, conflict, phone)
+            draft != null && conflict != null && !deletedUnder(draft, skills) -> Merge(ui, skills, draft, conflict, phone)
             draft != null -> SkillEditor(ui, skills, draft, phone)
             open == null -> MetaText("Opening…", Modifier.padding(top = 12.dp))
             open.viewing != null -> OldVersion(ui, skills, open, open.viewing)
@@ -214,6 +243,9 @@ private fun SkillArea(ui: FeedUi, skills: SkillsState, phone: Boolean, modifier:
         }
     }
 }
+
+/** The skill the form is editing has been deleted. */
+private fun deletedUnder(draft: SkillDraft, skills: SkillsState) = draft.base != null && skills.gone == draft.base.name
 
 /** A skill as it reads: what it is for, its instructions, its other files. */
 @Composable
@@ -353,7 +385,8 @@ private fun SkillEditor(ui: FeedUi, skills: SkillsState, draft: SkillDraft, phon
     val description = draft.description.text.toString()
     val nameProblem = if (base == null) skillNameProblem(name) else null
     val descriptionProblem = skillDescriptionProblem(description)
-    val ready = !skills.saving && nameProblem == null && descriptionProblem == null
+    val deleted = deletedUnder(draft, skills)
+    val ready = !skills.saving && !deleted && nameProblem == null && descriptionProblem == null
     val save = {
         if (ready) {
             val done = { if (ui.skillDraft === draft) ui.skillDraft = null }
@@ -362,7 +395,7 @@ private fun SkillEditor(ui: FeedUi, skills: SkillsState, draft: SkillDraft, phon
             ui.emit(
                 FeedEvent.Skills(
                     if (base == null) SkillsAction.Create(name, description.trim(), instructions, note, done)
-                    else SkillsAction.Save(description.trim(), instructions, note, base.version, done),
+                    else SkillsAction.Save(base.name, description.trim(), instructions, note, base.version, done),
                 ),
             )
         }
@@ -387,19 +420,24 @@ private fun SkillEditor(ui: FeedUi, skills: SkillsState, draft: SkillDraft, phon
                 color = colors.waiting,
             )
         }
+        if (deleted) {
+            Warning("“${base?.name}” was deleted while you were editing. What you typed is still here.")
+            AppButton("Save as a new skill", ButtonTone.Secondary, modifier = Modifier.padding(top = 6.dp)) { ui.saveAsNewSkill(draft) }
+        }
         skills.saveProblem?.let { Warning(it) }
         Spacer(Modifier.height(10.dp))
+        val free = !skills.saving
         if (base == null) {
-            BoxedField("Name", draft.name, "Name of the skill", "release-notes")
+            BoxedField("Name", draft.name, "Name of the skill", "release-notes", enabled = free)
             // Said once they have typed, not to an empty form.
             if (name.isNotEmpty() && nameProblem != null) Warning(nameProblem)
             else Note("Small letters, numbers and hyphens. It can't be changed later.", Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(10.dp))
         }
-        BoxedField("Description", draft.description, "Description", "One line: what it does and when to use it", maxLength = 1024)
+        BoxedField("Description", draft.description, "Description", "One line: what it does and when to use it", maxLength = 1024, enabled = free)
         if (description.isNotEmpty() && descriptionProblem != null) Warning(descriptionProblem)
         Spacer(Modifier.height(10.dp))
-        BoxedField("What changed (optional)", draft.note, "What changed", "A short note for the history")
+        BoxedField("What changed (optional)", draft.note, "What changed", "A short note for the history", enabled = free)
         Spacer(Modifier.height(12.dp))
         SectionLabel("Instructions")
         Spacer(Modifier.height(6.dp))
@@ -410,25 +448,15 @@ private fun SkillEditor(ui: FeedUi, skills: SkillsState, draft: SkillDraft, phon
             }
             Spacer(Modifier.height(8.dp))
             val box = Modifier.height(320.dp).fillMaxWidth()
-            if (tab == "Write") EditorBox(draft.instructions, box, spoken = "Instructions")
+            if (tab == "Write") EditorBox(draft.instructions, box, spoken = "Instructions", enabled = free)
             else PreviewBox(preview, emptyMap(), emptyList(), box)
         } else {
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                EditorBox(draft.instructions, Modifier.weight(1f).fillMaxHeight(), spoken = "Instructions")
+                EditorBox(draft.instructions, Modifier.weight(1f).fillMaxHeight(), spoken = "Instructions", enabled = free)
                 PreviewBox(preview, emptyMap(), emptyList(), Modifier.weight(1f).fillMaxHeight())
             }
         }
         Spacer(Modifier.height(12.dp))
-    }
-    if (ui.skillDiscardAsked) {
-        Ask(
-            title = "Discard changes?",
-            text = "What you typed here hasn't been saved.",
-            keep = "Keep editing",
-            go = "Discard",
-            onKeep = { ui.skillDiscardAsked = false },
-            onGo = { ui.leaveSkillDraft(force = true) },
-        )
     }
 }
 
@@ -439,46 +467,54 @@ private fun SkillEditor(ui: FeedUi, skills: SkillsState, draft: SkillDraft, phon
 @Composable
 private fun Merge(ui: FeedUi, skills: SkillsState, draft: SkillDraft, conflict: SkillConflict, phone: Boolean) {
     val colors = AgentTheme.colors
-    val description = remember(conflict) { TextFieldState(conflict.mineDescription) }
-    val merged = remember(conflict) { TextFieldState(conflict.mineInstructions) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Spacer(Modifier.height(8.dp))
-        Text("${conflict.theirsBy} saved this skill while you were editing", Modifier.semantics { heading() }, color = colors.text, style = AgentTheme.type.title)
-        Note(
-            "Nothing was overwritten. Their version ${conflict.theirsVersion} is shown first, then yours. Merge them below, then save.",
-            Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
-        )
-        skills.saveProblem?.let { Warning(it) }
-        Spacer(Modifier.height(10.dp))
-        val sides = @Composable { m: Modifier ->
-            TextPanel("Theirs (version ${conflict.theirsVersion})", conflict.theirsDescription + "\n\n" + conflict.theirsInstructions, m)
-            TextPanel("Yours", conflict.mineDescription + "\n\n" + conflict.mineInstructions, m)
-        }
-        if (phone) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { sides(Modifier.fillMaxWidth()) }
-        else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { sides(Modifier.weight(1f)) }
-        Spacer(Modifier.height(14.dp))
-        SectionLabel("Merged")
-        Spacer(Modifier.height(6.dp))
-        BoxedField("Description", description, "Description", "One line: what it does and when to use it", maxLength = 1024)
-        Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("Start from theirs", selected = false) {
-                description.setTextAndPlaceCursorAtEnd(conflict.theirsDescription)
-                merged.setTextAndPlaceCursorAtEnd(conflict.theirsInstructions)
+    val words = draft.mergeOf(conflict)
+    val description = words.description
+    val merged = words.instructions
+    val free = !skills.saving
+    Column(Modifier.fillMaxSize()) {
+        // The words scroll; the buttons stay put under them, in reach on a phone.
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Spacer(Modifier.height(8.dp))
+            Text("${conflict.theirsBy} saved this skill while you were editing", Modifier.semantics { heading() }, color = colors.text, style = AgentTheme.type.title)
+            Note(
+                "Nothing was overwritten. Their version ${conflict.theirsVersion} is shown first, then yours. Merge them below, then save.",
+                Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            skills.saveProblem?.let { Warning(it) }
+            Spacer(Modifier.height(10.dp))
+            val sides = @Composable { m: Modifier ->
+                TextPanel("Theirs (version ${conflict.theirsVersion})", conflict.theirsDescription + "\n\n" + conflict.theirsInstructions, m)
+                TextPanel("Yours", conflict.mineDescription + "\n\n" + conflict.mineInstructions, m)
             }
-            Chip("Start from yours", selected = false) {
-                description.setTextAndPlaceCursorAtEnd(conflict.mineDescription)
-                merged.setTextAndPlaceCursorAtEnd(conflict.mineInstructions)
+            if (phone) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { sides(Modifier.fillMaxWidth()) }
+            else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { sides(Modifier.weight(1f)) }
+            Spacer(Modifier.height(14.dp))
+            SectionLabel("Merged")
+            Spacer(Modifier.height(6.dp))
+            BoxedField("Description", description, "Description", "One line: what it does and when to use it", maxLength = 1024, enabled = free)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Start from theirs", selected = false) {
+                    if (!free) return@Chip
+                    description.setTextAndPlaceCursorAtEnd(conflict.theirsDescription)
+                    merged.setTextAndPlaceCursorAtEnd(conflict.theirsInstructions)
+                }
+                Chip("Start from yours", selected = false) {
+                    if (!free) return@Chip
+                    description.setTextAndPlaceCursorAtEnd(conflict.mineDescription)
+                    merged.setTextAndPlaceCursorAtEnd(conflict.mineInstructions)
+                }
             }
+            Spacer(Modifier.height(6.dp))
+            EditorBox(merged, Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 480.dp), spoken = "Merged instructions", enabled = free)
+            Spacer(Modifier.height(10.dp))
         }
-        Spacer(Modifier.height(6.dp))
-        EditorBox(merged, Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 480.dp), spoken = "Merged instructions")
-        Row(Modifier.padding(top = 10.dp, bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(top = 10.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val ready = !skills.saving && skillDescriptionProblem(description.text.toString()) == null
             AppButton(if (skills.saving) "Saving…" else "Save merged", ButtonTone.Primary, enabled = ready) {
                 ui.emit(
                     FeedEvent.Skills(
-                        SkillsAction.Save(description.text.toString().trim(), merged.text.toString(), conflict.mineNote, conflict.theirsVersion) {
+                        SkillsAction.Save(draft.base?.name.orEmpty(), description.text.toString().trim(), merged.text.toString(), conflict.mineNote, conflict.theirsVersion) {
                             if (ui.skillDraft === draft) ui.skillDraft = null
                         },
                     ),

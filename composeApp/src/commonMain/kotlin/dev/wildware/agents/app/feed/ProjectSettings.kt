@@ -473,6 +473,7 @@ internal fun BoxedField(
     minLines: Int = 1,
     modifier: Modifier = Modifier,
     focus: androidx.compose.ui.focus.FocusRequester? = null,
+    enabled: Boolean = true,
 ) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.medium
@@ -498,7 +499,7 @@ internal fun BoxedField(
                 .border(1.dp, colors.border, shape)
                 .padding(horizontal = 12.dp),
         ) {
-            TextInput(state, spoken, placeholder, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier), multiline = multiline, minLines = minLines, onSubmit = onSubmit, maxLength = maxLength)
+            TextInput(state, spoken, placeholder, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier), multiline = multiline, minLines = minLines, onSubmit = onSubmit, maxLength = maxLength, enabled = enabled)
         }
     }
 }

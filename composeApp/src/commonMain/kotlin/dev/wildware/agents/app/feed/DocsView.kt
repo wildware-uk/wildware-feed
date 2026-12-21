@@ -437,6 +437,7 @@ internal fun EditorBox(
     onHover: (Boolean) -> Unit = {},
     onFiles: ((List<PendingFile>) -> Unit)? = null,
     spoken: String = "Doc text",
+    enabled: Boolean = true,
 ) {
     val colors = AgentTheme.colors
     val shape = AgentTheme.shapes.medium
@@ -454,7 +455,7 @@ internal fun EditorBox(
     ) {
         // On a phone its own Paste attaches pictures and files too.
         PastesFiles(enabled = onFiles != null, onFiles = { onFiles?.invoke(it) }) { pastes ->
-            TextInput(state, spoken, "Write in markdown…", Modifier.fillMaxWidth().then(paste).then(pastes), multiline = true, minLines = 12, style = AgentTheme.type.code)
+            TextInput(state, spoken, "Write in markdown…", Modifier.fillMaxWidth().then(paste).then(pastes), multiline = true, minLines = 12, style = AgentTheme.type.code, enabled = enabled)
         }
     }
 }

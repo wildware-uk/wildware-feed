@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -46,16 +47,28 @@ class SkillsWatch(
     private val changes: Flow<SkillChange>,
     /** "5m ago", for a time in epoch milliseconds. */
     private val ago: (Long) -> String,
+    /** Whether the live connection is up: a list never read is tried again when it is. */
+    private val connected: Flow<Boolean> = emptyFlow(),
 ) {
     private val mutable = MutableStateFlow(SkillsState())
     val state: StateFlow<SkillsState> = mutable.asStateFlow()
 
     private var listing: Job? = null
     private var onScreen = false
+    /** The dashboard has said whether it has skills. */
+    private var answered = false
+    /**
+     * Counts the forms: it moves on when one is opened or put away, so a save's late answer never
+     * lands on the next one.
+     */
+    private var form = 0
+    /** The problem a failed re-read left, to take away once one works. */
+    private var readProblem: String? = null
 
     init {
         launchList()
         scope.launch { changes.collect(::changed) }
+        scope.launch { connected.collect { if (it && !answered) launchList() } }
     }
 
     fun handle(action: SkillsAction) {
@@ -72,19 +85,24 @@ class SkillsWatch(
                 launchList()
             }
             is SkillsAction.Open -> open(action.name)
-            SkillsAction.Close -> mutable.update { it.copy(open = null, opening = null, conflict = null, saveProblem = null, problem = null) }
+            SkillsAction.Close -> mutable.update { it.copy(open = null, opening = null, problem = null) }
             is SkillsAction.Create -> create(action)
             is SkillsAction.Save -> save(action)
-            SkillsAction.DismissConflict -> mutable.update { it.copy(conflict = null) }
-            is SkillsAction.SetEnabled -> change("switch it ${if (action.on) "on" else "off"}") { name -> show(client.setSkillEnabled(name, action.on)) }
+            is SkillsAction.SetEnabled -> change("switch it ${if (action.on) "on" else "off"}") { name ->
+                val skill = client.setSkillEnabled(name, action.on)
+                if (isOpen(name)) show(skill)
+            }
             SkillsAction.Delete -> change("delete it") { name ->
                 client.deleteSkill(name)
-                mutable.update { it.copy(open = null) }
+                mutable.update { if (it.open?.name == name) it.copy(open = null) else it }
             }
             is SkillsAction.History -> history(action.open)
             is SkillsAction.ViewVersion -> view(action.version)
             is SkillsAction.Restore -> restore(action.version)
-            SkillsAction.ClearProblem -> mutable.update { it.copy(saveProblem = null, conflict = null, problem = null) }
+            SkillsAction.ClearProblem -> {
+                form++
+                mutable.update { it.copy(saving = false, saveProblem = null, conflict = null, problem = null, gone = null) }
+            }
         }
     }
 
@@ -99,11 +117,16 @@ class SkillsWatch(
         val open = mutable.value.open ?: return
         if (!resync && change.name != open.name) return
         if (change.change == "deleted") {
-            mutable.update { it.copy(open = null, problem = "“${open.name}” was deleted.") }
+            deleted(open.name)
             return
         }
         scope.launch { reload(open.name) }
     }
+
+    private fun isOpen(name: String) = mutable.value.open?.name == name
+
+    private fun deleted(name: String) =
+        mutable.update { it.copy(open = null, gone = name, problem = "“$name” was deleted.") }
 
     private fun launchList() {
         listing?.cancel()
@@ -114,26 +137,28 @@ class SkillsWatch(
         val query = mutable.value.query
         try {
             val read = client.skills(query)
+            answered = true
             mutable.update {
-                if (read == null) it.copy(available = false, loaded = true, skills = emptyList(), problem = null)
-                else it.copy(available = true, loaded = true, skills = read.map(::row))
+                if (read == null) it.copy(available = false, loaded = true, skills = emptyList(), listProblem = null)
+                else it.copy(available = true, loaded = true, skills = read.map(::row), listProblem = null)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failed: Throwable) {
-            mutable.update { it.copy(loaded = true, problem = if (it.available) problemOf(failed, "read the skills") else null) }
+            mutable.update { it.copy(loaded = true, listProblem = if (it.available) problemOf(failed, "read the skills") else null) }
         }
     }
 
     private fun open(name: String) {
-        mutable.update { it.copy(opening = name, open = it.open?.takeIf { open -> open.name == name }, conflict = null, saveProblem = null, problem = null) }
+        mutable.update { it.copy(opening = name, open = it.open?.takeIf { open -> open.name == name }, problem = null) }
         scope.launch {
             try {
                 val skill = client.skill(name)
                 if (mutable.value.opening != name) return@launch
                 if (skill != null) show(skill)
                 else {
-                    mutable.update { it.copy(opening = null, open = null, problem = "“$name” was deleted.") }
+                    mutable.update { it.copy(opening = null) }
+                    deleted(name)
                     launchList()
                 }
             } catch (cancelled: CancellationException) {
@@ -147,13 +172,17 @@ class SkillsWatch(
     private suspend fun reload(name: String) {
         try {
             val skill = client.skill(name)
-            if (mutable.value.open?.name != name) return
-            if (skill != null) show(skill)
-            else mutable.update { it.copy(open = null, problem = "“$name” was deleted.") }
+            if (!isOpen(name)) return
+            if (skill == null) return deleted(name)
+            mutable.update { if (it.problem == readProblem) it.copy(problem = null) else it }
+            show(skill)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failed: Throwable) {
-            mutable.update { it.copy(problem = problemOf(failed, "read “$name” again")) }
+            if (!isOpen(name)) return
+            val said = problemOf(failed, "read “$name” again")
+            readProblem = said
+            mutable.update { it.copy(problem = said) }
         }
     }
 
@@ -163,6 +192,7 @@ class SkillsWatch(
         mutable.update {
             it.copy(
                 opening = null,
+                gone = it.gone?.takeIf { gone -> gone != skill.name },
                 open = OpenSkill(
                     name = skill.name, description = skill.description, instructions = skill.instructions, files = skill.files,
                     version = skill.version, enabled = skill.enabled, canManage = skill.canManage,
@@ -177,37 +207,48 @@ class SkillsWatch(
     private fun create(action: SkillsAction.Create) {
         if (mutable.value.saving) return
         mutable.update { it.copy(saving = true, saveProblem = null) }
+        val from = form
         scope.launch {
             try {
                 val made = client.createSkill(action.name, action.description, action.instructions, action.note.trim().ifEmpty { null })
-                mutable.update { it.copy(saving = false, open = null) }
-                show(made)
-                action.done()
+                if (form == from) {
+                    mutable.update { it.copy(saving = false, open = null) }
+                    show(made)
+                    action.done()
+                }
                 launchList()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Throwable) {
+                if (form != from) return@launch
                 mutable.update { it.copy(saving = false, saveProblem = problemOf(failed, "make “${action.name}”")) }
             }
         }
     }
 
     private fun save(action: SkillsAction.Save) {
-        val open = mutable.value.open ?: return
         if (mutable.value.saving) return
         mutable.update { it.copy(saving = true, saveProblem = null) }
+        val from = form
         scope.launch {
             try {
                 val note = action.note.trim().ifEmpty { null }
-                when (val result = client.saveSkill(open.name, action.baseVersion, action.description, action.instructions, note)) {
+                val result = client.saveSkill(action.name, action.baseVersion, action.description, action.instructions, note)
+                // The form this was typed into has been put away: only its own skill takes the answer.
+                if (form != from) {
+                    if (result is SkillSave.Saved && isOpen(action.name)) show(result.skill)
+                    launchList()
+                    return@launch
+                }
+                when (result) {
                     is SkillSave.Saved -> {
                         mutable.update { it.copy(saving = false, conflict = null) }
-                        show(result.skill)
+                        if (isOpen(action.name)) show(result.skill)
                         action.done()
                         launchList()
                     }
                     is SkillSave.Conflict -> {
-                        show(result.theirs)
+                        if (isOpen(action.name)) show(result.theirs)
                         mutable.update {
                             it.copy(
                                 saving = false,
@@ -223,7 +264,10 @@ class SkillsWatch(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Throwable) {
-                mutable.update { it.copy(saving = false, saveProblem = problemOf(failed, "save it")) }
+                if (form != from) return@launch
+                mutable.update { it.copy(saving = false) }
+                if (failed is DashboardException && failed.status == 404) deleted(action.name)
+                else mutable.update { it.copy(saveProblem = problemOf(failed, "save it")) }
             }
         }
     }
@@ -239,7 +283,7 @@ class SkillsWatch(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Throwable) {
-                mutable.update { it.copy(problem = problemOf(failed, what)) }
+                if (isOpen(open.name)) mutable.update { it.copy(problem = problemOf(failed, what)) }
             }
         }
     }
@@ -265,7 +309,7 @@ class SkillsWatch(
             } catch (failed: Throwable) {
                 // Nothing to show means nothing to stay on: back to the skill, with the reason.
                 openSkill { if (it.name == open.name && it.history.isNullOrEmpty()) it.copy(history = null) else it }
-                mutable.update { it.copy(problem = problemOf(failed, "read its history")) }
+                if (isOpen(open.name)) mutable.update { it.copy(problem = problemOf(failed, "read its history")) }
             }
         }
     }
@@ -286,7 +330,7 @@ class SkillsWatch(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Throwable) {
-                mutable.update { it.copy(problem = problemOf(failed, "read version $version")) }
+                if (isOpen(open.name)) mutable.update { it.copy(problem = problemOf(failed, "read version $version")) }
             }
         }
     }
@@ -295,10 +339,15 @@ class SkillsWatch(
         val open = mutable.value.open ?: return
         if (mutable.value.saving) return
         mutable.update { it.copy(saving = true, problem = null) }
+        val from = form
         scope.launch {
             try {
                 val result = client.restoreSkill(open.name, version, open.version)
-                mutable.update { it.copy(saving = false) }
+                if (form == from) mutable.update { it.copy(saving = false) }
+                if (!isOpen(open.name)) {
+                    launchList()
+                    return@launch
+                }
                 when (result) {
                     is SkillSave.Saved -> {
                         openSkill { it.copy(history = null, viewing = null) }
@@ -314,7 +363,8 @@ class SkillsWatch(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Throwable) {
-                mutable.update { it.copy(saving = false, problem = problemOf(failed, "restore version $version")) }
+                if (form == from) mutable.update { it.copy(saving = false) }
+                if (isOpen(open.name)) mutable.update { it.copy(problem = problemOf(failed, "restore version $version")) }
             }
         }
     }

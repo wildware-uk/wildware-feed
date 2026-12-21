@@ -781,6 +781,9 @@ class FeedUi(
     /** "Discard changes?" is up over the form. */
     internal var skillDiscardAsked by mutableStateOf(false)
 
+    /** What was wanted when "Discard changes?" came up, done if the answer is yes. */
+    private var skillAfterDiscard: (() -> Unit)? = null
+
     fun showSkills() {
         menu = null
         boardMenu = null
@@ -791,11 +794,19 @@ class FeedUi(
         skillsOpen = true
     }
 
-    internal fun newSkill() {
+    internal fun newSkill() = leaveSkillDraft {
         emit(FeedEvent.Skills(SkillsAction.ClearProblem))
         emit(FeedEvent.Skills(SkillsAction.Close))
-        skillDiscardAsked = false
         skillDraft = SkillDraft(null)
+    }
+
+    internal fun openSkill(name: String) = leaveSkillDraft { emit(FeedEvent.Skills(SkillsAction.Open(name))) }
+
+    /** The skill being edited is gone: the same words, as a new one. */
+    internal fun saveAsNewSkill(draft: SkillDraft) {
+        emit(FeedEvent.Skills(SkillsAction.ClearProblem))
+        skillDiscardAsked = false
+        skillDraft = draft.asNew()
     }
 
     internal fun editSkill(open: OpenSkill) {
@@ -804,16 +815,33 @@ class FeedUi(
         skillDraft = SkillDraft(open)
     }
 
-    /** Puts the form away, asking first when something was typed into it. */
-    internal fun leaveSkillDraft(force: Boolean = false) {
-        val draft = skillDraft ?: return
-        if (!force && draft.dirty) {
+    /**
+     * Puts the form away, asking first when something was typed into it, and then does [then].
+     * With no form up it only does [then].
+     */
+    internal fun leaveSkillDraft(force: Boolean = false, then: () -> Unit = {}) {
+        val draft = skillDraft
+        if (draft != null && !force && draft.dirty) {
+            skillAfterDiscard = then
             skillDiscardAsked = true
             return
         }
         skillDiscardAsked = false
-        skillDraft = null
-        emit(FeedEvent.Skills(SkillsAction.ClearProblem))
+        skillAfterDiscard = null
+        if (draft != null) {
+            skillDraft = null
+            emit(FeedEvent.Skills(SkillsAction.ClearProblem))
+        }
+        then()
+    }
+
+    /** "Discard" in "Discard changes?". */
+    internal fun discardSkillDraft() = leaveSkillDraft(force = true, then = skillAfterDiscard ?: {})
+
+    /** "Keep editing" there. */
+    internal fun keepSkillDraft() {
+        skillDiscardAsked = false
+        skillAfterDiscard = null
     }
 
     /** One step back on the Skills page: the form, an old version, the history, the skill, the page. */
