@@ -77,11 +77,19 @@ internal class SkillDraft(val base: OpenSkill?) {
 
     fun mergeOf(conflict: SkillConflict): SkillMerge = merge?.takeIf { it.conflict == conflict } ?: SkillMerge(conflict).also { merge = it }
 
-    /** The same words as a new skill: the merged ones, if there was a merge. */
+    /** The merged words become the form's own, for when there is nothing left to merge with. */
+    fun keepMerge() {
+        val merged = merge ?: return
+        description.setTextAndPlaceCursorAtEnd(merged.description.text.toString())
+        instructions.setTextAndPlaceCursorAtEnd(merged.instructions.text.toString())
+        merge = null
+    }
+
+    /** The same words as a new skill. */
     fun asNew(): SkillDraft = SkillDraft(null).also { new ->
         new.name.setTextAndPlaceCursorAtEnd(name.text.toString())
-        new.description.setTextAndPlaceCursorAtEnd((merge?.description ?: description).text.toString())
-        new.instructions.setTextAndPlaceCursorAtEnd((merge?.instructions ?: instructions).text.toString())
+        new.description.setTextAndPlaceCursorAtEnd(description.text.toString())
+        new.instructions.setTextAndPlaceCursorAtEnd(instructions.text.toString())
         new.note.setTextAndPlaceCursorAtEnd(note.text.toString())
     }
 
@@ -233,8 +241,11 @@ private fun SkillArea(ui: FeedUi, skills: SkillsState, phone: Boolean, modifier:
             }
         }
         val conflict = skills.conflict
+        val deleted = draft != null && deletedUnder(draft, skills)
+        // The merge screen goes with the skill, so what was typed there moves to the form.
+        if (deleted) LaunchedEffect(draft) { draft?.keepMerge() }
         when {
-            draft != null && conflict != null && !deletedUnder(draft, skills) -> Merge(ui, skills, draft, conflict, phone)
+            draft != null && conflict != null && !deleted -> Merge(ui, skills, draft, conflict, phone)
             draft != null -> SkillEditor(ui, skills, draft, phone)
             open == null -> MetaText("Opening…", Modifier.padding(top = 12.dp))
             open.viewing != null -> OldVersion(ui, skills, open, open.viewing)

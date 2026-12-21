@@ -164,6 +164,7 @@ class SkillsWatch(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Throwable) {
+                if (mutable.value.opening != name) return@launch
                 mutable.update { it.copy(opening = null, problem = problemOf(failed, "open “$name”")) }
             }
         }

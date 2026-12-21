@@ -326,6 +326,38 @@ class SkillsTest {
         deletedWhileEditing(390, 844)
     }
 
+    /** Merged words, then the skill goes, then more typing: all of it goes into the new skill. */
+    private fun ComposeUiTest.deletedWhileMerging(width: Int, height: Int) {
+        answers()
+        server.docAnswers["PUT /api/skills/release-notes"] = conflictAnswer()
+        app(width, height)
+        if (width < 600) click(hasText("Projects"))
+        editing("release-notes", "Mine. ")
+        click(hasText("Save"))
+        waitForNode(hasText("saved this skill while you were editing", substring = true))
+        type("Merged instructions", "Both of ours. ")
+        server.docAnswers["GET /api/skills/release-notes"] = 404 to """{"error":"not_found"}"""
+        server.push("skill.updated", """{"name":"release-notes","version":3,"change":"deleted"}""")
+        waitForNode(hasText("was deleted while you were editing", substring = true))
+        waitForIdle()
+        assertContains(typed("Instructions"), "Both of ours. ")
+        type("Instructions", "Typed after. ")
+        click(hasText("Save as a new skill"))
+        waitForNode(hasText("New skill"))
+        assertContains(typed("Instructions"), "Both of ours. ")
+        assertContains(typed("Instructions"), "Typed after. ")
+    }
+
+    @Test
+    fun wordsTypedAfterAMergeAndADeleteAreKeptOnAWideScreen() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        deletedWhileMerging(1440, 900)
+    }
+
+    @Test
+    fun wordsTypedAfterAMergeAndADeleteAreKeptOnAPhone() = runDesktopComposeUiTest(width = 390, height = 844) {
+        deletedWhileMerging(390, 844)
+    }
+
     @Test
     fun nothingCanBeTypedWhileASaveIsOnItsWay() = runDesktopComposeUiTest(width = 1440, height = 900) {
         answers()

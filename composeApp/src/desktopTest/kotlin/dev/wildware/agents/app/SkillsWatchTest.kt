@@ -289,6 +289,25 @@ class SkillsWatchTest {
     }
 
     @Test
+    fun aSlowReadThatFailsNeverStopsTheSkillClickedAfterIt() = runBlocking {
+        val watch = watch()
+        watch.handle(SkillsAction.Show(true))
+        watch.until { it.loaded }
+        answers["GET /api/skills/notes"] = 500 to """{"error":"broken"}"""
+        answers["GET /api/skills/other"] = 200 to other()
+        val first = CompletableDeferred<Unit>().also { gates["GET /api/skills/notes"] = it }
+        val second = CompletableDeferred<Unit>().also { gates["GET /api/skills/other"] = it }
+        watch.handle(SkillsAction.Open("notes"))
+        watch.handle(SkillsAction.Open("other"))
+        withTimeout(10_000) { while (!calls.containsAll(listOf("GET /api/skills/notes", "GET /api/skills/other"))) delay(5) }
+        first.complete(Unit)
+        delay(200)
+        second.complete(Unit)
+        val state = watch.until { it.open?.name == "other" }
+        assertEquals(null, state.problem)
+    }
+
+    @Test
     fun aLateDeleteNeverClosesAnotherSkill() = runBlocking {
         answers["DELETE /api/skills/notes"] = 200 to """{"skill":{"id":"s","name":"notes","deleted":true}}"""
         watch().openNotes().lateAnswerFor("DELETE /api/skills/notes", SkillsAction.Delete)
