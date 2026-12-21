@@ -81,7 +81,10 @@ object Mcp {
  */
 internal suspend fun ApplicationCall.agentFor(app: App, limiter: dev.wildware.feed.server.auth.SlidingLimiter, mcpStyle: Boolean): Agents.Agent? {
     suspend fun refuse(status: Int, code: String, message: String, retryAfter: Long? = null) {
-        if (!mcpStyle) return respondJson(status, Wire.error(code, message))
+        if (!mcpStyle) {
+            val wait = listOfNotNull(retryAfter?.let { "Retry-After" to it.toString() })
+            return respondJson(status, Wire.error(code, message), Wire.JSON, *wait.toTypedArray())
+        }
         val body = buildJsonObject {
             put("jsonrpc", JsonPrimitive("2.0"))
             put("id", JsonNull)

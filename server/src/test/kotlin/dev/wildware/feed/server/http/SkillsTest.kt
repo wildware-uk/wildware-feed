@@ -244,7 +244,7 @@ class SkillsTest {
         val first = client.call(roverToken, "GET", "/api/agent/skills")
         val tag = first.headers["ETag"]!!
         val list = Wire.json.parseToJsonElement(first.bodyAsText()).jsonObject
-        assertEquals("home", list.text("team"))
+        assertTrue(Regex("home-[0-9a-f]{32}").matches(list.text("team")), list.text("team"))
         val row = list.items("skills").single()
         assertEquals(setOf("name", "description", "version", "digest"), row.keys)
         assertEquals(created.text("digest"), row.text("digest"))
@@ -418,6 +418,65 @@ class SkillsTest {
         refused(client, "p", listOf(skill, file("a", "x"), file("A/b", "y")), "folder")
         refused(client, "p", listOf(file("other.md", "x")), "SKILL.md")
         refused(client, "p", listOf(file("sub/SKILL.md", md("p"))), "SKILL.md")
+    }
+
+    @Test
+    fun `Windows' own files are refused by name, in any case and any folder`() = withTeam { client ->
+        val skill = file("SKILL.md", md("w"))
+        for (bad in listOf("desktop.ini", "a/Desktop.INI", "Thumbs.db", "a/b/THUMBS.DB")) {
+            refused(client, "w", listOf(skill, file(bad, "x")), bad)
+        }
+        put(client, "w", null, listOf(skill, file("thumbs.db.md", "x")), 201)
+    }
+
+    @Test
+    fun `a home team's id is made once, kept across restarts, and differs between installs`() {
+        fun teamOf(database: Database, dir: String): String {
+            val app = App(config(dir), database)
+            var id = ""
+            try {
+                testApplication {
+                    application { feed(app) }
+                    val token = app.agents.mint("agent-${System.nanoTime()}").second
+                    id = client.json(token, "GET", "/api/agent/skills").text("team")
+                }
+            } finally {
+                app.close()
+            }
+            return id
+        }
+        val one = Files.createTempDirectory("skills").toFile()
+        val two = Files.createTempDirectory("skills").toFile()
+        try {
+            val first = teamOf(Database.open(one.path), one.path)
+            assertEquals(first, teamOf(Database.open(one.path), one.path), "the same after a restart")
+            assertNotEquals(first, teamOf(Database.open(two.path), two.path))
+        } finally {
+            one.deleteRecursively()
+            two.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `the plugin's routes have their own allowance, apart from MCP's`() = withTeam { client ->
+        put(client, "one", null, listOf(file("SKILL.md", md("one"))), 201)
+        // A first sync: several sessions of one agent, each fetching a full library.
+        repeat(600) { assertEquals(200, client.call(roverToken, "GET", "/api/agent/skills").status.value) }
+        repeat(600) { assertEquals(200, client.call(roverToken, "GET", "/api/agent/skills/one").status.value) }
+        val limited = client.call(roverToken, "GET", "/api/agent/skills/one")
+        assertEquals(429, limited.status.value)
+        assertTrue(limited.headers["Retry-After"]!!.toInt() >= 1)
+        assertEquals(429, client.call(roverToken, "GET", "/api/agent/skills").status.value)
+        client.tool(roverToken, "list_skills", obj()).data()
+        assertEquals(200, client.call(scoutToken, "GET", "/api/agent/skills").status.value, "counted per agent")
+
+        // Writes: the usual 120 a minute, counted apart from reads. Scout has made one already.
+        put(client, "two", null, listOf(file("SKILL.md", md("two"))), 201)
+        repeat(118) { client.call(scoutToken, "PUT", "/api/agent/skills/one", "{}") }
+        val write = client.call(scoutToken, "PUT", "/api/agent/skills/one", "{}")
+        assertEquals(429, write.status.value)
+        assertTrue(write.headers["Retry-After"]!!.toInt() >= 1)
+        client.tool(scoutToken, "list_skills", obj()).data()
     }
 
     @Test

@@ -25,6 +25,7 @@ Every save, from MCP, the agent API or the owner API, is checked in one place
   top. A path is relative, at most 200 characters, parts of `A-Z a-z 0-9 . _ -` joined by `/`, no
   part starting with a dot. No two paths the same when case is ignored, and no path both a file and
   a folder. Each file may be `executable`.
+- **No Windows clutter**: no file or folder named `desktop.ini` or `Thumbs.db`, in any case.
 - **No run-on-load**: no file may hold ``!`command` `` or a fence opened with `!` (```` ```! ````).
 - At most **200** skills on a team. The newest **50 versions** of each are kept.
 - A save's `note` is at most 500 characters.
@@ -82,6 +83,13 @@ createdAt, updatedAt, canManage }`; people and dates are written as in docs (spe
 ## 6. Agent API (for the plugins)
 
 An agent's bearer token, as on `/api/agent/stream`.
+
+These routes have their own allowance per agent, apart from MCP's: 1,200 reads and 120 saves a
+minute. Over it is `429` with `Retry-After`.
+
+`team` names the library, and a plugin uses it to tell which folders it owns: a hosted team's id;
+for a home team (self-hosted) `home-` and 32 hex digits, random, made once and kept in
+`server_settings`. It is the same across restarts and addresses, and it is not a secret.
 
 | Route | What it does |
 | --- | --- |

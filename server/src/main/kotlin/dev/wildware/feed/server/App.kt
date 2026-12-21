@@ -151,6 +151,13 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
     /** 120 requests a minute per agent token, one limiter per route as in the TS server. */
     val mcpLimiter = SlidingLimiter(limit = 120, windowMs = 60_000, clock = clock)
 
+    /**
+     * The plugins' skill routes, per agent, apart from MCP's allowance: several sessions of one agent
+     * may each fetch a full library of 200 skills at once. Saves keep the usual limit.
+     */
+    val skillReadLimiter = SlidingLimiter(limit = 1200, windowMs = 60_000, clock = clock)
+    val skillWriteLimiter = SlidingLimiter(limit = 120, windowMs = 60_000, clock = clock)
+
     /** With many teams: 1,200 MCP calls a minute across all of one team's agents, and 50 open streams a team. */
     val teamMcpLimiter = SlidingLimiter(limit = 1200, windowMs = 60_000, clock = clock)
     val teamStreams = dev.wildware.feed.server.http.TeamStreams()

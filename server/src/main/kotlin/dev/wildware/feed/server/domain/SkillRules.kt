@@ -75,7 +75,13 @@ object SkillRules {
         return description
     }
 
+    /** Files Windows writes into folders by itself: they would change a synced folder's digest. */
+    private val OS_FILES = setOf("desktop.ini", "thumbs.db")
+
     private fun checkPath(path: String) {
+        if (path.split('/').any { it.lowercase() in OS_FILES }) {
+            throw invalid("bad path ${JsText.quote(path.take(MAX_PATH))}: a skill can't hold desktop.ini or Thumbs.db; leave that file out")
+        }
         val bad = path.length > MAX_PATH || path.split('/').any { !PART.matches(it) || it.startsWith('.') }
         if (bad) {
             throw invalid(

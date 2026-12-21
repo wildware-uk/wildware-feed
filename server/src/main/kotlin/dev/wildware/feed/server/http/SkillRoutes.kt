@@ -1,7 +1,6 @@
 package dev.wildware.feed.server.http
 
 import dev.wildware.feed.server.App
-import dev.wildware.feed.server.db.Tenant
 import dev.wildware.feed.server.db.Viewer
 import dev.wildware.feed.server.domain.Docs
 import dev.wildware.feed.server.domain.Frontmatter
@@ -204,9 +203,9 @@ fun Route.skillRoutes(app: App) {
     endpoint(
         "/api/agent/skills",
         HttpMethod.Get to {
-            call.agentFor(app, app.mcpLimiter, mcpStyle = false) ?: return@to
+            call.agentFor(app, app.skillReadLimiter, mcpStyle = false) ?: return@to
             val body = buildJsonObject {
-                put("team", Tenant.id)
+                put("team", app.skills.libraryId())
                 put("skills", JsonArray(app.skills.list().filter { it.enabled }.map { buildJsonObject {
                     put("name", it.name)
                     put("description", it.description)
@@ -224,7 +223,7 @@ fun Route.skillRoutes(app: App) {
     endpoint(
         "/api/agent/skills/{name}",
         HttpMethod.Get to {
-            call.agentFor(app, app.mcpLimiter, mcpStyle = false) ?: return@to
+            call.agentFor(app, app.skillReadLimiter, mcpStyle = false) ?: return@to
             // A switched-off skill is not there, as far as a plugin goes.
             val skill = app.skills.find(name())?.takeIf { it.enabled } ?: throw notFound("no such skill: ${name().take(SkillRules.MAX_NAME)}")
             call.respondJson(200, buildJsonObject {
@@ -236,7 +235,7 @@ fun Route.skillRoutes(app: App) {
             }, Wire.JSON_UTF8, "Cache-Control" to "no-store")
         },
         HttpMethod.Put to {
-            val agent = call.agentFor(app, app.mcpLimiter, mcpStyle = false) ?: return@to
+            val agent = call.agentFor(app, app.skillWriteLimiter, mcpStyle = false) ?: return@to
             val body = call.jsonObjectBody(SKILL_BODY_MAX)
             if ("baseVersion" !in body) throw invalid("baseVersion is required: null to make a new skill, or the version you changed")
             val base = body["baseVersion"].takeIf { it != JsonNull }?.let { version(it, "baseVersion") }

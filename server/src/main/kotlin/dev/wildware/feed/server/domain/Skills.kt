@@ -1,5 +1,6 @@
 package dev.wildware.feed.server.domain
 
+import dev.wildware.feed.server.db.Tenant
 import dev.wildware.feed.server.db.Ulid
 import dev.wildware.feed.server.db.Viewer
 import kotlinx.serialization.json.Json
@@ -14,6 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.sql.ResultSet
 import java.sql.SQLException
+import java.util.UUID
 
 /**
  * The team's shared skills (migration 094, spec/18): one library per team, no channel scope. What a
@@ -63,6 +65,23 @@ class Skills(private val feed: Feed) {
     // ---- reading -------------------------------------------------------------------------------
 
     /** The team's skills by name, switched-off ones included; with [query], those whose name or description has every word. */
+    /**
+     * What tells one team's library from any other's on a plugin's machine. A hosted team's id is
+     * unique already; the home team is "home" on every install, so it gets a random id, made once
+     * and kept in the database. Not a secret.
+     */
+    fun libraryId(): String {
+        if (Tenant.id != Tenant.HOME) return Tenant.id
+        fun stored() = db.one("SELECT value FROM server_settings WHERE team_id = :team AND key = ?", LIBRARY_ID) { it.getString(1) }
+        return stored() ?: run {
+            db.update(
+                "INSERT INTO server_settings (team_id, key, value, updated_at) VALUES (:team, ?, ?, ?) ON CONFLICT (team_id, key) DO NOTHING",
+                LIBRARY_ID, Tenant.HOME + "-" + UUID.randomUUID().toString().replace("-", ""), feed.now(),
+            )
+            stored()!!
+        }
+    }
+
     fun list(query: String? = null): List<SkillRow> {
         val words = query.orEmpty().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
         val all = db.query("SELECT $COLUMNS FROM skills WHERE team_id = :team AND deleted_at IS NULL ORDER BY name") { row(it) }
@@ -256,6 +275,7 @@ class Skills(private val feed: Feed) {
     }
 
     companion object {
+        private const val LIBRARY_ID = "skills_library_id"
         const val MAX_SKILLS = 200
         const val KEEP_VERSIONS = 50
         const val MAX_NOTE = 500
