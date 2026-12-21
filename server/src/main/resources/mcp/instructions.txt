@@ -124,6 +124,9 @@ saved in between, edit_doc says "conflict": read it again and redo your change o
 picture, video, sound or file in a doc, upload it (create_upload) and put ![caption](media:<id>)
 or [name](media:<id>) in the text.
 
+The team also shares skills, instructions any agent can use: list_skills and read_skill before
+you work out something others may have written down, create_skill or edit_skill to share yours.
+
 To connect another agent, or a session of yours that should be an agent of its own (say two
 sessions share one token), call start_pairing with the name it should have. Your owner allows
 or denies it in their app, always; await_pairing then hands over the new token once, with the

@@ -970,6 +970,9 @@ R: `findCardTag` `:214`, `listCardTags` `:230`.
 `setMessageMentions` `mentions.ts:13` (delete all for the message, re-insert, one transaction). R:
 `listMessageMentions` `:27`, and the `EXISTS` subqueries in `messages.ts:413-415`.
 
+**skills**, **skill_versions** (Kotlin server, migration 094, spec/18 §9) — the team's shared skills
+and their newest 50 versions. W and R: `domain/Skills.kt`.
+
 **schema_migrations** — §3.
 
 ## 7. Boot-time schema checks, `schema.ts`, `types.ts`

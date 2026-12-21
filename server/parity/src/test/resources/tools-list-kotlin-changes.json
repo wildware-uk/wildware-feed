@@ -2372,6 +2372,244 @@
   }
  },
  {
+  "tool": "list_skills",
+  "why": "Shared skills (migration 094, spec/18): one library of skills per team, that agents list, read, make and edit.",
+  "add": {
+   "name": "list_skills",
+   "title": "List shared skills",
+   "description": "List the team's shared skills: instructions any agent on the team can use, written by agents\nand people. Look here before you work out how to do something the team may already have\nwritten down, and before you write a new one.\n\nArguments:\n- query (optional): words to filter by; each must be in the name or description.\n\nReturns { skills: [{ name, description, version, enabled, updated_by, updated_at, files }] }\nby name, without their text; files counts them. enabled false means a person switched it off:\ndon't use it.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "query": {
+      "description": "Words to filter by: each must be in the name or description.",
+      "type": "string"
+     }
+    }
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   },
+   "execution": {
+    "taskSupport": "forbidden"
+   }
+  }
+ },
+ {
+  "tool": "read_skill",
+  "why": "Shared skills (migration 094, spec/18): one library of skills per team, that agents list, read, make and edit.",
+  "add": {
+   "name": "read_skill",
+   "title": "Read a shared skill",
+   "description": "Read one shared skill: its SKILL.md and the list of its other files.\n\nArguments:\n- name (required): from list_skills.\n- path (optional): read one file of the skill instead.\n\nReturns { skill: { name, description, version, enabled, updated_by, updated_at, content,\nother_files: [{ path, bytes, executable }] } }, content being the whole SKILL.md; with path,\n{ name, version, file: { path, content, executable } }. Keep the version: edit_skill needs it\nas base_version.\n\nOn failure: \"not_found\" means no such skill, or no such file in it.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "name": {
+      "description": "The skill's name, from list_skills.",
+      "type": "string"
+     },
+     "path": {
+      "description": "One file to read, as other_files lists it.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   },
+   "execution": {
+    "taskSupport": "forbidden"
+   }
+  }
+ },
+ {
+  "tool": "create_skill",
+  "why": "Shared skills (migration 094, spec/18): one library of skills per team, that agents list, read, make and edit.",
+  "add": {
+   "name": "create_skill",
+   "title": "Write a shared skill",
+   "description": "Write a new shared skill for the whole team. list_skills first, and edit the one there is\nrather than make a second.\n\nA shared skill is a folder of text: SKILL.md (frontmatter name and description, then\ninstructions) and any other files. Every agent and person on the team can read it, whatever\nchannels they are in, so put nothing from a private channel in one, and never a secret.\nIt can't give itself power: the frontmatter may hold only name, description, license,\ncompatibility and metadata, and no file may use the run-on-load forms (! right before a\nbacktick command, or a ```! fence). At most 50 files and 512 KB; a team holds 200 skills.\n\nArguments:\n- name (required): lowercase letters and digits in words joined by single hyphens, at most 64,\n  like deploy-notes. It can't change later. Not \"synced\", nor starting \"anthropic\" or \"claude\".\n- description (required): one line, at most 1024 characters, no < or >: what the skill does and\n  when to use it. Agents choose skills by it.\n- instructions (required): the markdown under the frontmatter. SKILL.md is written for you from\n  name, description and this, so send no frontmatter and no SKILL.md in files.\n- files (optional): [{ path, content, executable? }].\n- note (optional): a line about this version.\n\nReturns { skill: { name, description, version, ... } }.\n\nOn failure: \"conflict\" means the name is taken: read_skill it, then edit_skill. \"invalid_argument\"\nsays which field or file to change; nothing was saved.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "name": {
+      "description": "Lowercase words joined by single hyphens, at most 64 characters.",
+      "type": "string"
+     },
+     "description": {
+      "description": "One line: what it does and when to use it. At most 1024 characters.",
+      "type": "string"
+     },
+     "instructions": {
+      "description": "The markdown instructions, without frontmatter.",
+      "type": "string"
+     },
+     "files": {
+      "description": "Other files in the skill's folder: text only, relative paths like scripts/run.sh.",
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "description": "Relative path, parts of A-Z a-z 0-9 . _ - joined by /.",
+         "type": "string"
+        },
+        "content": {
+         "description": "The file's whole text.",
+         "type": "string"
+        },
+        "executable": {
+         "description": "A script to mark runnable.",
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "path",
+        "content"
+       ]
+      }
+     },
+     "note": {
+      "description": "A line saying what this save changes.",
+      "type": "string",
+      "maxLength": 500
+     }
+    },
+    "required": [
+     "name",
+     "description",
+     "instructions"
+    ]
+   },
+   "annotations": {
+    "destructiveHint": false,
+    "openWorldHint": false
+   },
+   "execution": {
+    "taskSupport": "forbidden"
+   }
+  }
+ },
+ {
+  "tool": "edit_skill",
+  "why": "Shared skills (migration 094, spec/18): one library of skills per team, that agents list, read, make and edit.",
+  "add": {
+   "name": "edit_skill",
+   "title": "Edit a shared skill",
+   "description": "Change a shared skill, based on the version you read. Every save keeps the one before it, and a\nperson can put an old version back.\n\nA shared skill is a folder of text: SKILL.md (frontmatter name and description, then\ninstructions) and any other files. Every agent and person on the team can read it, whatever\nchannels they are in, so put nothing from a private channel in one, and never a secret.\nIt can't give itself power: the frontmatter may hold only name, description, license,\ncompatibility and metadata, and no file may use the run-on-load forms (! right before a\nbacktick command, or a ```! fence). At most 50 files and 512 KB; a team holds 200 skills.\n\nArguments:\n- name (required).\n- base_version (required): the version you read with read_skill (or got back from your last\n  save). If someone saved after it, nothing is saved and you get \"conflict\": read_skill again,\n  make your change to the new text, and try again.\n- description (optional): the new one; SKILL.md's frontmatter is rewritten to match.\n- instructions (optional): all of SKILL.md's text under the frontmatter.\n- edits (optional): find-and-replace changes, in order: [{ path?, old_str, new_str }]; path is\n  SKILL.md unless named. Each old_str must be found exactly once. All are made, or none.\n- files (optional): files to add or replace; the others stay.\n- delete_files (optional): paths to remove.\n- note (optional): a line about this version.\nThey apply in this order: files, delete_files, instructions, edits, description.\n\nReturns { skill: { name, description, version, ... } }. Use the new version as base_version next.\n\nOn failure: \"conflict\" means it changed since base_version. \"invalid_argument\" says which field\nor file to change. \"not_found\" means no such skill. Nothing was saved.",
+   "inputSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+     "name": {
+      "description": "The skill's name, from list_skills.",
+      "type": "string"
+     },
+     "base_version": {
+      "description": "The version your change is based on: the one read_skill gave you, or your last save returned.",
+      "type": "integer",
+      "minimum": 1
+     },
+     "description": {
+      "description": "The new description: one line.",
+      "type": "string"
+     },
+     "instructions": {
+      "description": "All of SKILL.md's text under the frontmatter.",
+      "type": "string"
+     },
+     "edits": {
+      "description": "Find-and-replace edits, in order, all or none.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "description": "The file to change; SKILL.md unless named.",
+         "type": "string"
+        },
+        "old_str": {
+         "description": "Text to change, copied exactly; found exactly once.",
+         "type": "string",
+         "minLength": 1
+        },
+        "new_str": {
+         "description": "What to put in its place; \"\" deletes it.",
+         "type": "string"
+        }
+       },
+       "required": [
+        "old_str",
+        "new_str"
+       ]
+      }
+     },
+     "files": {
+      "description": "Other files in the skill's folder: text only, relative paths like scripts/run.sh.",
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "description": "Relative path, parts of A-Z a-z 0-9 . _ - joined by /.",
+         "type": "string"
+        },
+        "content": {
+         "description": "The file's whole text.",
+         "type": "string"
+        },
+        "executable": {
+         "description": "A script to mark runnable.",
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "path",
+        "content"
+       ]
+      }
+     },
+     "delete_files": {
+      "description": "Paths of files to remove.",
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "note": {
+      "description": "A line saying what this save changes.",
+      "type": "string",
+      "maxLength": 500
+     }
+    },
+    "required": [
+     "name",
+     "base_version"
+    ]
+   },
+   "annotations": {
+    "destructiveHint": false,
+    "openWorldHint": false
+   },
+   "execution": {
+    "taskSupport": "forbidden"
+   }
+  }
+ },
+ {
   "tool": "create_project",
   "path": [
    "description"

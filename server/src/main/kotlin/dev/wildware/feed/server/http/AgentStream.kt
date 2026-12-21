@@ -101,6 +101,11 @@ internal suspend fun ApplicationCall.agentStream(app: App, agent: Agents.Agent, 
                     "reaction.updated" -> send(sink, reactionFrame(app, agent.id, within, event.payload))
                     "block.updated" -> send(sink, blockFrame(app, agent.id, within, event.payload))
                     "ack.updated" -> send(sink, claimFrame(app, agent.id, within, event.payload))
+                    // For the plugin's copy of the shared skills only: no message, no count, no model woken.
+                    "skill.updated" -> send(sink, Frames.named("skill.updated", buildJsonObject {
+                        put("type", JsonPrimitive("skill.updated"))
+                        listOf("name", "version", "change").forEach { put(it, event.payload.getValue(it)) }
+                    }))
                 }
             }.onFailure { System.err.println("agent stream: ${event.type} frame failed: $it") }
         }
@@ -183,7 +188,7 @@ internal fun changesCounts(agentId: String, event: AppEvent): Boolean {
     fun field(name: String) = (event.payload[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
     return when (event.type) {
         // A hand-over moves no count: it is the read cursor that does, and that has its own event.
-        "message.created", "message.delivered", "reaction.updated", "block.updated", "ack.updated" -> false
+        "message.created", "message.delivered", "reaction.updated", "block.updated", "ack.updated", "skill.updated" -> false
         "messages.read", "request.created", "request.answered" -> field("agentId").let { it == null || it == agentId }
         "subscriptions.updated" -> field("subscriber").let { it == null || !it.startsWith("agent:") || it == "agent:$agentId" }
         else -> true
@@ -224,6 +229,7 @@ private const val CLIENT_ID_MAX = 200
 private val WATCHED = setOf(
     "message.created", "message.deleted", "messages.read", "update.updated", "message.updated",
     "reaction.updated", "request.created", "request.answered", "subscriptions.updated", "block.updated", "ack.updated",
+    "skill.updated",
 )
 
 /**

@@ -152,6 +152,7 @@ fun Application.feed(app: App, placeOf: (ApplicationCall) -> Place = { Hosts.pla
         streamRoutes(app)
         feedRoutes(app)
         docRoutes(app)
+        skillRoutes(app)
         channelMediaRoutes(app)
         accessRoutes(app)
         requestRoutes(app)

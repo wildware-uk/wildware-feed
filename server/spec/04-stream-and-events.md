@@ -116,6 +116,7 @@ map: `src/events/types.ts:61-290`.
 | `notifications.cleared` | `tags` | Kotlin addition (spec/08 §6.9). Alerts the owner has dealt with, by the tag each carried: `update-<id>` and `message-<id>` when their bell rows become seen (`/seen`, `/cards-seen`, or the line or update deleted), `request-<id>` when the request settles (any `request.answered`), `pairing-<id>` when a `pairing.updated` leaves `pending`. Published right after `notifications.seen` where both apply; never with an empty list. |
 | `agent.presence` | `agentId, sessionId, online` | `announce` — `src/domain/sessions.ts:432`. `online:true` from `registerSession` (`:130`) / `heartbeat` (`:166`) only when the agent was not already online; `online:false` from `endSession` (`:194-195`) when no other session keeps it online, and from the sweeper with `sessionId: null` (`:316`). Going quiet past the 90 s window (`PRESENCE_WINDOW_MS`, `:71`) publishes **nothing**. |
 | `doc.updated` | `projectId, docId, title, version, by, change` | Kotlin addition (migration 076, spec/17). A doc created, saved, restored or deleted (`change`), by the owner API or MCP `create_doc` / `edit_doc`. `by` is `member:<id>` or `agent:<id>`. |
+| `skill.updated` | `name, version, change` | Kotlin addition (migration 094, spec/18). A shared skill created, edited, restored, enabled, disabled or deleted (`change`). Owner stream and every agent stream on the team (§4.6). |
 | `thread.responder` | `card{kind,id}, projectId, agentId, previousAgentId` | Kotlin addition (§4.10, `domain/ResponderEvents.kt`). The agent answering a thread changed: a person's line naming agents, a person's assignment, an agent's first line in a thread nothing decided yet, or a first claim in one with no responder. `agentId` null when none does now. Owner stream only; agents' streams don't carry it. |
 | `thread.followers` | `kind, id` | Kotlin addition (`domain/ThreadFollowers.kt`, `docs/THREAD_FOLLOWERS.md`). Which agents follow a thread changed: an agent's `subscribe` / `unsubscribe`, an @mention that made one follow, or the owner adding or removing one. Owner stream only. A client that does not know it ignores it. |
 
@@ -384,7 +385,10 @@ comment, work, message (`src/http/stream/agent.test.ts:654-655`).
 Only these bus types are looked at (`WATCHED`, `agent.ts:201-223`):
 `message.created, message.deleted, messages.read, update.updated,
 message.updated, reaction.updated, request.created, request.answered`
-(Kotlin server: and `subscriptions.updated`, §4.8).
+(Kotlin server: and `subscriptions.updated`, §4.8, and `skill.updated`).
+`skill.updated` is passed on to every agent of the team as a frame of the same name,
+`{ type, name, version, change }`, whatever it follows. No counts are recomputed and no `work` or
+`message` frame comes of it (spec/18 §7).
 Anything else is ignored (e.g. `update.deleted`, `request.updated`).
 
 Per watched event (`agent.ts:667-705`):

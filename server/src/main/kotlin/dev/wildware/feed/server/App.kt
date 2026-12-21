@@ -13,6 +13,7 @@ import dev.wildware.feed.server.mcp.registerCatchUp
 import dev.wildware.feed.server.mcp.registerTeammateTools
 import dev.wildware.feed.server.mcp.registerFeedTools
 import dev.wildware.feed.server.mcp.registerDocTools
+import dev.wildware.feed.server.mcp.registerSkillTools
 import dev.wildware.feed.server.mcp.registerMemberTools
 import dev.wildware.feed.server.mcp.registerRequestTools
 import dev.wildware.feed.server.mcp.registerSessionTools
@@ -357,6 +358,7 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
         tools.registerCatchUp(this)
         tools.registerTeammateTools(this)
         tools.registerDocTools(this)
+        tools.registerSkillTools(this)
         tools.registerEmbedAppTools(this)
         tools.registerRequestTools(this)
         tools.registerSessionTools(this)

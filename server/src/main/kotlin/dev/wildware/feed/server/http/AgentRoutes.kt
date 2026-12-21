@@ -79,7 +79,7 @@ object Mcp {
  * Who the bearer is, or the refusal already sent. MCP refusals are JSON-RPC errors with a
  * WWW-Authenticate challenge; the agent stream's are plain `{error, message}` (spec/01 §7.4).
  */
-private suspend fun ApplicationCall.agentFor(app: App, limiter: dev.wildware.feed.server.auth.SlidingLimiter, mcpStyle: Boolean): Agents.Agent? {
+internal suspend fun ApplicationCall.agentFor(app: App, limiter: dev.wildware.feed.server.auth.SlidingLimiter, mcpStyle: Boolean): Agents.Agent? {
     suspend fun refuse(status: Int, code: String, message: String, retryAfter: Long? = null) {
         if (!mcpStyle) return respondJson(status, Wire.error(code, message))
         val body = buildJsonObject {

@@ -649,5 +649,12 @@
   "file": "093-work-priority.sql",
   "rebuildsTables": false,
   "checksum": "f22c00a2a3de02efdacab7ee68fb14d3712f585e13d77b6eeab54b9c54ac8772"
+ },
+ {
+  "version": 94,
+  "name": "shared-skills",
+  "file": "094-shared-skills.sql",
+  "rebuildsTables": false,
+  "checksum": "f45218c031f88f25676aaa12ceeca900235cbdcad227695083975c476aa94526"
  }
 ]

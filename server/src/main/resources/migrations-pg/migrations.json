@@ -280,5 +280,11 @@
   "name": "work-priority",
   "file": "093-work-priority.sql",
   "checksum": "95361b46a7623f0d2ab797b27c0a882cdbca77e7b2331df8934073b94f9fdbd3"
+ },
+ {
+  "version": 94,
+  "name": "shared-skills",
+  "file": "094-shared-skills.sql",
+  "checksum": "3cd0a1405e3cabb802779319f1128e3cde42e8e04e2fdbcf7d0d3422a60dcd89"
  }
 ]

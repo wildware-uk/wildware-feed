@@ -196,6 +196,10 @@ class TeamLeakTest {
         tool(team, t, "create_doc", args("project" to slug, "title" to "Notes", "body" to "Notes $m")).let { assertTrue("\"isError\":true" !in it, it) }
         val doc = latest(app, team, "docs")
         assertEquals(200, send(team, k, "PUT", "/api/docs/$doc", """{"baseVersion":1,"body":"Notes $m, saved again"}""").status.value)
+        // Shared skills (migration 094): saved twice, so there is an earlier version to ask for.
+        val skill = "notes-$slug"
+        tool(team, t, "create_skill", args("name" to skill, "description" to "Notes $m", "instructions" to "Skill $m")).let { assertTrue("\"isError\":true" !in it, it) }
+        assertEquals(200, send(team, k, "PUT", "/api/skills/$skill", """{"baseVersion":1,"instructions":"Skill $m, saved again"}""").status.value)
         val client = send(team, null, "POST", "/oauth/register", """{"redirect_uris":["http://localhost:9/cb"],"client_name":"Client $m"}""")
         assertTrue(client.status.value in 200..299, client.bodyAsText())
     }
@@ -224,6 +228,7 @@ class TeamLeakTest {
             "agent" to ids("agents"), "invite" to ids("invites"), "person" to ids("memberships"), "pairing" to ids("agent_pairings"),
             "secret" to ids("secrets"), "media" to ids("media"), "view" to ids("app_views"), "session" to ids("sessions"),
             "feedback" to ids("feedback"), "doc" to ids("docs"),
+            "skill" to ids("skills"), "skillName" to ids("skills", "name"),
             "token" to team.tokens,
         )
     }
@@ -262,7 +267,7 @@ class TeamLeakTest {
         sub("variant", listOf("original", "thumb"))
         sub("connection", b["session"].orEmpty())
         sub("token", b["token"].orEmpty())
-        sub("name", listOf("KEY_ONE", "KEY_TWO"))
+        sub("name", if ("/skills/" in pattern) b["skillName"].orEmpty() else listOf("KEY_ONE", "KEY_TWO"))
         sub("agent", b["agent"].orEmpty())
         sub("version", listOf("1", "2"))
         return paths
@@ -362,7 +367,9 @@ class TeamLeakTest {
                     val tries = (0 until 3).flatMap { i -> listOf(bodyAt(b, i)) + listOf("update", "message", "request").map { onlyCard(bodyAt(b, i), it) } } +
                         listOf(JsonObject(emptyMap()))
                     // wait_for_messages waits up to 25 s for something unread: a second is enough here.
-                    for (args in tries.map { if (name == "wait_for_messages") JsonObject(it + ("timeout_seconds" to JsonPrimitive(1))) else it }) {
+                    // A skill is named, not numbered: aim the skill tools at B's.
+                    val aimed = if (name.endsWith("_skill")) tries.map { JsonObject(it + ("name" to JsonPrimitive(b["skillName"]!!.first()))) } else tries
+                    for (args in aimed.map { if (name == "wait_for_messages") JsonObject(it + ("timeout_seconds" to JsonPrimitive(1))) else it }) {
                         // Far more calls than an agent or a team may make in a minute: a refusal for that proves nothing.
                         app.mcpLimiter.reset(alpha.agentId)
                         app.teamMcpLimiter.reset(alpha.id)

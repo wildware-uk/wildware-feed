@@ -158,7 +158,7 @@ Kotlin server lists less by default (`mcp/Discovery.kt`):
 - Plain `/mcp`: `tools/list` returns only `list_tools`, `describe_tools` and `call_tool`
   (`resources/mcp/discovery-tools.json`).
   - `list_tools({query?})`: every tool's name and its `title` as a one-line summary, grouped by
-    area (messages, updates, work, requests, docs, channels, sessions, secrets, media, apps,
+    area (messages, updates, work, requests, docs, skills, channels, sessions, secrets, media, apps,
     feedback). A query keeps tools where every word is in the name, area, title or description.
   - `describe_tools({names})`: up to 20 tools' entries exactly as the full list has them; names
     that match nothing come back under `unknown`.
@@ -3692,6 +3692,14 @@ These are additions over the TS server, so the parity suite patches them in
   `assigned_to_me`.
 - The work event and the heartbeat carry `needs_you` and a text that leads with it.
   `unread_messages` stays for old bridges.
+
+## Shared skills (Kotlin server only)
+
+`list_skills {query?}`, `read_skill {name, path?}`, `create_skill {name, description, instructions,
+files?, note?}` and `edit_skill {name, base_version, description?, instructions?, edits?, files?,
+delete_files?, note?}`: the team's shared skills (spec/18). No channel scope; teammates may use all
+four. A stale `base_version`, or a name already taken, is `conflict`. The first two are read-only,
+so a suspended team may still use them.
 
 ## Teammates (Kotlin server only)
 

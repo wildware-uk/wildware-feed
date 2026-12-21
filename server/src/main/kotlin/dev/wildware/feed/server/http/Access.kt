@@ -87,6 +87,17 @@ object Access {
         "GET /api/docs/{id}/versions/{version}" to M,
         "POST /api/docs/{id}/restore" to M,
 
+        // The team's shared skills (spec/18): everyone on the team; the route asks who may switch off, restore or delete.
+        "GET /api/skills" to M,
+        "POST /api/skills" to M,
+        "GET /api/skills/{name}" to M,
+        "PUT /api/skills/{name}" to M,
+        "DELETE /api/skills/{name}" to M,
+        "GET /api/skills/{name}/versions" to M,
+        "GET /api/skills/{name}/versions/{version}" to M,
+        "POST /api/skills/{name}/restore" to M,
+        "POST /api/skills/{name}/enabled" to M,
+
         // A channel's Media tab: Read on the channel reads it (ChannelMedia).
         "GET /api/projects/{reference}/media" to M,
 

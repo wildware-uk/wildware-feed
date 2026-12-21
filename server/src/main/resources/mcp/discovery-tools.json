@@ -2,7 +2,7 @@
   {
     "name": "list_tools",
     "title": "List the dashboard's tools",
-    "description": "List every dashboard tool by name, with a one-line summary, grouped by area (messages,\nupdates, work, requests, docs, channels, sessions, secrets, media, apps, feedback).\n\nThis server shows only three tools so your context stays small: list_tools to find a tool,\ndescribe_tools to read its arguments, and call_tool to run it.\n\nArgument: query (optional), words to filter by. A tool is listed when every word appears in\nits name, its area, its summary or its description, in any case: \"secret\", \"doc\", \"upload\".",
+    "description": "List every dashboard tool by name, with a one-line summary, grouped by area (messages,\nupdates, work, requests, docs, skills, channels, sessions, secrets, media, apps, feedback).\n\nThis server shows only three tools so your context stays small: list_tools to find a tool,\ndescribe_tools to read its arguments, and call_tool to run it.\n\nArgument: query (optional), words to filter by. A tool is listed when every word appears in\nits name, its area, its summary or its description, in any case: \"secret\", \"doc\", \"upload\".",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
