@@ -158,6 +158,9 @@ class App(val config: Config, val db: Database, val clock: () -> Long = System::
     val skillReadLimiter = SlidingLimiter(limit = 1200, windowMs = 60_000, clock = clock)
     val skillWriteLimiter = SlidingLimiter(limit = 120, windowMs = 60_000, clock = clock)
 
+    /** With many teams: 2,400 skill reads a minute across all of one team's agents (a skill may be 512 KB). */
+    val teamSkillReadLimiter = SlidingLimiter(limit = 2400, windowMs = 60_000, clock = clock)
+
     /** With many teams: 1,200 MCP calls a minute across all of one team's agents, and 50 open streams a team. */
     val teamMcpLimiter = SlidingLimiter(limit = 1200, windowMs = 60_000, clock = clock)
     val teamStreams = dev.wildware.feed.server.http.TeamStreams()

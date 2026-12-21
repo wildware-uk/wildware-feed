@@ -79,7 +79,12 @@ object Mcp {
  * Who the bearer is, or the refusal already sent. MCP refusals are JSON-RPC errors with a
  * WWW-Authenticate challenge; the agent stream's are plain `{error, message}` (spec/01 §7.4).
  */
-internal suspend fun ApplicationCall.agentFor(app: App, limiter: dev.wildware.feed.server.auth.SlidingLimiter, mcpStyle: Boolean): Agents.Agent? {
+internal suspend fun ApplicationCall.agentFor(
+    app: App,
+    limiter: dev.wildware.feed.server.auth.SlidingLimiter,
+    mcpStyle: Boolean,
+    teamLimiter: dev.wildware.feed.server.auth.SlidingLimiter? = app.teamMcpLimiter.takeIf { mcpStyle },
+): Agents.Agent? {
     suspend fun refuse(status: Int, code: String, message: String, retryAfter: Long? = null) {
         if (!mcpStyle) {
             val wait = listOfNotNull(retryAfter?.let { "Retry-After" to it.toString() })
@@ -119,9 +124,9 @@ internal suspend fun ApplicationCall.agentFor(app: App, limiter: dev.wildware.fe
         refuse(429, "rate_limited", "rate limit exceeded for this token: retry after ${s}s", s)
         return null
     }
-    // With many teams, a team's agents together get [App.teamMcpLimiter]'s share too (docs/HOSTING.md §7).
-    if (app.config.multiTeam && mcpStyle) {
-        val team = app.teamMcpLimiter.take(dev.wildware.feed.server.db.Tenant.id)
+    // With many teams, a team's agents together get a share too (docs/HOSTING.md §7): [App.teamMcpLimiter]'s for MCP.
+    if (app.config.multiTeam && teamLimiter != null) {
+        val team = teamLimiter.take(dev.wildware.feed.server.db.Tenant.id)
         if (!team.allowed) {
             val s = team.retryAfterSeconds
             refuse(429, "rate_limited", "rate limit exceeded for this team: retry after ${s}s", s)

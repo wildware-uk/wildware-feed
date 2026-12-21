@@ -19,6 +19,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -268,6 +269,45 @@ class ManyTeamsTest {
         assertEquals(3, usage.o("seats").s("limit").toInt())
         assertEquals(1, usage.s("agents").toInt())
         assertTrue(admin("GET", "/admin/usage?since=2020-01-01T00:00:00.000Z").obj()["usage"]!!.jsonArray.any { it.jsonObject.s("teamId") == teamId })
+    }
+
+    private val jso = "application/json"
+
+    private suspend fun ApplicationTestBuilder.skills(host: String, token: String, method: String = "GET", path: String = "", body: String? = null) =
+        send(host, method, "/api/agent/skills$path", body, jso, "Authorization" to "Bearer $token")
+
+    @Test
+    fun `a hosted team's skill library has its own id, never another team's or the home one`() = withApp { app ->
+        val (acmeId, _) = annSignedIn()
+        val other = admin("POST", "/admin/teams", acme.replace("\"acme\"", "\"zeta\"").replace("Ann@Acme.test", "zed@zeta.test"), "Idempotency-Key" to "zeta")
+        val zetaId = other.obj().o("team").s("id")
+        val ours = Tenant.with(acmeId) { app.agents.mint("scout").second }
+        val theirs = Tenant.with(zetaId) { app.agents.mint("scout").second }
+        val home = Tenant.with(Tenant.HOME) { app.agents.mint("scout").second }
+        assertEquals(acmeId, skills("acme.feed.test", ours).obj().s("team"))
+        assertEquals(zetaId, skills("zeta.feed.test", theirs).obj().s("team"))
+        val homeId = skills("agents.example.com", home).obj().s("team")
+        assertTrue(homeId.startsWith("home-"), homeId)
+        assertEquals(3, setOf(acmeId, zetaId, homeId).size)
+        assertEquals(401, skills("zeta.feed.test", ours).status.value)
+    }
+
+    @Test
+    fun `a team's agents together get 2400 skill reads a minute, and saves aren't counted with them`() = withApp { app ->
+        val (acmeId, _) = annSignedIn()
+        val agents = Tenant.with(acmeId) { (1..3).map { app.agents.mint("agent-$it").second } }
+        val home = Tenant.with(Tenant.HOME) { app.agents.mint("scout").second }
+        for (token in agents) repeat(800) { assertEquals(200, skills("acme.feed.test", token).status.value) }
+        val over = skills("acme.feed.test", agents[0])
+        assertEquals(429, over.status.value)
+        assertTrue(over.headers["Retry-After"]!!.toInt() >= 1)
+        assertContains(over.bodyAsText(), "team")
+        assertEquals(429, skills("acme.feed.test", agents[1], path = "/any").status.value)
+        assertEquals(200, skills("agents.example.com", home).status.value, "counted per team")
+        val save = """{"baseVersion":null,"files":[{"path":"SKILL.md","content":"---\nname: one\ndescription: d\n---\n","executable":false}]}"""
+        assertEquals(201, skills("acme.feed.test", agents[0], "PUT", "/one", save).status.value)
+        now += 61_000
+        assertEquals(200, skills("acme.feed.test", agents[0], path = "/one").status.value)
     }
 
     @Test

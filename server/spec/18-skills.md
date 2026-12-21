@@ -94,7 +94,8 @@ createdAt, updatedAt, canManage }`; people and dates are written as in docs (spe
 An agent's bearer token, as on `/api/agent/stream`.
 
 These routes have their own allowance per agent, apart from MCP's: 1,200 reads and 120 saves a
-minute. Over it is `429` with `Retry-After`.
+minute. With many teams on one server, a team's agents together also get 2,400 reads a minute. Over
+either is `429` with `Retry-After`.
 
 `team` names the library, and a plugin uses it to tell which folders it owns: a hosted team's id;
 for a home team (self-hosted) `home-` and 32 hex digits, random, made once and kept in

@@ -201,7 +201,7 @@ fun Route.skillRoutes(app: App) {
     endpoint(
         "/api/agent/skills",
         HttpMethod.Get to {
-            call.agentFor(app, app.skillReadLimiter, mcpStyle = false) ?: return@to
+            call.agentFor(app, app.skillReadLimiter, mcpStyle = false, teamLimiter = app.teamSkillReadLimiter) ?: return@to
             val body = buildJsonObject {
                 put("team", app.skills.libraryId())
                 put("skills", JsonArray(app.skills.list().filter { it.enabled }.map { buildJsonObject {
@@ -221,7 +221,7 @@ fun Route.skillRoutes(app: App) {
     endpoint(
         "/api/agent/skills/{name}",
         HttpMethod.Get to {
-            call.agentFor(app, app.skillReadLimiter, mcpStyle = false) ?: return@to
+            call.agentFor(app, app.skillReadLimiter, mcpStyle = false, teamLimiter = app.teamSkillReadLimiter) ?: return@to
             // A switched-off skill is not there, as far as a plugin goes.
             val skill = app.skills.find(name())?.takeIf { it.enabled } ?: throw notFound("no such skill: ${name().take(SkillRules.MAX_NAME)}")
             call.respondJson(200, buildJsonObject {
