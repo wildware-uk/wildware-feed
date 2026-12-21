@@ -573,6 +573,11 @@ class SkillsTest {
             refused(client, "p", skill("name: p\ndescription: d\nlicense: \"M\"$odd\n"), "line 4", "blank")
             refused(client, "p", skill("name: p\ndescription: d\nmetadata:\n  a: b$odd\n"), "line 5", "blank")
         }
+        // Ordinary blanks around the odd one don't hide it, in quotes or in a block.
+        for (front in listOf("description: \" \u00a0d\"", "description: \"d\u00a0 \"", "description: |\n  d\u00a0 ", "description: >-\n  d\u3000\t", "description: |\n  \t\u00a0d")) {
+            refused(client, "p", skill("name: p\n$front\n"), "blank")
+        }
+        refused(client, "p", skill("name: p\ndescription: d\nmetadata:\n  a: \"b\u00a0 \"\n"), "line 5", "blank")
         refused(client, "p", skill("name: p\ndescription: d\nlicense: \"M\"\u00a0# c\n"), "line 4")
         put(client, "p", null, skill("name: p \t\r\ndescription: a\u00a0b\u3000c\t \r\n \t\r\n"), 201)
     }

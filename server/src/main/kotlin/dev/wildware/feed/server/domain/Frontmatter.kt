@@ -47,7 +47,9 @@ class Frontmatter private constructor(
 
         /** Refuse a value that starts or ends with a blank a tool might keep, or might drop. */
         private fun checkEnds(value: String, line: Int, key: String) {
-            if (value.isNotEmpty() && (oddBlank(value.first()) || oddBlank(value.last()))) {
+            // Ordinary blanks (and a block's line breaks) don't hide an odd one behind them.
+            val text = value.trim(' ', '\t', '\n')
+            if (text.isNotEmpty() && (oddBlank(text.first()) || oddBlank(text.last()))) {
                 refuse(line, "$key starts or ends with an unusual blank character (like a no-break space): only spaces and tabs may be there")
             }
         }
@@ -104,7 +106,7 @@ class Frontmatter private constructor(
                         if (i < inner.size && inner[i].isNotBlank() && inner[i].first() in " \t") refuse(start, "$key runs onto the next line: write it on one line, or as a | or > block")
                     }
                 }
-                values[key]?.let { checkEnds(it.trim('\n'), start, key) }
+                values[key]?.let { checkEnds(it, start, key) }
                 if (key == "description") descriptionLines = start until i
             }
             return Frontmatter(
