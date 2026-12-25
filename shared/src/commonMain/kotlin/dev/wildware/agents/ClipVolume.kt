@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class ClipVolumeSetting(private val store: TextStore) {
     private val state: MutableStateFlow<Float>
     private var audible: Float
+    private var unsaved = false
 
     init {
         val saved = runCatching { store.read() }.getOrNull()?.trim()?.split(' ').orEmpty()
@@ -23,11 +24,15 @@ class ClipVolumeSetting(private val store: TextStore) {
 
     /** Changes the level now without writing it down: call [save] when the drag ends. */
     fun set(volume: Float) {
-        if (!volume.isNaN()) state.value = volume.coerceIn(0f, Full)
+        if (volume.isNaN()) return
+        state.value = volume.coerceIn(0f, Full)
+        unsaved = true
     }
 
-    /** Writes the level down, so it is still there next time. */
+    /** Writes a changed level down, so it is still there next time. */
     fun save() {
+        if (!unsaved) return
+        unsaved = false
         val level = state.value
         if (level > 0f) audible = level
         runCatching { store.write("$level $audible") }
@@ -35,7 +40,9 @@ class ClipVolumeSetting(private val store: TextStore) {
 
     /** Silences the clips, or brings back the last level that could be heard. */
     fun toggleMute() {
-        set(if (state.value > 0f) 0f else audible)
+        val level = state.value
+        if (level > 0f) audible = level
+        set(if (level > 0f) 0f else audible)
         save()
     }
 

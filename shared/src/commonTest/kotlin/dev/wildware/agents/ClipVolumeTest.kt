@@ -50,6 +50,15 @@ class ClipVolumeTest {
     }
 
     @Test
+    fun unmuteGoesBackToALevelThatWasHeardButNotYetSaved() {
+        val setting = ClipVolumeSetting(MemoryTextStore("0.8 0.8"))
+        setting.set(0.3f)
+        setting.toggleMute()
+        setting.toggleMute()
+        assertEquals(0.3f, setting.volume.value)
+    }
+
+    @Test
     fun badStoredTextGivesASaneLevel() {
         for (text in listOf("", "loud", "NaN", "Infinity")) {
             assertEquals(1f, ClipVolumeSetting(MemoryTextStore(text)).volume.value, "stored '$text'")

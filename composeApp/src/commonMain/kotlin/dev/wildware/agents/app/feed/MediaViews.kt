@@ -453,6 +453,8 @@ private fun VolumeControl(setting: ClipVolumeSetting) {
 @Composable
 private fun VolumeSlider(setting: ClipVolumeSetting, level: Float, modifier: Modifier) {
     val colors = AgentTheme.colors
+    // A row that goes away mid-drag gets no drag end, so what was heard is written down here.
+    DisposableEffect(setting) { onDispose(setting::save) }
     Canvas(
         modifier
             .height(MinTouchTarget)

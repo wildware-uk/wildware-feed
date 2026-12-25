@@ -128,6 +128,24 @@ class SoundRowTest {
     }
 
     @Test
+    fun aRowThatGoesAwayMidDragStillRemembersTheLevel() = runComposeUiTest {
+        val store = MemoryTextStore()
+        val setting = ClipVolumeSetting(store)
+        val shown = MutableStateFlow(true)
+        setContent { if (shown.collectAsState().value) Rows(setting, FakePlayer()) }
+        onNodeWithContentDescription(slider).performTouchInput {
+            down(center)
+            moveTo(Offset(width * 0.25f, centerY))
+        }
+        waitForIdle()
+        assertEquals(null, store.read())
+        shown.value = false
+        waitForIdle()
+        assertTrue(setting.volume.value < 0.3f, "at ${setting.volume.value}")
+        assertEquals(setting.volume.value, ClipVolumeSetting(store).volume.value)
+    }
+
+    @Test
     fun muteAndUnmuteGoBackToTheLevel() = runComposeUiTest {
         val player = FakePlayer()
         setContent { Rows(ClipVolumeSetting(MemoryTextStore("0.6 0.6")), player) }
