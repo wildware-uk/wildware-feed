@@ -254,6 +254,7 @@ fun AgentsApp(
                         LocalPushAlerts provides platform.pushAlerts,
                         LocalVoiceInput provides platform.voiceInput,
                         LocalVoiceReview provides platform.voiceReview,
+                        dev.wildware.agents.app.feed.LocalClipVolume provides platform.clipVolume,
                         LocalRecentEmoji provides recentEmoji,
                         dev.wildware.agents.app.feed.LocalSignInId provides session.saved.signInId,
                         dev.wildware.agents.app.feed.LocalMicStyle provides platform.micStyle,

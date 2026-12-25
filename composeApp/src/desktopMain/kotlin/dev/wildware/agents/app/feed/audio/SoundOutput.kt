@@ -37,8 +37,9 @@ class JavaSoundOutput : SoundOutput {
     override fun open(sampleRate: Int, channels: Int) {
         val format = AudioFormat(sampleRate.toFloat(), 16, channels, true, false)
         val opened = AudioSystem.getSourceDataLine(format)
-        // About a quarter of a second queued: enough not to stutter, little enough to pause promptly.
-        opened.open(format, (sampleRate / 4) * channels * 2)
+        // An eighth of a second queued: enough not to stutter, little enough that a pause or a change
+        // of volume is heard at once.
+        opened.open(format, (sampleRate / 8) * channels * 2)
         opened.start()
         line = opened
     }

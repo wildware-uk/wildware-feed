@@ -105,6 +105,7 @@ private class IosSoundPlayer(
 
     private var player: AVPlayer? = null
     private var ticking: Job? = null
+    private var volume = 1f
 
     /** Sound even with the ring switch on silent, as a video app plays: held only while it plays. */
     private var loud: LoudClaims.Claim? = null
@@ -114,7 +115,10 @@ private class IosSoundPlayer(
         loud = null
     }
 
-    private fun ensure(): AVPlayer = player ?: AVPlayer.playerWithPlayerItem(AVPlayerItem.playerItemWithAsset(asset(sound.url, auth))).also { player = it }
+    private fun ensure(): AVPlayer = player ?: AVPlayer.playerWithPlayerItem(AVPlayerItem.playerItemWithAsset(asset(sound.url, auth))).also {
+        it.setVolume(volume)
+        player = it
+    }
 
     override fun play() {
         if (loud == null) loud = IosAudio.claims.claim(AudioMode.Loud)
@@ -133,6 +137,11 @@ private class IosSoundPlayer(
     override fun seek(ms: Long) {
         ensure().seekToTime(CMTimeMakeWithSeconds(ms / 1000.0, 600))
         mutableState.value = mutableState.value.copy(positionMs = ms)
+    }
+
+    override fun setVolume(volume: Float) {
+        this.volume = volume
+        player?.setVolume(volume)
     }
 
     override fun release() {

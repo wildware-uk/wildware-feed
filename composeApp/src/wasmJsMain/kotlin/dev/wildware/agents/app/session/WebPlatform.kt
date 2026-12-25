@@ -44,6 +44,7 @@ fun webPlatform(): AppPlatform {
         upsellMarks = LocalStorageText("feed.upsell"),
         recentEmoji = LocalStorageText("feed.recent-emoji"),
         filePicker = BrowserFilePicker(),
+        clipVolume = dev.wildware.agents.ClipVolumeSetting(LocalStorageText("feed.clipVolume")),
         foreground = foreground,
         feedCache = LocalStorageText("feed.feedCache"),
         cardFolds = LocalStorageText("feed.cardFolds"),

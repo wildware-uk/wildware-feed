@@ -175,6 +175,7 @@ fun desktopPlatform(dir: File = desktopConfigDir(), quiet: () -> Boolean = { fal
         filePicker = AwtFilePicker { java.awt.Frame.getFrames().firstOrNull { it.isActive } },
         voiceInput = voiceInput,
         voiceReview = voiceInput?.let { dev.wildware.agents.VoiceReviewSetting(FileTextStore(File(dir, "voice-review.txt"))) },
+        clipVolume = dev.wildware.agents.ClipVolumeSetting(FileTextStore(File(dir, "clip-volume.txt"))),
         micStyle = dev.wildware.agents.app.feed.MicStyle(clickToTalk = true, maxSeconds = dev.wildware.agents.app.voice.AudioSamples.MaxSeconds),
         speechModels = speechModels.takeIf { voiceInput != null },
         localServer = localServer,

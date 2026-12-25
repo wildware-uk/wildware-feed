@@ -12,7 +12,15 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.runtime.staticCompositionLocalOf
+import dev.wildware.agents.ClipVolumeSetting
+import dev.wildware.agents.MemoryTextStore
+import dev.wildware.agents.app.design.MinTouchTarget
+import dev.wildware.agents.app.design.focusRing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -243,6 +251,9 @@ internal fun tileLabel(tile: Attachment, index: Int, total: Int): String {
     return "Play video ${index + 1} of $total" + (video.duration?.let { ", $it" } ?: "")
 }
 
+/** The one level audio clips play at on this device; null only outside the app (previews, tests). */
+val LocalClipVolume = staticCompositionLocalOf<ClipVolumeSetting?> { null }
+
 /** The sounds on a card, one row each; starting one pauses any other. */
 @Composable
 fun Sounds(sounds: List<Sound>, modifier: Modifier = Modifier) {
@@ -267,7 +278,8 @@ fun Sounds(sounds: List<Sound>, modifier: Modifier = Modifier) {
 
 /**
  * One sound: play and pause, its name over a row of bars to see and tap where it has got to, and
- * the time. With no [player], the button hands the sound to the system's player instead.
+ * the time, with the volume.
+ * With no [player], the button hands the sound to the system's player instead and there is no volume.
  */
 @Composable
 fun SoundRow(sound: Sound, index: Int, total: Int, player: SoundPlayer?) {
@@ -281,6 +293,9 @@ fun SoundRow(sound: Sound, index: Int, total: Int, player: SoundPlayer?) {
     val nowPlaying by NowPlaying.id.collectAsState()
     LaunchedEffect(nowPlaying) { if (nowPlaying != sound.id && state.playing) player?.pause() }
     DisposableEffect(player) { onDispose { player?.release() } }
+    // Without the app around it (a preview, a test) a row has a level of its own.
+    val volume = LocalClipVolume.current ?: remember { ClipVolumeSetting(MemoryTextStore()) }
+    LaunchedEffect(player, volume) { volume.volume.collect { player?.setVolume(it) } }
 
     val length = state.durationMs.takeIf { it > 0 } ?: sound.durationMs ?: 0
     val lengthLabel = MediaLabels.duration(length)
@@ -299,73 +314,209 @@ fun SoundRow(sound: Sound, index: Int, total: Int, player: SoundPlayer?) {
             state.playing -> player.pause()
             else -> {
                 NowPlaying.id.value = sound.id
+                player.setVolume(volume.volume.value)
                 player.play()
             }
         }
         Unit
     }
-    Row(
+    SoundLayout(
         Modifier
-            .fillMaxWidth()
             .clip(shape)
             .background(colors.surfaceSunken)
             .border(1.dp, colors.border, shape)
             .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        volume = if (player != null && player.canSetVolume) {
+            { VolumeControl(volume) }
+        } else {
+            null
+        },
     ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .pressable(if (state.playing) "Pause $name" else "Play $name", CircleShape, onClick = toggle),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(32.dp).clip(CircleShape).background(colors.accent), contentAlignment = Alignment.Center) {
+                    Icon(if (state.playing) Icons.Pause else Icons.Play, null, tint = colors.onAccent, modifier = Modifier.size(16.dp))
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    Modifier.clearAndSetSemantics { },
+                    color = colors.text,
+                    style = AgentTheme.type.meta,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Bars(
+                    seed = sound.id,
+                    progress = progress,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(20.dp)
+                        .semantics {
+                            contentDescription = "Position in $name"
+                            progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
+                            if (player != null && length > 0) setProgress { p -> player.seek((p * length).toLong()); true }
+                        }
+                        .then(
+                            if (player != null && length > 0) {
+                                Modifier.pointerInput(player, length) {
+                                    detectTapGestures { at -> player.seek((at.x / size.width * length).toLong().coerceIn(0, length)) }
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            MetaText(
+                when {
+                    state.failed -> state.problem ?: "Can't play"
+                    player == null -> lengthLabel ?: ""
+                    else -> "${MediaLabels.duration(state.positionMs) ?: "0:00"} / ${lengthLabel ?: "–"}"
+                },
+                color = colors.textMuted,
+            )
+        }
+    }
+}
+
+/** How wide a row has to be for the volume to sit beside the time, rather than on a line of its own. */
+private val VolumeBesideFrom = 440.dp
+private val VolumeBesideWidth = 140.dp
+private val VolumeUnderWidth = 204.dp
+
+/** The sound's [main] line, with its [volume] beside it where there is room and under it where not. */
+@Composable
+private fun SoundLayout(modifier: Modifier, volume: (@Composable () -> Unit)?, main: @Composable () -> Unit) {
+    Layout(
+        contents = listOf<@Composable () -> Unit>(main, { volume?.invoke() }),
+        modifier = modifier.fillMaxWidth(),
+    ) { (mains, volumes), constraints ->
+        val width = constraints.maxWidth
+        val control = volumes.firstOrNull()
+        val beside = control != null && width >= VolumeBesideFrom.roundToPx()
+        val controlWidth = minOf((if (beside) VolumeBesideWidth else VolumeUnderWidth).roundToPx(), width)
+        val taken = if (beside) controlWidth + 6.dp.roundToPx() else 0
+        val line = mains.first().measure(Constraints.fixedWidth(width - taken))
+        val placed = control?.measure(Constraints.fixedWidth(controlWidth))
+        // Both lines are a touch target tall with little drawn in it, so they can share a sliver.
+        val tuck = 4.dp.roundToPx()
+        val height = when {
+            placed == null -> line.height
+            beside -> maxOf(line.height, placed.height)
+            else -> line.height + placed.height - tuck
+        }
+        layout(width, height) {
+            line.placeRelative(0, if (beside) (height - line.height) / 2 else 0)
+            if (beside) {
+                placed?.placeRelative(width - controlWidth, (height - placed.height) / 2)
+            } else {
+                placed?.placeRelative(0, line.height - tuck)
+            }
+        }
+    }
+}
+
+/** Mute and a slim slider, for the one level all audio clips play at. */
+@Composable
+private fun VolumeControl(setting: ClipVolumeSetting) {
+    val colors = AgentTheme.colors
+    val level by setting.volume.collectAsState()
+    val muted = level <= 0f
+    Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
                 .clip(CircleShape)
-                .pressable(if (state.playing) "Pause $name" else "Play $name", CircleShape, onClick = toggle),
+                .pressable(if (muted) "Unmute sounds" else "Mute sounds", CircleShape, onClick = setting::toggleMute),
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.size(32.dp).clip(CircleShape).background(colors.accent), contentAlignment = Alignment.Center) {
-                Icon(if (state.playing) Icons.Pause else Icons.Play, null, tint = colors.onAccent, modifier = Modifier.size(16.dp))
-            }
+            Icon(if (muted) Icons.Muted else Icons.Volume, null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
         }
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                Modifier.clearAndSetSemantics { },
-                color = colors.text,
-                style = AgentTheme.type.meta,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Bars(
-                seed = sound.id,
-                progress = progress,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(20.dp)
-                    .semantics {
-                        contentDescription = "Position in $name"
-                        progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
-                        if (player != null && length > 0) setProgress { p -> player.seek((p * length).toLong()); true }
-                    }
-                    .then(
-                        if (player != null && length > 0) {
-                            Modifier.pointerInput(player, length) {
-                                detectTapGestures { at -> player.seek((at.x / size.width * length).toLong().coerceIn(0, length)) }
-                            }
-                        } else {
-                            Modifier
-                        },
-                    ),
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        MetaText(
-            when {
-                state.failed -> state.problem ?: "Can't play"
-                player == null -> lengthLabel ?: ""
-                else -> "${MediaLabels.duration(state.positionMs) ?: "0:00"} / ${lengthLabel ?: "–"}"
-            },
-            color = colors.textMuted,
-        )
+        Spacer(Modifier.width(2.dp))
+        VolumeSlider(setting, level, Modifier.weight(1f))
+        Spacer(Modifier.width(4.dp))
     }
 }
+
+/**
+ * Tap or drag sideways to set the level; the arrow keys step it. A sideways drag is claimed here,
+ * so it never swipes the card around it.
+ */
+@Composable
+private fun VolumeSlider(setting: ClipVolumeSetting, level: Float, modifier: Modifier) {
+    val colors = AgentTheme.colors
+    Canvas(
+        modifier
+            .height(MinTouchTarget)
+            .semantics {
+                contentDescription = "Volume of all sounds"
+                progressBarRangeInfo = ProgressBarRangeInfo(level, 0f..1f)
+                setProgress { to ->
+                    setting.set(to)
+                    setting.save()
+                    true
+                }
+            }
+            .onKeyEvent { e ->
+                val by = when (e.key) {
+                    Key.DirectionLeft, Key.DirectionDown -> -VolumeStep
+                    Key.DirectionRight, Key.DirectionUp -> VolumeStep
+                    else -> return@onKeyEvent false
+                }
+                if (e.type == KeyEventType.KeyDown) {
+                    setting.set(setting.volume.value + by)
+                    setting.save()
+                }
+                true
+            }
+            .focusRing(AgentTheme.shapes.medium)
+            .focusable()
+            .pointerInput(setting) {
+                detectTapGestures { at ->
+                    setting.set(levelAt(at.x, size.width, VolumeThumb.toPx()))
+                    setting.save()
+                }
+            }
+            .pointerInput(setting) {
+                detectHorizontalDragGestures(
+                    onDragStart = { at -> setting.set(levelAt(at.x, size.width, VolumeThumb.toPx())) },
+                    onDragEnd = setting::save,
+                    onDragCancel = setting::save,
+                ) { change, _ ->
+                    change.consume()
+                    setting.set(levelAt(change.position.x, size.width, VolumeThumb.toPx()))
+                }
+            },
+    ) {
+        val thumb = VolumeThumb.toPx()
+        val track = 4.dp.toPx()
+        val x = thumb + (size.width - 2 * thumb) * level
+        fun bar(width: Float, color: Color) = drawRoundRect(
+            color,
+            topLeft = Offset(thumb, (size.height - track) / 2),
+            size = Size(width, track),
+            cornerRadius = CornerRadius(track / 2),
+        )
+        bar(size.width - 2 * thumb, colors.textFaint.copy(alpha = 0.35f))
+        bar(x - thumb, colors.accent)
+        drawCircle(colors.accent, thumb, Offset(x, size.height / 2))
+    }
+}
+
+private val VolumeThumb = 6.dp
+private const val VolumeStep = 0.1f
+
+/** The level under a finger at [x] on a slider [width] wide, whose thumb stops [thumb] short of each end. */
+private fun levelAt(x: Float, width: Int, thumb: Float): Float =
+    ((x - thumb) / (width - 2 * thumb).coerceAtLeast(1f)).coerceIn(0f, 1f)
 
 /**
  * A row of bars, the look of a waveform: the server measures no real one, so the heights come from

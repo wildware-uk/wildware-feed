@@ -5,11 +5,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -178,5 +181,80 @@ class AttachedSoundPlayerTest {
         val end = p.await { !it.playing && !it.failed }
         assertEquals(null, end.problem)
         assertEquals(2, tries)
+    }
+
+    /** Keeps every sample written, and holds each write until the test lets it through. */
+    private class RecordingOutput(private val step: Semaphore? = null) : SoundOutput {
+        val written = java.util.concurrent.CopyOnWriteArrayList<ShortArray>()
+        override fun open(sampleRate: Int, channels: Int) {}
+        override fun write(samples: ShortArray) {
+            step?.tryAcquire(5, TimeUnit.SECONDS)
+            written += samples.copyOf()
+        }
+        override val framesPlayed: Long get() = 0
+        override fun pause() {}
+        override fun resume() {}
+        override fun drain() {}
+        override fun close() {}
+        fun samples(): ShortArray = written.flatMap { it.asList() }.toShortArray()
+    }
+
+    private fun heard(volume: Float?, seekTo: Long? = null): ShortArray {
+        val out = RecordingOutput()
+        val p = player({ fixture("tone.wav") }, out)
+        if (volume != null) p.setVolume(volume)
+        if (seekTo != null) p.seek(seekTo)
+        p.play()
+        p.await { !it.playing }
+        return out.samples()
+    }
+
+    private fun peak(samples: ShortArray) = samples.maxOf { abs(it.toInt()) }
+
+    @Test
+    fun aVolumeSetBeforePlayingScalesEverySample() {
+        val full = heard(null)
+        val half = heard(0.5f)
+        assertEquals(full.size, half.size)
+        assertTrue(peak(full) > 1_000, "the tone is loud enough to tell")
+        for (i in full.indices) assertEquals((full[i] * 0.5f).toInt().toShort(), half[i], "sample $i")
+        assertTrue(heard(0f).all { it == 0.toShort() })
+    }
+
+    @Test
+    fun theVolumeHoldsAfterASeekAndAReplay() {
+        val full = heard(null, seekTo = 200)
+        val quiet = heard(0.25f, seekTo = 200)
+        assertEquals(full.size, quiet.size)
+        assertTrue(peak(quiet) <= peak(full) / 4 + 1)
+
+        val out = RecordingOutput()
+        val p = player({ fixture("tone.wav") }, out)
+        p.setVolume(0f)
+        p.play()
+        p.await { !it.playing }
+        p.play()
+        p.await { !it.playing }
+        assertTrue(out.samples().all { it == 0.toShort() })
+    }
+
+    @Test
+    fun aChangeWhilePlayingIsHeardFromTheNextFewSamplesWithoutAJump() {
+        val step = Semaphore(0)
+        val out = RecordingOutput(step)
+        val p = player({ fixture("tone.wav") }, out)
+        p.play()
+        step.release()
+        runBlocking { withTimeout(5_000) { while (out.written.isEmpty()) delay(5) } }
+        p.setVolume(0f)
+        step.release(1_000)
+        p.await { !it.playing }
+
+        // A fiftieth of a second at a time: the change waits for no more than what was already on its way.
+        assertTrue(out.written.all { it.size <= 8_000 / 50 }, "chunks of ${out.written.maxOf { it.size }}")
+        assertTrue(peak(out.written[0]) > 1_000)
+        val silentFrom = out.written.indexOfFirst { chunk -> chunk.all { it == 0.toShort() } }
+        assertTrue(silentFrom in 2..3, "silent from chunk $silentFrom")
+        assertTrue(out.written.drop(silentFrom).all { chunk -> chunk.all { it == 0.toShort() } })
     }
 }

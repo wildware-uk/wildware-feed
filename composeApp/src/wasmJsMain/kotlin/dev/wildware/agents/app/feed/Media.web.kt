@@ -124,15 +124,26 @@ internal object VideoLayer {
 @Composable
 actual fun rememberSoundPlayer(sound: Sound, auth: MediaAuth?): SoundPlayer? = remember(sound.url) { WebSoundPlayer(sound) }
 
+/** Whether a page may set how loud its audio is: an iPhone's or iPad's browser ignores it, and reads back 1. */
+private val pageSetsVolume: Boolean by lazy {
+    val probe = document.createElement("audio") as HTMLAudioElement
+    probe.volume = 0.5
+    probe.volume == 0.5
+}
+
 /** A sound in an `<audio>` element, made on the first play so a feed of sounds loads nothing until one is wanted. */
 private class WebSoundPlayer(private val sound: Sound) : SoundPlayer {
     private val mutableState = MutableStateFlow(SoundState(durationMs = sound.durationMs ?: 0))
     override val state: StateFlow<SoundState> = mutableState.asStateFlow()
 
     private var audio: HTMLAudioElement? = null
+    private var volume = 1f
+
+    override val canSetVolume: Boolean get() = pageSetsVolume
 
     private fun ensure(): HTMLAudioElement = audio ?: (document.createElement("audio") as HTMLAudioElement).also { a ->
         a.preload = "auto"
+        a.volume = volume.toDouble()
         a.src = sound.url
         fun update(playing: Boolean = mutableState.value.playing, failed: Boolean = false) {
             val length = a.duration
@@ -166,6 +177,11 @@ private class WebSoundPlayer(private val sound: Sound) : SoundPlayer {
     override fun seek(ms: Long) {
         ensure().currentTime = ms / 1000.0
         mutableState.value = mutableState.value.copy(positionMs = ms)
+    }
+
+    override fun setVolume(volume: Float) {
+        this.volume = volume.coerceIn(0f, 1f)
+        audio?.volume = this.volume.toDouble()
     }
 
     override fun release() {

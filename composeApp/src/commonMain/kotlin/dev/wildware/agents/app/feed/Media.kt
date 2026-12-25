@@ -188,6 +188,13 @@ interface SoundPlayer {
     fun play()
     fun pause()
     fun seek(ms: Long)
+
+    /** How loud, from 0 to 1. Holds from whenever it is called: before the first play, or during one. */
+    fun setVolume(volume: Float)
+
+    /** Whether [setVolume] does anything here: an iPhone's browser leaves loudness to its buttons. */
+    val canSetVolume: Boolean get() = true
+
     fun release()
 }
 

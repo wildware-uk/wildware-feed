@@ -41,6 +41,8 @@ class AppPlatform(
     val voiceInput: VoiceInput? = null,
     /** "Review voice notes before sending", where [voiceInput] records them. */
     val voiceReview: dev.wildware.agents.VoiceReviewSetting? = null,
+    /** How loud audio clips play on this device. */
+    val clipVolume: dev.wildware.agents.ClipVolumeSetting = dev.wildware.agents.ClipVolumeSetting(MemoryTextStore()),
     /** How the mic is worked here: a phone holds to talk, a computer clicks to start and stop. */
     val micStyle: dev.wildware.agents.app.feed.MicStyle = dev.wildware.agents.app.feed.MicStyle.Hold,
     /** The speech models [voiceInput] writes notes down with, on a computer; null where the system does it (phones). */

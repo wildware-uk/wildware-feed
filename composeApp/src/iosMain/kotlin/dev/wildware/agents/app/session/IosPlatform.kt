@@ -78,6 +78,7 @@ fun iosPlatform(
         cameraPicker = cameraPicker,
         voiceInput = voiceInput,
         voiceReview = voiceInput?.let { dev.wildware.agents.VoiceReviewSetting(IosTextStore("$dataDir/voice-review.txt")) },
+        clipVolume = dev.wildware.agents.ClipVolumeSetting(IosTextStore("$dataDir/clip-volume.txt")),
         outboxChanged = OutboxSignals.changes,
         foreground = AppLifecycle.foregrounds,
         feedCache = IosTextStore(feedCache),

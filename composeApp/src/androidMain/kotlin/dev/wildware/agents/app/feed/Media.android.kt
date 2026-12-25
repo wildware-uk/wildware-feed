@@ -71,6 +71,7 @@ private class AndroidSoundPlayer(
     private var player: MediaPlayer? = null
     private var prepared = false
     private var wantsPlay = false
+    private var volume = 1f
 
     private val tick = object : Runnable {
         override fun run() {
@@ -83,6 +84,7 @@ private class AndroidSoundPlayer(
     private fun ensure(): MediaPlayer = player ?: MediaPlayer().also { p ->
         player = p
         p.setAudioAttributes(AudioAttributes.Builder().setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+        p.setVolume(volume, volume)
         p.setOnPreparedListener {
             prepared = true
             mutableState.value = mutableState.value.copy(durationMs = it.duration.toLong().takeIf { d -> d > 0 } ?: mutableState.value.durationMs)
@@ -125,6 +127,11 @@ private class AndroidSoundPlayer(
     override fun seek(ms: Long) {
         if (prepared) player?.seekTo(ms.toInt())
         mutableState.value = mutableState.value.copy(positionMs = ms)
+    }
+
+    override fun setVolume(volume: Float) {
+        this.volume = volume
+        player?.setVolume(volume, volume)
     }
 
     override fun release() {
